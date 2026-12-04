@@ -7,15 +7,18 @@
 
 import logging
 from collections import defaultdict
+from dataclasses import dataclass
 
 import numpy as np
 from phylib.io.array import _flatten, _index_of
-from phylib.utils import emit
+from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.cluster._utils import RotatingProperty
 from phy.plot import get_linear_x
+from phy.plot.transform import NDC, Range
 from phy.plot.visuals import (  # noqa
     LineVisual,
+    PatchVisual,
     PlotAggVisual,
     PlotVisual,
     TextVisual,
@@ -25,9 +28,117 @@ from phy.plot.visuals import (  # noqa
 )
 from phy.utils.color import selected_cluster_color
 
-from .base import ManualClusteringView, ScalingMixin
+from .base import ManualClusteringView, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
+
+
+# -----------------------------------------------------------------------------
+# Waveform split boxes
+# -----------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class WaveformSplitBox:
+    """A voltage/time window drawn on one channel of the waveform view.
+
+    `x0 <= x1` use the waveform view's time coordinates, where -1 and +1 are the first and
+    last samples of the waveform window. `y0 <= y1` are in waveform data units.
+
+    """
+
+    channel_id: int
+    x0: float
+    x1: float
+    y0: float
+    y1: float
+
+    @classmethod
+    def from_corners(cls, channel_id, p0, p1):
+        """Create a box from two opposite corners `(x, y)`, in any order."""
+        (xa, ya), (xb, yb) = p0, p1
+        return cls(
+            int(channel_id),
+            float(min(xa, xb)),
+            float(max(xa, xb)),
+            float(min(ya, yb)),
+            float(max(ya, yb)),
+        )
+
+
+def _traces_enter_box(traces, box):
+    """Return which traces touch a box.
+
+    `traces` is a `(n_traces, n_samples)` array. A trace is a polyline through its samples,
+    so a steep edge passing through a box narrower than one sample period still counts.
+    Box edges are inclusive and non-finite samples never touch a box.
+
+    """
+    traces = np.asarray(traces)
+    n_traces, n_samples = traces.shape
+    out = np.zeros(n_traces, dtype=bool)
+    if not n_traces or not n_samples:
+        return out
+    last = n_samples - 1
+    # Fractional sample indices of the box edges, restricted to the waveform window.
+    s0 = max((box.x0 + 1.0) * 0.5 * last, 0.0)
+    s1 = min((box.x1 + 1.0) * 0.5 * last, float(last))
+    if s0 > s1:
+        return out
+    if last == 0:
+        y = traces[:, 0].astype(np.float64)
+        return (y >= box.y0) & (y <= box.y1)
+    # Segment i joins samples i and i + 1. Clip every segment to the box's time span; on
+    # that interval a segment is linear, so its extreme values are at the clipped ends.
+    i_start = min(int(np.floor(s0)), last - 1)
+    i_end = max(min(int(np.ceil(s1)) - 1, last - 1), i_start)
+    segments = np.arange(i_start, i_end + 1)
+    fa = np.maximum(segments, s0) - segments
+    fb = np.minimum(segments + 1, s1) - segments
+    window = np.asarray(traces[:, i_start : i_end + 2], dtype=np.float64)
+    left, right = window[:, :-1], window[:, 1:]
+    ya = left + (right - left) * fa
+    yb = left + (right - left) * fb
+    lo, hi = np.minimum(ya, yb), np.maximum(ya, yb)
+    return np.any((hi >= box.y0) & (lo <= box.y1), axis=1)
+
+
+def waveforms_pass_boxes(data, channel_ids, boxes):
+    """Return which waveforms pass through every box.
+
+    Parameters
+    ----------
+
+    data : array-like
+        A `(n_spikes, n_samples, n_channels)` array of waveforms.
+    channel_ids : array-like
+        The channel ids corresponding to the third dimension of `data`.
+    boxes : list
+        `WaveformSplitBox` instances. A waveform must touch all of them.
+
+    Returns
+    -------
+
+    passed : array
+        A boolean array with one value per spike. It is all `False` when there are no boxes,
+        or when a box is on a channel missing from `channel_ids`.
+
+    """
+    n_spikes = len(data)
+    passed = np.zeros(n_spikes, dtype=bool)
+    if not boxes or not n_spikes:
+        return passed
+    channel_index = {int(channel_id): i for i, channel_id in enumerate(channel_ids)}
+    if any(int(box.channel_id) not in channel_index for box in boxes):
+        return passed
+    passed[:] = True
+    for box in boxes:
+        candidates = np.flatnonzero(passed)
+        if not len(candidates):
+            break
+        traces = data[candidates, :, channel_index[int(box.channel_id)]]
+        passed[candidates] = _traces_enter_box(traces, box)
+    return passed
 
 
 # -----------------------------------------------------------------------------
@@ -70,9 +181,13 @@ def _overlap_transform(t, offset=0, n=1, overlap=None):
     return t
 
 
-class WaveformView(ScalingMixin, ManualClusteringView):
+class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     """This view shows the waveforms of the selected clusters, on relevant channels,
     following the probe geometry.
+
+    With one cluster selected, voltage/time boxes drawn on the individual waveforms
+    (`Alt`+left-drag) select the spikes whose waveforms pass through every box, and the
+    split action (`K`) moves those spikes to a new cluster.
 
     Constructor
     -----------
@@ -91,6 +206,14 @@ class WaveformView(ScalingMixin, ManualClusteringView):
         action cycles through all available waveform types. The key `waveforms` is mandatory.
     waveforms_type : str
         Default key of the waveforms dictionary to plot initially.
+    split_waveforms : function
+        Maps a cluster id to an iterable of Bunch instances with attributes `spike_ids`,
+        `data` and `channel_ids`, together covering **every** spike of the cluster and
+        preprocessed exactly like the displayed `waveforms`, or to `None` when they are not
+        available. Splitting with boxes is disabled without this function.
+    split_is_eligible : function
+        Optional function returning whether box splitting is currently allowed, in addition
+        to the view's own requirement of exactly one displayed cluster.
 
     """
 
@@ -101,6 +224,14 @@ class WaveformView(ScalingMixin, ManualClusteringView):
     _default_position = 'right'
     ax_color = (0.75, 0.75, 0.75, 1.0)
     highlighted_spike_color = (1.0, 1.0, 0.0, 1.0)
+    # Same color as the amplitude threshold preview: spikes that would be split off.
+    split_preview_color = (1.0, 0.4, 0.1, 1.0)
+    split_box_color = (1.0, 0.4, 0.1, 1.0)
+    split_box_fill_color = (1.0, 0.4, 0.1, 0.12)
+    # Distance in pixels within which an edge of a box can be grabbed.
+    split_box_grab_distance = 5
+    # Smaller drags do not create a box.
+    split_box_min_drag = 3
     tick_size = 5.0
     cluster_ids = ()
 
@@ -126,7 +257,15 @@ class WaveformView(ScalingMixin, ManualClusteringView):
         'change_n_spikes_waveforms': 'wn',
     }
 
-    def __init__(self, waveforms=None, waveforms_type=None, sample_rate=None, **kwargs):
+    def __init__(
+        self,
+        waveforms=None,
+        waveforms_type=None,
+        sample_rate=None,
+        split_waveforms=None,
+        split_is_eligible=None,
+        **kwargs,
+    ):
         self._overlap = False
         self.do_show_labels = True
         self.channel_ids = None
@@ -138,6 +277,15 @@ class WaveformView(ScalingMixin, ManualClusteringView):
         self._displayed_bunchs = ()
         self._highlighted_spike_ids = np.array([], dtype=np.int64)
         self._highlighted_spike_color = self.highlighted_spike_color
+        # Split boxes are transient: they are never saved in the view state.
+        self.split_boxes = ()
+        # The cluster whose waveforms the boxes were drawn on.
+        self._split_cluster_id = None
+        self._split_waveforms = split_waveforms
+        self._split_is_eligible = split_is_eligible
+        self._split_box_drag = None
+        self._preview_key = None
+        self._preview_counts = (0, 0)
         assert sample_rate > 0.0, 'The sample rate must be provided to the waveform view.'
 
         # Initialize the view.
@@ -179,6 +327,14 @@ class WaveformView(ScalingMixin, ManualClusteringView):
         self.canvas.add_visual(self.waveform_agg_visual)
         self.canvas.add_visual(self.waveform_visual)
 
+        # Split boxes, drawn above the waveforms, in box-local coordinates.
+        self.split_box_fill_visual = PatchVisual(primitive_type='triangles')
+        self.split_box_fill_visual.hide()
+        self.canvas.add_visual(self.split_box_fill_visual)
+        self.split_box_visual = LineVisual()
+        self.split_box_visual.hide()
+        self.canvas.add_visual(self.split_box_visual)
+
     # Internal methods
     # -------------------------------------------------------------------------
 
@@ -212,26 +368,59 @@ class WaveformView(ScalingMixin, ManualClusteringView):
             bunch.base_color = bunch.color
         return bunchs
 
+    def _trace_preview_mask(self, bunch):
+        """Return which displayed traces of a bunch get a preview color, or None.
+
+        Split boxes take precedence over spike highlights set by other views; both are
+        transient previews and are made mutually exclusive by the split selection mixin.
+
+        """
+        if self.waveforms_type != 'waveforms' or bunch.data is None or not len(bunch.data):
+            return None
+        if self.split_boxes:
+            if not self._split_boxes_visible():
+                return None
+            return waveforms_pass_boxes(bunch.data, bunch.channel_ids, self.split_boxes)
+        spike_ids = bunch.get('spike_ids', None)
+        if (
+            spike_ids is None
+            or len(spike_ids) != len(bunch.data)
+            or not len(self._highlighted_spike_ids)
+        ):
+            return None
+        return np.isin(spike_ids, self._highlighted_spike_ids)
+
     def _update_highlight_colors(self):
-        """Apply transient per-spike colors to the already displayed bunches."""
-        for bunch in self._displayed_bunchs:
+        """Apply transient per-spike colors to the already displayed bunches.
+
+        Return True if the colors changed since the last call.
+
+        """
+        masks = [self._trace_preview_mask(bunch) for bunch in self._displayed_bunchs]
+        preview_color = (
+            self.split_preview_color if self.split_boxes else self._highlighted_spike_color
+        )
+        for bunch, mask in zip(self._displayed_bunchs, masks):
             color = bunch.base_color
-            spike_ids = bunch.get('spike_ids', None)
-            if (
-                self.waveforms_type == 'waveforms'
-                and spike_ids is not None
-                and bunch.data is not None
-                and len(spike_ids) == len(bunch.data)
-                and len(self._highlighted_spike_ids)
-            ):
-                colors = np.tile(color, (len(spike_ids), 1))
-                colors[np.isin(spike_ids, self._highlighted_spike_ids)] = (
-                    self._highlighted_spike_color
-                )
+            if mask is not None and mask.any():
+                colors = np.tile(color, (len(mask), 1))
+                colors[mask] = preview_color
                 # `_plot_cluster()` flattens waveforms in spike-major,
                 # channel-major order after its transpose.
                 color = np.repeat(colors, len(bunch.channel_ids), axis=0)
             bunch.color = color
+        evaluated = [mask for mask in masks if mask is not None]
+        self._preview_counts = (
+            int(sum(mask.sum() for mask in evaluated)),
+            int(sum(len(mask) for mask in evaluated)),
+        )
+        key = (
+            tuple(preview_color),
+            tuple(None if mask is None else np.packbits(mask).tobytes() for mask in masks),
+        )
+        changed = key != self._preview_key
+        self._preview_key = key
+        return changed
 
     def set_highlighted_spike_ids(self, spike_ids=None, color=None):
         """Highlight displayed individual waveform traces by spike id.
@@ -247,6 +436,15 @@ class WaveformView(ScalingMixin, ManualClusteringView):
         if self._displayed_bunchs:
             self._update_highlight_colors()
             self._render_bunchs()
+
+    def _refresh_split_preview(self):
+        """Redraw the boxes, and recolor the waveforms only if the passing set changed."""
+        if self._displayed_bunchs and self._update_highlight_colors():
+            self._render_bunchs()
+            return
+        self._update_split_box_visuals()
+        self.canvas.update()
+        self.update_status()
 
     def _render_bunchs(self):
         """Render cached waveform bunches without reloading their providers."""
@@ -273,6 +471,7 @@ class WaveformView(ScalingMixin, ManualClusteringView):
             self.waveform_agg_visual.show()
             self.waveform_visual.hide()
 
+        self._update_split_box_visuals()
         self.canvas.update()
         self.update_status()
 
@@ -437,6 +636,11 @@ class WaveformView(ScalingMixin, ManualClusteringView):
     def on_select(self, sender=None, cluster_ids=None, **kwargs):
         """Clear transient highlighting when the displayed selection changes."""
         self._highlighted_spike_ids = np.array([], dtype=np.int64)
+        if list(cluster_ids or ()) != [self._split_cluster_id]:
+            # Boxes belong to the waveforms of one cluster. The new selection is plotted
+            # just below, so there is nothing to redraw here. Compare with the boxes' own
+            # cluster: a hidden view updates `cluster_ids` without calling this method.
+            self._reset_split_boxes()
         self._displayed_bunchs = ()
         super().on_select(cluster_ids=cluster_ids, **kwargs)
 
@@ -449,7 +653,15 @@ class WaveformView(ScalingMixin, ManualClusteringView):
         self.actions.add(self.next_waveforms_type)
         self.actions.add(self.previous_waveforms_type)
         self.actions.add(self.toggle_mean_waveforms, checkable=True)
+        self.actions.add(self.clear_waveform_split_boxes, show_shortcut=False)
         self.actions.separator()
+
+        connect(self.on_request_split)
+
+        @connect(event='close_view', sender=self)
+        def on_close_view(view, gui):
+            unconnect(self.on_request_split)
+            unconnect(on_close_view)
 
         # Box scaling.
         self.actions.add(self.widen)
@@ -472,7 +684,14 @@ class WaveformView(ScalingMixin, ManualClusteringView):
 
     @property
     def status(self):
-        return self.waveforms_type
+        if not self.split_boxes or not self._split_boxes_visible():
+            return self.waveforms_type
+        n_boxes = len(self.split_boxes)
+        n_pass, n_shown = self._preview_counts
+        return (
+            f'{self.waveforms_type} · {n_boxes} split box{"es" if n_boxes > 1 else ""}: '
+            f'{n_pass}/{n_shown} shown pass'
+        )
 
     # Overlap
     # -------------------------------------------------------------------------
@@ -555,8 +774,14 @@ class WaveformView(ScalingMixin, ManualClusteringView):
         self.canvas.update()
 
     def on_mouse_click(self, e):
-        """Select a channel by clicking on a box in the waveform view."""
+        """Select a channel by clicking on a box in the waveform view, or delete a split box
+        with `Alt`+right-click."""
         b = e.button
+        if b == 'Right' and 'Alt' in e.modifiers:
+            hit = self._split_box_at(e.pos)
+            if hit is not None:
+                self.remove_split_box(hit[0])
+            return
         nums = tuple(f'{i}' for i in range(10))
         if 'Control' in e.modifiers or e.key in nums:
             key = int(e.key) if e.key in nums else None
@@ -565,6 +790,386 @@ class WaveformView(ScalingMixin, ManualClusteringView):
             channel_id = self.channel_ids[channel_idx]
             logger.debug('Click on channel_id %d with key %s and button %s.', channel_id, key, b)
             emit('select_channel', self, channel_id=channel_id, key=key, button=b)
+
+    # Split boxes
+    # -------------------------------------------------------------------------
+
+    def _split_boxes_visible(self):
+        """Whether split boxes apply to what is displayed: the individual waveforms of the one
+        cluster they were drawn on."""
+        cluster_ids = list(self.cluster_ids or ())
+        return (
+            self.waveforms_type == 'waveforms'
+            and len(cluster_ids) == 1
+            and (not self.split_boxes or cluster_ids[0] == self._split_cluster_id)
+        )
+
+    def _show_split_status(self, message):
+        logger.warning(message)
+        if hasattr(self, 'dock'):
+            self.dock.set_status(message)
+
+    def _can_edit_split_boxes(self):
+        eligible = (
+            self._split_boxes_visible()
+            and bool(self._displayed_bunchs)
+            and self._displayed_bunchs[0].data is not None
+            and self.data_bounds is not None
+        )
+        if eligible and self._split_is_eligible is not None:
+            eligible = bool(self._split_is_eligible())
+        if not eligible:
+            self._show_split_status(
+                'Waveform box splitting requires one selected cluster, individual waveforms, '
+                'and inactive Merge mode.'
+            )
+        return eligible
+
+    def _channel_box_bounds(self):
+        """Return the `(n_channels, 4)` NDC bounds of the channel subplots, before pan and zoom.
+
+        This mirrors the GLSL of the Boxed layout, including box and probe scaling, which
+        `Boxed.box_bounds` leaves out.
+
+        """
+        boxed = self.canvas.boxed
+        center = np.asarray(boxed.box_pos, dtype=np.float64) * np.asarray(
+            boxed._layout_scaling, dtype=np.float64
+        )
+        half = np.asarray(boxed.box_size, dtype=np.float64) * np.asarray(
+            boxed._box_scaling, dtype=np.float64
+        )
+        return np.c_[center - half, center + half]
+
+    def _window_to_ndc(self, pos):
+        return np.asarray(self.canvas.window_to_ndc(pos), dtype=np.float64).ravel()[:2]
+
+    def _channel_index(self, channel_id):
+        """Index of a channel's subplot, or None if the channel is not displayed."""
+        channel_ids = list(self.channel_ids or ())
+        return channel_ids.index(channel_id) if channel_id in channel_ids else None
+
+    def _channel_index_at(self, ndc):
+        """Index of the channel subplot containing a position in NDC, or None."""
+        if not self.channel_ids:
+            return None
+        bounds = self._channel_box_bounds()
+        center = 0.5 * (bounds[:, :2] + bounds[:, 2:])
+        half = 0.5 * (bounds[:, 2:] - bounds[:, :2])
+        distance = np.max(np.abs(ndc - center) / half, axis=1)
+        index = int(np.argmin(distance))
+        return index if distance[index] <= 1 else None
+
+    def _ndc_to_data(self, ndc, channel_index):
+        """Convert a position in NDC into data coordinates in a channel subplot."""
+        x0, y0, x1, y1 = self._channel_box_bounds()[channel_index]
+        local = 2 * (np.asarray(ndc) - (x0, y0)) / (x1 - x0, y1 - y0) - 1
+        return Range(NDC, self.data_bounds).apply(local[np.newaxis, :])[0]
+
+    def _data_to_ndc(self, point, channel_index):
+        """Convert data coordinates in a channel subplot into a position in NDC."""
+        x0, y0, x1, y1 = self._channel_box_bounds()[channel_index]
+        local = Range(self.data_bounds, NDC).apply(np.atleast_2d(point).astype(np.float64))[0]
+        return (x0, y0) + (local + 1) * 0.5 * (x1 - x0, y1 - y0)
+
+    def _split_box_at(self, pos):
+        """Return `(index, edges)` for the topmost split box at a mouse position, or None.
+
+        `edges` is the set of grabbed edges among `left`, `right`, `bottom` and `top`; it is
+        empty when the position is inside the box, away from its edges.
+
+        """
+        if not self.split_boxes or not self._split_boxes_visible() or self.data_bounds is None:
+            return None
+        ndc = self._window_to_ndc(pos)
+        grab = np.asarray(pos, dtype=np.float64) + self.split_box_grab_distance
+        tol_x, tol_y = np.abs(self._window_to_ndc(grab) - ndc)
+        x, y = ndc
+        for index in reversed(range(len(self.split_boxes))):
+            box = self.split_boxes[index]
+            channel_index = self._channel_index(box.channel_id)
+            if channel_index is None:
+                continue
+            bx0, by0 = self._data_to_ndc((box.x0, box.y0), channel_index)
+            bx1, by1 = self._data_to_ndc((box.x1, box.y1), channel_index)
+            if not (bx0 - tol_x <= x <= bx1 + tol_x and by0 - tol_y <= y <= by1 + tol_y):
+                continue
+            edges = set()
+            if abs(x - bx0) <= tol_x:
+                edges.add('left')
+            elif abs(x - bx1) <= tol_x:
+                edges.add('right')
+            if abs(y - by0) <= tol_y:
+                edges.add('bottom')
+            elif abs(y - by1) <= tol_y:
+                edges.add('top')
+            return index, frozenset(edges)
+        return None
+
+    def _update_split_box_visuals(self):
+        """Draw the split boxes in their channel subplots, or hide them."""
+        boxes = []
+        if self._split_boxes_visible() and self.data_bounds is not None:
+            for box in self.split_boxes:
+                channel_index = self._channel_index(box.channel_id)
+                if channel_index is not None:
+                    boxes.append((box, channel_index))
+        if not boxes:
+            self.split_box_visual.hide()
+            self.split_box_fill_visual.hide()
+            return
+        to_ndc = Range(self.data_bounds, NDC)
+        self.split_box_visual.reset_batch()
+        self.split_box_fill_visual.reset_batch()
+        for box, channel_index in boxes:
+            corners = np.array([[box.x0, box.y0], [box.x1, box.y1]], dtype=np.float64)
+            (x0, y0), (x1, y1) = to_ndc.apply(corners)
+            outline = np.array(
+                [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]],
+                dtype=np.float64,
+            )
+            self.split_box_visual.add_batch_data(
+                pos=outline,
+                color=self.split_box_color,
+                box_index=np.full(2 * len(outline), channel_index),
+            )
+            triangles = np.array(
+                [[x0, y0], [x1, y0], [x1, y1], [x0, y0], [x1, y1], [x0, y1]], dtype=np.float64
+            )
+            self.split_box_fill_visual.add_batch_data(
+                pos=triangles,
+                color=self.split_box_fill_color,
+                box_index=np.full(len(triangles), channel_index),
+            )
+        self.canvas.update_visual(self.split_box_fill_visual)
+        self.canvas.update_visual(self.split_box_visual)
+        self.split_box_fill_visual.show()
+        self.split_box_visual.show()
+
+    @staticmethod
+    def _clipped_box(box):
+        """Normalize a box and restrict its time span to the waveform window."""
+        box = WaveformSplitBox.from_corners(box.channel_id, (box.x0, box.y0), (box.x1, box.y1))
+        x0, x1 = np.clip((box.x0, box.x1), -1.0, 1.0)
+        return WaveformSplitBox(box.channel_id, float(x0), float(x1), box.y0, box.y1)
+
+    def add_split_box(self, box):
+        """Add a split box, a `WaveformSplitBox` on one of the displayed channels.
+
+        The spikes whose waveforms pass through every box are previewed in the split color
+        and split off by the split action (`K`). Return the index of the new box.
+
+        """
+        cluster_ids = list(self.cluster_ids or ())
+        if len(cluster_ids) != 1:
+            raise ValueError('Split boxes require exactly one displayed cluster.')
+        if self._channel_index(box.channel_id) is None:
+            raise ValueError(f'Channel {box.channel_id} is not displayed.')
+        if self.split_boxes and cluster_ids[0] != self._split_cluster_id:
+            self._reset_split_boxes()
+        if not self.split_boxes:
+            # Starting a box selection clears the lassos and thresholds of other views.
+            self.activate_split_selection()
+        self._split_cluster_id = cluster_ids[0]
+        self.split_boxes = tuple(self.split_boxes) + (self._clipped_box(box),)
+        self._refresh_split_preview()
+        return len(self.split_boxes) - 1
+
+    def _replace_split_box(self, index, box):
+        boxes = list(self.split_boxes)
+        boxes[index] = self._clipped_box(box)
+        self.split_boxes = tuple(boxes)
+        self._refresh_split_preview()
+
+    def remove_split_box(self, index):
+        """Remove the split box with the given index."""
+        boxes = list(self.split_boxes)
+        del boxes[index]
+        self.split_boxes = tuple(boxes)
+        self._split_box_drag = None
+        self._refresh_split_preview()
+
+    def _reset_split_boxes(self):
+        self.split_boxes = ()
+        self._split_cluster_id = None
+        self._split_box_drag = None
+        self._update_split_box_visuals()
+
+    def clear_waveform_split_boxes(self):
+        """Clear the waveform split boxes."""
+        if not self.split_boxes:
+            return
+        self._reset_split_boxes()
+        self._refresh_split_preview()
+
+    def clear_split_selection(self):
+        """Clear the split boxes when another view starts a split selection."""
+        self.clear_waveform_split_boxes()
+
+    def on_cluster(self, up):
+        """Clear the split boxes after any clustering change, including undo and redo."""
+        self.clear_waveform_split_boxes()
+
+    def on_mouse_press(self, e):
+        """Start drawing, moving or resizing a split box with `Alt`+left-drag."""
+        if e.button != 'Left' or 'Alt' not in e.modifiers:
+            return
+        if not self._can_edit_split_boxes():
+            return
+        ndc = self._window_to_ndc(e.pos)
+        hit = self._split_box_at(e.pos)
+        if hit is not None:
+            index, edges = hit
+            box = self.split_boxes[index]
+            channel_index = self._channel_index(box.channel_id)
+            mode = 'resize' if edges else 'move'
+        else:
+            channel_index = self._channel_index_at(ndc)
+            if channel_index is None:
+                return
+            index, edges, box, mode = None, frozenset(), None, 'create'
+        self._split_box_drag = Bunch(
+            mode=mode,
+            index=index,
+            edges=edges,
+            box=box,
+            channel_index=channel_index,
+            channel_id=self.channel_ids[channel_index],
+            origin=self._ndc_to_data(ndc, channel_index),
+            press_pos=np.asarray(e.pos, dtype=np.float64),
+        )
+
+    def _drag_split_box(self, pos):
+        drag = self._split_box_drag
+        point = self._ndc_to_data(self._window_to_ndc(pos), drag.channel_index)
+        if drag.mode == 'create':
+            if drag.index is None:
+                distance = np.abs(np.asarray(pos, dtype=np.float64) - drag.press_pos).max()
+                if distance < self.split_box_min_drag:
+                    return
+                box = WaveformSplitBox.from_corners(drag.channel_id, drag.origin, point)
+                drag.index = self.add_split_box(box)
+                return
+            box = WaveformSplitBox.from_corners(drag.channel_id, drag.origin, point)
+        elif drag.mode == 'move':
+            dx, dy = point - drag.origin
+            old = drag.box
+            # Keep the whole box inside the waveform window without changing its width.
+            width = old.x1 - old.x0
+            x0 = float(np.clip(old.x0 + dx, -1.0, 1.0 - width))
+            box = WaveformSplitBox(old.channel_id, x0, x0 + width, old.y0 + dy, old.y1 + dy)
+        else:
+            old = drag.box
+            x0, x1, y0, y1 = old.x0, old.x1, old.y0, old.y1
+            x, y = point
+            if 'left' in drag.edges:
+                x0 = x
+            if 'right' in drag.edges:
+                x1 = x
+            if 'bottom' in drag.edges:
+                y0 = y
+            if 'top' in drag.edges:
+                y1 = y
+            box = WaveformSplitBox.from_corners(old.channel_id, (x0, y0), (x1, y1))
+        self._replace_split_box(drag.index, box)
+
+    def on_mouse_move(self, e):
+        """Draw, move or resize the split box being dragged."""
+        if self._split_box_drag is None:
+            return
+        if e.button != 'Left' or 'Alt' not in (e.mouse_press_modifiers or ()):
+            return
+        if self._split_box_drag.index is not None and self._split_box_drag.index >= len(
+            self.split_boxes
+        ):  # pragma: no cover
+            self._split_box_drag = None
+            return
+        self._drag_split_box(e.pos)
+
+    def on_mouse_release(self, e):
+        """Finish dragging a split box."""
+        if self._split_box_drag is None:
+            return
+        drag = self._split_box_drag
+        if e.button == 'Left' and drag.index is not None and drag.index < len(self.split_boxes):
+            self._drag_split_box(e.pos)
+        self._split_box_drag = None
+
+    def on_request_split(self, sender=None):
+        """Return the spikes of the selected cluster whose waveforms pass through every box.
+
+        Every spike of the cluster is tested, not only the displayed ones. A selection with
+        no spike or with the whole cluster is rejected and the boxes stay in place.
+
+        """
+        empty = np.array([], dtype=np.int64)
+        if not self.split_boxes:
+            return empty
+        if list(self.cluster_ids or ()) != [self._split_cluster_id]:
+            # The selection changed while the view was hidden: these boxes were drawn on
+            # another cluster's waveforms.
+            self.clear_waveform_split_boxes()
+            return empty
+        if not self._split_boxes_visible() or (
+            self._split_is_eligible is not None and not self._split_is_eligible()
+        ):
+            self._show_split_status(
+                'Waveform box split requires one selected cluster shown as individual '
+                'waveforms, and inactive Merge mode.'
+            )
+            return empty
+        if self._split_waveforms is None:
+            self._show_split_status('Waveform box splitting is not available in this view.')
+            return empty
+        cluster_id = self.cluster_ids[0]
+        batches = self._split_waveforms(cluster_id)
+        if batches is None:
+            self._show_split_status(
+                'Waveform box split rejected: the waveforms of every spike in the cluster are '
+                'needed, and the raw data is not available.'
+            )
+            return empty
+        boxes = tuple(self.split_boxes)
+        all_ids, selected = [], []
+        for batch in batches:
+            spike_ids = np.asarray(batch.spike_ids, dtype=np.int64)
+            if batch.data is None or len(batch.data) != len(spike_ids):
+                self._show_split_status(
+                    'Waveform box split rejected: the waveforms of some spikes could not be '
+                    'loaded. Is the raw data available?'
+                )
+                return empty
+            box_channels = {int(box.channel_id) for box in boxes}
+            if not box_channels.issubset(int(c) for c in batch.channel_ids):
+                self._show_split_status(
+                    'Waveform box split rejected: a box is on a channel that is no longer '
+                    'displayed for this cluster.'
+                )
+                return empty
+            all_ids.append(spike_ids)
+            selected.append(spike_ids[waveforms_pass_boxes(batch.data, batch.channel_ids, boxes)])
+        n_spikes = len(np.unique(np.concatenate(all_ids))) if all_ids else 0
+        out = np.unique(np.concatenate(selected)) if selected else empty
+        if not len(out):
+            self._show_split_status(
+                'Waveform box split rejected: no spike passes through every box.'
+            )
+            return empty
+        if len(out) == n_spikes:
+            self._show_split_status(
+                'Waveform box split rejected: every spike passes through every box.'
+            )
+            return empty
+        logger.info(
+            'Waveform box split: %d of %d spikes of cluster %s pass through %d box%s.',
+            len(out),
+            n_spikes,
+            cluster_id,
+            len(boxes),
+            'es' if len(boxes) > 1 else '',
+        )
+        self.clear_waveform_split_boxes()
+        return out.astype(np.int64, copy=False)
 
     @property
     def waveforms_type(self):

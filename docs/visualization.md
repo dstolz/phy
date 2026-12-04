@@ -204,6 +204,38 @@ You can select a channel with **Control+click** (this impacts the feature view).
 
 You can show: spike waveforms, mean spike waveforms, or template waveforms (`toggle_mean_waveforms` and `toggle_templates` actions).
 
+#### Splitting with waveform boxes
+
+With exactly one cluster selected in Normal mode, you can split it with
+voltage/time boxes drawn on its individual spike waveforms, like a window
+discriminator:
+
+* **Alt+left-drag** on a channel draws a box on that channel. Draw as many
+  boxes as you need, on one or several channels.
+* **Alt+left-drag** inside a box moves it; on an edge or a corner, it resizes it.
+* **Alt+right-click** on a box deletes it. **View > Clear waveform split boxes**
+  deletes them all.
+
+A spike is selected when its waveform passes through **every** box. A waveform
+passes through a box when its trace touches the box, including the straight
+line between two successive samples, so a steep spike edge cannot jump over a
+thin box. Box edges count as inside. Selected waveforms are shown in orange and
+update as you edit the boxes; the view's status bar shows how many of the
+displayed waveforms pass.
+
+Press `K` to split the selected spikes into a new cluster; the remaining spikes
+go to another new cluster, as with any split. The split tests every spike in the
+cluster, not only the displayed waveforms: their waveforms are loaded on the
+displayed channels with the same median subtraction and filter as the view. This
+can take a few seconds for large clusters, and it needs the raw data for spikes
+outside a stored waveform subset (`phy extract-waveforms`). Boxes that select no
+spike or every spike are left in place and cannot be committed.
+
+Boxes are transient. They are cleared when you select another cluster, after a
+split or any other clustering change (including undo and redo), and when you
+start a lasso or an amplitude threshold in another view. They are hidden, but
+kept, while mean or template waveforms are shown.
+
 #### Keyboard shortcuts
 
 ```text

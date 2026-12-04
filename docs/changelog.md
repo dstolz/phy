@@ -76,6 +76,12 @@ behavior they verify rather than listed separately.
   to commit an exact all-spike split. Individual waveform traces receive the
   same transient preview; **Control+right-click** or **View > Clear amplitude
   split threshold** clears it.
+- Split one selected cluster with voltage/time boxes drawn on its individual
+  waveforms in the Waveform View, like a window discriminator: `Alt`-left-drag
+  draws, moves, or resizes a box on any displayed channel and `Alt`-right-click
+  deletes it. Waveforms passing through every box are previewed in orange as the
+  boxes change, and `K` splits every matching spike of the cluster, not only the
+  displayed ones.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands

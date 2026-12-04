@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 from phylib.io.array import SpikeSelector, _flatten
+from phylib.io.traces import extract_waveforms
 from phylib.stats import correlograms
 from phylib.utils import Bunch, connect, emit, unconnect
 from phylib.utils._misc import write_tsv
@@ -275,6 +276,8 @@ class WaveformMixin:
     n_spikes_waveforms = 100
     n_spikes_waveforms_total = None
     batch_size_waveforms = 10
+    # Number of waveforms loaded at once when testing a whole cluster against split boxes.
+    batch_size_split_waveforms = 1000
 
     _state_params = (
         'n_spikes_waveforms',
@@ -329,6 +332,79 @@ class WaveformMixin:
         spike_ids = self._get_amplitude_spike_ids(cluster_id)
         return np.mean(self.get_spike_raw_amplitudes(spike_ids))
 
+    def _preprocess_waveforms(self, data):
+        """Subtract each waveform's median and apply the current raw data filter.
+
+        The Waveform View and the waveform box split both use this function, so that a box
+        selects the same spikes in the preview and in the committed split.
+
+        """
+        if data is None:
+            return None
+        data = data - np.median(data, axis=1)[:, np.newaxis, :]
+        return self.raw_data_filter.apply(data, axis=1)
+
+    def _get_split_waveforms(self, cluster_id):
+        """Return the waveforms of every spike in a cluster, in batches, for a box split.
+
+        Waveforms use the cluster's displayed channels and the Waveform View preprocessing.
+        Spikes in a stored waveform subset are loaded from it, as in the Waveform View, and
+        the others from the raw data. Return None if spikes outside a stored subset have no
+        waveform because the raw data is missing. A batch's `data` is None when the model
+        cannot load its waveforms.
+
+        """
+        spike_ids = np.asarray(
+            self.supervisor.clustering.spikes_per_cluster.get(cluster_id, ()), dtype=np.int64
+        )
+        channel_ids = self.get_best_channels(cluster_id)
+        stored = getattr(self.model, 'spike_waveforms', None)
+        stored_mask = (
+            np.isin(spike_ids, stored.spike_ids)
+            if stored is not None
+            else np.zeros(len(spike_ids), dtype=bool)
+        )
+        # Spikes outside a stored subset need the raw data. Without a stored subset, the
+        # model loads every waveform itself and returns None when it cannot.
+        if (
+            stored is not None
+            and not stored_mask.all()
+            and getattr(self.model, 'traces', None) is None
+        ):
+            return None
+        batch_size = self.batch_size_split_waveforms
+
+        def load(ids, from_stored):
+            if stored is None or from_stored:
+                return self.model.get_waveforms(ids, channel_ids)
+            # The model would try the stored subset first and warn before falling back to
+            # the raw data, so extract spikes outside the subset from the raw data directly.
+            return extract_waveforms(
+                self.model.traces,
+                self.model.spike_samples[ids],
+                channel_ids,
+                n_samples_waveforms=self.model.n_samples_waveforms,
+            )
+
+        def batches():
+            for start in range(0, len(spike_ids), batch_size):
+                ids = spike_ids[start : start + batch_size]
+                in_stored = stored_mask[start : start + batch_size]
+                # Preprocess each source separately, in its own dtype, exactly as the
+                # Waveform View does, so that a displayed spike is classified identically.
+                for group, from_stored in ((ids[in_stored], True), (ids[~in_stored], False)):
+                    if len(group):
+                        yield Bunch(
+                            spike_ids=group,
+                            data=self._preprocess_waveforms(load(group, from_stored)),
+                            channel_ids=channel_ids,
+                        )
+
+        logger.debug(
+            'Load %d waveforms of cluster %s for a box split.', len(spike_ids), cluster_id
+        )
+        return batches()
+
     def _get_waveforms_with_n_spikes(self, cluster_id, n_spikes_waveforms, current_filter=None):
         # HACK: we pass self.raw_data_filter.current_filter so that it is cached properly.
         pos = self.model.channel_positions
@@ -351,14 +427,8 @@ class WaveformMixin:
         channel_labels = self._get_channel_labels(channel_ids)
 
         # Load the waveforms, either from the raw data directly, or from the _phy_spikes* files.
-        data = self.model.get_waveforms(spike_ids, channel_ids)
-        if data is not None:
-            data = data - np.median(data, axis=1)[:, np.newaxis, :]
+        data = self._preprocess_waveforms(self.model.get_waveforms(spike_ids, channel_ids))
         assert data.ndim == 3  # n_spikes, n_samples, n_channels
-
-        # Filter the waveforms.
-        if data is not None:
-            data = self.raw_data_filter.apply(data, axis=1)
         return Bunch(
             data=data,
             # Keep the identity of individual waveform traces.  This is used
@@ -418,7 +488,19 @@ class WaveformMixin:
         waveforms_dict = self._get_waveforms_dict()
         if not waveforms_dict:
             return
-        view = WaveformView(waveforms_dict, sample_rate=self.model.sample_rate)
+
+        def split_is_eligible():
+            return (
+                len(self.supervisor.selected) == 1
+                and not self.supervisor.selection.state.is_merge_mode
+            )
+
+        view = WaveformView(
+            waveforms_dict,
+            sample_rate=self.model.sample_rate,
+            split_waveforms=self._get_split_waveforms,
+            split_is_eligible=split_is_eligible,
+        )
         view.ex_status = self.raw_data_filter.current
         preview_amplitude_cache = {}
 
@@ -474,6 +556,15 @@ class WaveformMixin:
             # A new waveform selection has different displayed identities and
             # must not reuse the previous preview cache.
             clear_amplitude_split_preview()
+            # Split boxes belong to one cluster's waveforms. Clear them here too, as a
+            # hidden Waveform View defers its own selection update.
+            if list(cluster_ids) != [view._split_cluster_id] or not split_is_eligible():
+                view.clear_waveform_split_boxes()
+
+        @connect(sender=self.supervisor)
+        def on_cluster(sender, up):
+            # Any clustering change, including undo and redo, invalidates the boxes.
+            view.clear_waveform_split_boxes()
 
         @connect
         def on_selected_channel_changed(sender):
@@ -535,6 +626,7 @@ class WaveformMixin:
             unconnect(on_view_attached)
             unconnect(on_amplitude_split_preview_changed)
             unconnect(on_select)
+            unconnect(on_cluster)
             unconnect(on_selected_channel_changed)
             unconnect(on_selected_feature_changed)
 

@@ -117,6 +117,14 @@ evaluated over every eligible spike in the cluster. Use
 **Control+right-click** or **View > Clear amplitude split threshold** to clear
 the threshold; an empty or whole-cluster threshold is not committed.
 
+You can also split one selected cluster with voltage/time boxes drawn on its
+waveforms in the Waveform View. Hold **Alt** and left-drag on a channel to draw
+a box; Alt+drag moves or resizes a box, and Alt+right-click deletes it. Spikes
+whose waveforms pass through every box are shown in orange; press `K` to split
+them off. As with a threshold, the split tests every spike in the cluster, not
+only the displayed waveforms. See
+[Splitting with waveform boxes](visualization.md#splitting-with-waveform-boxes).
+
 
 ## Wizard
 

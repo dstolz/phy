@@ -7,13 +7,18 @@
 import numpy as np
 from numpy.testing import assert_allclose as ac
 from phylib.io.mock import artificial_waveforms
-from phylib.utils import Bunch, connect
+from phylib.utils import Bunch, connect, emit, unconnect
 from phylib.utils.geometry import staggered_positions
 
 from phy.gui.qt import Qt
-from phy.plot.tests import key_press, key_release, mouse_click
+from phy.plot.tests import key_press, key_release, mouse_click, mouse_drag
 
-from ..waveform import WaveformView
+from ..waveform import (
+    WaveformSplitBox,
+    WaveformView,
+    _traces_enter_box,
+    waveforms_pass_boxes,
+)
 from . import _stop_and_close
 
 # ------------------------------------------------------------------------------
@@ -258,4 +263,372 @@ def test_waveform_view_type_shortcuts(qtbot, gui):
     qtbot.keyClick(v.canvas, Qt.Key_W, modifier=Qt.ShiftModifier)
     assert v.waveforms_type == 'waveforms'
 
+    _stop_and_close(qtbot, v)
+
+
+# ------------------------------------------------------------------------------
+# Test waveform split boxes
+# ------------------------------------------------------------------------------
+
+
+def _box(x0, x1, y0, y1, channel_id=0):
+    return WaveformSplitBox(channel_id, x0, x1, y0, y1)
+
+
+def test_traces_enter_box_follows_the_line_between_samples():
+    # Three samples: x = -1, 0, +1 are the sample indices 0, 1, 2.
+    traces = np.array([[0.0, 10.0, 0.0]])
+
+    # The rising edge crosses y=5 halfway between samples 0 and 1, where no sample lies.
+    assert _traces_enter_box(traces, _box(-0.6, -0.4, 4.0, 6.0))[0]
+    # The line stays within [4, 6] on that time span: a box above it is missed...
+    assert not _traces_enter_box(traces, _box(-0.6, -0.4, 6.01, 7.0))[0]
+    # ...but box edges are inclusive.
+    assert _traces_enter_box(traces, _box(-0.6, -0.4, 6.0, 7.0))[0]
+    assert _traces_enter_box(traces, _box(-0.1, 0.1, 10.0, 11.0))[0]
+    assert not _traces_enter_box(traces, _box(-1.0, 1.0, 10.5, 11.0))[0]
+
+    # Zero-width boxes test one time point, including the last sample.
+    assert _traces_enter_box(traces, _box(0.0, 0.0, 9.5, 10.5))[0]
+    assert _traces_enter_box(traces, _box(1.0, 1.0, -0.5, 0.5))[0]
+    assert not _traces_enter_box(traces, _box(1.0, 1.0, 0.5, 1.0))[0]
+
+    # A box outside the waveform window selects nothing.
+    assert not _traces_enter_box(traces, _box(1.5, 2.0, -100.0, 100.0))[0]
+
+    # Missing values never touch a box.
+    assert not _traces_enter_box(np.full((1, 3), np.nan), _box(-1, 1, -1e9, 1e9))[0]
+
+    # Integer waveforms are interpolated without overflow.
+    int_traces = np.array([[-30000, 30000, 0]], dtype=np.int16)
+    assert _traces_enter_box(int_traces, _box(-0.6, -0.4, -1000.0, 1000.0))[0]
+
+
+def test_waveforms_pass_every_box():
+    # 3 spikes, 3 samples, 2 channels with ids 5 and 7.
+    data = np.zeros((3, 3, 2))
+    data[0, 1, :] = 10  # peaks on both channels
+    data[1, 1, 0] = 10  # peaks on channel 5 only
+    channel_ids = [5, 7]
+    boxes = [_box(-0.1, 0.1, 5, 15, channel_id=5), _box(-0.1, 0.1, 5, 15, channel_id=7)]
+
+    np.testing.assert_array_equal(waveforms_pass_boxes(data, channel_ids, boxes), [1, 0, 0])
+    np.testing.assert_array_equal(waveforms_pass_boxes(data, channel_ids, boxes[:1]), [1, 1, 0])
+    # No box selects nothing; a box on a channel without data cannot be passed.
+    assert not waveforms_pass_boxes(data, channel_ids, []).any()
+    assert not waveforms_pass_boxes(data, channel_ids, [_box(-1, 1, -100, 100, 9)]).any()
+
+
+N_SAMPLES = 21
+PEAK = (N_SAMPLES - 1) // 2
+
+
+def _peak_waveforms(amplitudes, n_channels=3):
+    """One spike per amplitude, with a sharp peak at the window center on channel 0."""
+    amplitudes = np.asarray(amplitudes, dtype=np.float64)
+    data = np.zeros((len(amplitudes), N_SAMPLES, n_channels))
+    data[:, PEAK, 0] = amplitudes
+    return data
+
+
+def _box_view(qtbot, gui, split_waveforms=None, split_is_eligible=None):
+    n_channels = 3
+    spike_ids = np.array([100, 101, 102, 103])
+    calls = []
+
+    def get_waveforms(cluster_id):
+        calls.append(cluster_id)
+        return Bunch(
+            data=_peak_waveforms([10, 20, 30, 40], n_channels),
+            spike_ids=spike_ids,
+            channel_ids=np.arange(n_channels),
+            channel_positions=staggered_positions(n_channels),
+        )
+
+    def get_mean_waveforms(cluster_id):
+        b = get_waveforms(cluster_id)
+        b.data = b.data.mean(axis=0)[np.newaxis]
+        del b['spike_ids']
+        return b
+
+    v = WaveformView(
+        waveforms={'waveforms': get_waveforms, 'mean_waveforms': get_mean_waveforms},
+        sample_rate=10000.0,
+        split_waveforms=split_waveforms,
+        split_is_eligible=split_is_eligible,
+    )
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    v.on_select(cluster_ids=[0])
+    v._test_calls = calls
+    return v
+
+
+def _trace_colors(v):
+    """Return one color per displayed spike."""
+    bunch = v._displayed_bunchs[0]
+    n_spikes, n_channels = len(bunch.data), len(bunch.channel_ids)
+    return np.broadcast_to(bunch.color, (n_spikes * n_channels, 4))[::n_channels]
+
+
+def _previewed(v):
+    return np.all(_trace_colors(v) == v.split_preview_color, axis=1)
+
+
+def _data_to_window(v, point, channel_id=0):
+    """Pixel position of a data point in a channel subplot, through pan and zoom."""
+    ndc = v._data_to_ndc(point, v._channel_index(channel_id))
+    panzoom = v.canvas.panzoom
+    position = (ndc + np.asarray(panzoom.pan)) * np.asarray(panzoom._zoom_aspect())
+    w, h = v.canvas.get_size()
+    return ((position[0] + 1) * w / 2.0, (1 - position[1]) * h / 2.0)
+
+
+def test_waveform_view_split_box_preview(qtbot, gui):
+    v = _box_view(qtbot, gui)
+    base = np.asarray(v._displayed_bunchs[0].base_color)
+
+    v.add_split_box(_box(0.0, 0.0, 25, 35))
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 0])
+    np.testing.assert_array_equal(_trace_colors(v)[0], base)
+    assert '1 split box: 1/4 shown pass' in v.status
+    assert not v.split_box_visual._hidden
+    # Boxes recolor the cached waveforms: the provider is not called again.
+    assert v._test_calls == [0]
+
+    # A second box must also be passed: on channel 1, no waveform reaches it.
+    index = v.add_split_box(_box(-1, 1, 5, 50, channel_id=1))
+    assert not _previewed(v).any()
+    v.remove_split_box(index)
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 0])
+
+    # The boxes are hidden, but kept, with mean waveforms.
+    v.toggle_mean_waveforms(True)
+    assert v.split_box_visual._hidden
+    assert v.status == 'mean_waveforms'
+    assert len(v.on_request_split()) == 0
+    v.toggle_mean_waveforms(False)
+    assert not v.split_box_visual._hidden
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 0])
+
+    v.clear_waveform_split_boxes()
+    assert not v.split_boxes
+    assert v.split_box_visual._hidden
+    assert not _previewed(v).any()
+    assert v.status == 'waveforms'
+
+    with np.testing.assert_raises(ValueError):
+        v.add_split_box(_box(-0.1, 0.1, 0, 1, channel_id=9))
+    v.on_select(cluster_ids=[0, 1])
+    with np.testing.assert_raises(ValueError):
+        v.add_split_box(_box(-0.1, 0.1, 0, 1))
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_box_mouse(qtbot, gui):
+    v = _box_view(qtbot, gui)
+
+    # Plain left-drag pans and does not draw a box.
+    p0, p1 = _data_to_window(v, (-0.5, 15)), _data_to_window(v, (0.5, 25))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left')
+    assert not v.split_boxes
+    v.canvas.panzoom.reset()
+
+    # Alt+left-drag draws a box in the channel subplot under the cursor.
+    p0, p1 = _data_to_window(v, (-0.5, 15)), _data_to_window(v, (0.5, 25))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert len(v.split_boxes) == 1
+    box = v.split_boxes[0]
+    assert box.channel_id == 0
+    ac([box.x0, box.x1], [-0.5, 0.5], atol=0.05)
+    ac([box.y0, box.y1], [15, 25], atol=1.0)
+    # The box spans the peak time: larger spikes cross it on their rising edge.
+    np.testing.assert_array_equal(_previewed(v), [0, 1, 1, 1])
+
+    # Alt+drag from inside the box moves it.
+    p0, p1 = _data_to_window(v, (0.0, 20)), _data_to_window(v, (0.0, 30))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert len(v.split_boxes) == 1
+    ac([v.split_boxes[0].y0, v.split_boxes[0].y1], [25, 35], atol=1.0)
+    ac([v.split_boxes[0].x0, v.split_boxes[0].x1], [-0.5, 0.5], atol=0.05)
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 1])
+
+    # Alt+drag on the top edge resizes it.
+    box = v.split_boxes[0]
+    p0 = _data_to_window(v, (0.0, box.y1))
+    p1 = _data_to_window(v, (0.0, 45))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert len(v.split_boxes) == 1
+    ac(v.split_boxes[0].y0, box.y0)
+    ac(v.split_boxes[0].y1, 45, atol=1.0)
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 1])
+
+    # Dragging beyond the subplot clips the box to the waveform window.
+    p0, p1 = _data_to_window(v, (0.5, -5)), _data_to_window(v, (3.0, 5))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert len(v.split_boxes) == 2
+    ac([v.split_boxes[1].x0, v.split_boxes[1].x1], [0.5, 1.0], atol=0.05)
+
+    # Alt+right-click deletes the box under the cursor.
+    mouse_click(qtbot, v.canvas, _data_to_window(v, (0.0, 40)), button='right', modifiers=('Alt',))
+    assert len(v.split_boxes) == 1
+    ac(v.split_boxes[0].x0, 0.5, atol=0.05)
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_box_mouse_follows_zoom_and_scaling(qtbot, gui):
+    v = _box_view(qtbot, gui)
+    bounds = v._channel_box_bounds()
+    # Without scaling, the bounds are those of the Boxed layout.
+    ac(bounds, v.canvas.boxed.box_bounds)
+
+    v.widen()
+    v.extend_vertically()
+    v.canvas.panzoom.zoom = (1.5, 1.25)
+    v.canvas.panzoom.pan = (0.1, -0.05)
+    scaled = v._channel_box_bounds()
+    ac(scaled[:, 2] - scaled[:, 0], 1.1 * (bounds[:, 2] - bounds[:, 0]))
+    point = (0.3, 17.0)
+    ac(v._ndc_to_data(v._data_to_ndc(point, 1), 1), point)
+
+    p0, p1 = _data_to_window(v, (-0.2, 25)), _data_to_window(v, (0.2, 35))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert len(v.split_boxes) == 1
+    ac([v.split_boxes[0].x0, v.split_boxes[0].x1], [-0.2, 0.2], atol=0.05)
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 1])
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_box_eligibility(qtbot, gui):
+    eligible = [False]
+    v = _box_view(qtbot, gui, split_is_eligible=lambda: eligible[0])
+    p0, p1 = _data_to_window(v, (-0.5, 15)), _data_to_window(v, (0.5, 25))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert not v.split_boxes
+
+    eligible[0] = True
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert len(v.split_boxes) == 1
+
+    # A split is refused if the selection becomes ineligible, and the boxes are kept.
+    eligible[0] = False
+    assert len(v.on_request_split()) == 0
+    assert len(v.split_boxes) == 1
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_box_split_tests_every_spike(qtbot, gui):
+    # The cluster has 10 spikes, but only 4 are displayed. Spike 109 is not displayed and
+    # passes the box: it must be split off too.
+    cluster_spikes = np.arange(100, 110)
+    amplitudes = np.array([10, 20, 30, 40, 30, 10, 10, 10, 10, 31])
+    available = [True]
+    requested = []
+
+    def split_waveforms(cluster_id):
+        requested.append(cluster_id)
+        if not available[0]:
+            return None
+        # Two batches, as a controller loads a large cluster.
+        return (
+            Bunch(
+                spike_ids=cluster_spikes[i : i + 6],
+                data=_peak_waveforms(amplitudes[i : i + 6]),
+                channel_ids=np.arange(3),
+            )
+            for i in (0, 6)
+        )
+
+    v = _box_view(qtbot, gui, split_waveforms=split_waveforms)
+
+    # A box that every spike passes is rejected and kept.
+    v.add_split_box(_box(-1, 1, -1, 1))
+    assert len(v.on_request_split()) == 0
+    assert len(v.split_boxes) == 1
+
+    # A box that no spike passes is rejected and kept.
+    v.clear_waveform_split_boxes()
+    v.add_split_box(_box(-0.1, 0.1, 100, 200))
+    assert len(v.on_request_split()) == 0
+    assert len(v.split_boxes) == 1
+
+    # Without the waveforms of every spike, the split is refused.
+    v.clear_waveform_split_boxes()
+    v.add_split_box(_box(0.0, 0.0, 25, 35))
+    available[0] = False
+    assert len(v.on_request_split()) == 0
+    assert len(v.split_boxes) == 1
+
+    available[0] = True
+    out = v.on_request_split()
+    assert out.dtype == np.int64
+    np.testing.assert_array_equal(out, [102, 104, 109])
+    assert requested == [0, 0, 0, 0]
+    # A successful request clears the boxes.
+    assert not v.split_boxes
+    assert v.split_box_visual._hidden
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_boxes_belong_to_one_cluster(qtbot, gui):
+    v = _box_view(qtbot, gui, split_waveforms=lambda cluster_id: [])
+    v.add_split_box(_box(0.0, 0.0, 25, 35))
+
+    # Plotting the same cluster again keeps the boxes.
+    v.on_select(cluster_ids=[0])
+    assert len(v.split_boxes) == 1
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 0])
+
+    # A hidden view updates `cluster_ids` without plotting: the boxes must not be applied
+    # to the waveforms of another cluster.
+    v.cluster_ids = [1]
+    assert len(v.on_request_split()) == 0
+    assert not v.split_boxes
+
+    v.on_select(cluster_ids=[0])
+    v.add_split_box(_box(0.0, 0.0, 25, 35))
+    v.on_select(cluster_ids=[2])
+    assert not v.split_boxes
+
+    v.on_select(cluster_ids=[0])
+    v.add_split_box(_box(0.0, 0.0, 25, 35))
+    v.on_cluster(Bunch())
+    assert not v.split_boxes
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_boxes_are_exclusive_with_other_split_selections(qtbot, gui):
+    v = _box_view(qtbot, gui)
+    activated = []
+
+    @connect(event='split_selection_activated')
+    def on_split_selection_activated(sender):
+        activated.append(sender)
+
+    try:
+        # Drawing the first box clears the lassos and thresholds of the other views.
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        v.add_split_box(_box(-0.1, 0.1, 0, 50))
+        assert activated == [v]
+
+        # Starting a split selection in another view of the same GUI clears the boxes.
+        emit('split_selection_activated', Bunch(gui=gui))
+        assert not v.split_boxes
+        assert not _previewed(v).any()
+    finally:
+        unconnect(on_split_selection_activated)
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_boxes_take_precedence_over_highlights(qtbot, gui):
+    v = _box_view(qtbot, gui)
+    v.set_highlighted_spike_ids([100], color=(0.0, 1.0, 0.0, 1.0))
+    np.testing.assert_array_equal(_trace_colors(v)[0], (0.0, 1.0, 0.0, 1.0))
+
+    v.add_split_box(_box(0.0, 0.0, 25, 35))
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 0])
+    # Clearing highlights from another view keeps the box preview.
+    v.set_highlighted_spike_ids()
+    np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 0])
     _stop_and_close(qtbot, v)

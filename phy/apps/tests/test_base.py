@@ -38,6 +38,7 @@ from phy.cluster.views import (
     TraceView,
     WaveformView,
 )
+from phy.cluster.views.waveform import WaveformSplitBox
 from phy.gui import GUI
 from phy.gui.qt import Debouncer, create_app
 from phy.gui.widgets import Barrier
@@ -810,6 +811,186 @@ def test_amplitude_threshold_split_commits_exact_partition_and_undo_redo(qtbot, 
         redone = controller.model.spike_clusters
         np.testing.assert_array_equal(redone[expected], split_cluster)
         np.testing.assert_array_equal(redone[remaining], remaining_cluster)
+    finally:
+        gui.close()
+        controller.close()
+
+
+def _parity_waveforms(spike_ids, channel_ids):
+    """Deterministic waveforms: even spikes peak at 1000, odd spikes at 10, on every channel."""
+    spike_ids = np.asarray(spike_ids)
+    t = np.arange(MyModel.n_samples_waveforms)
+    bump = np.exp(-0.5 * ((t - 50) / 1.5) ** 2)
+    amplitudes = np.where(spike_ids % 2 == 0, 1000.0, 10.0)
+    data = amplitudes[:, np.newaxis, np.newaxis] * bump[np.newaxis, :, np.newaxis]
+    return np.repeat(data, len(channel_ids), axis=2)
+
+
+def test_split_waveforms_cover_every_spike_like_the_display(tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    try:
+        controller.model.get_waveforms = _parity_waveforms
+        controller.batch_size_split_waveforms = 7
+        cluster_spikes = np.flatnonzero(controller.model.spike_clusters == 0)
+
+        batches = list(controller._get_split_waveforms(0))
+        assert max(len(batch.spike_ids) for batch in batches) <= 7
+        spike_ids = np.concatenate([batch.spike_ids for batch in batches])
+        np.testing.assert_array_equal(spike_ids, cluster_spikes)
+        for batch in batches:
+            assert list(batch.channel_ids) == list(controller.get_best_channels(0))
+
+        # Every displayed waveform is classified from exactly the data shown.
+        displayed = controller._get_waveforms_with_n_spikes(0, 5)
+        data = np.concatenate([batch.data for batch in batches])
+        rows = np.searchsorted(spike_ids, displayed.spike_ids)
+        np.testing.assert_array_equal(data[rows], displayed.data)
+    finally:
+        controller.close()
+
+
+def test_split_waveforms_use_stored_subset_then_raw_data(tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    try:
+        model = controller.model
+        cluster_spikes = np.flatnonzero(model.spike_clusters == 0)
+        stored = cluster_spikes[::2]
+        unstored = cluster_spikes[1::2]
+        model.spike_waveforms = Bunch(spike_ids=stored)
+        from_model, from_raw = [], []
+
+        def get_waveforms(spike_ids, channel_ids):
+            from_model.append(spike_ids)
+            return _parity_waveforms(spike_ids, channel_ids)
+
+        def extract(traces, spike_samples, channel_ids, n_samples_waveforms=None):
+            assert traces is model.traces
+            from_raw.append(spike_samples)
+            return np.zeros((len(spike_samples), n_samples_waveforms, len(channel_ids)))
+
+        model.get_waveforms = get_waveforms
+        with patch('phy.apps.base.extract_waveforms', side_effect=extract):
+            batches = list(controller._get_split_waveforms(0))
+        np.testing.assert_array_equal(np.concatenate(from_model), stored)
+        np.testing.assert_array_equal(np.concatenate(from_raw), model.spike_samples[unstored])
+        spike_ids = np.sort(np.concatenate([batch.spike_ids for batch in batches]))
+        np.testing.assert_array_equal(spike_ids, cluster_spikes)
+
+        # Without raw data, spikes outside the stored subset have no waveform.
+        model.traces = None
+        assert controller._get_split_waveforms(0) is None
+        model.spike_waveforms = Bunch(spike_ids=cluster_spikes)
+        assert controller._get_split_waveforms(0) is not None
+        # Without a stored subset, the model alone decides whether it can load waveforms.
+        model.spike_waveforms = None
+        assert controller._get_split_waveforms(0) is not None
+    finally:
+        controller.close()
+
+
+def test_waveform_box_split_commits_exact_partition_and_undo_redo(qtbot, tempdir):
+    """Boxes drawn on a few displayed waveforms must split every matching spike."""
+    controller = _mock_controller(tempdir, MyControllerW)
+    controller.n_spikes_waveforms = 8
+    controller.batch_size_split_waveforms = 50
+    controller.model.get_waveforms = _parity_waveforms
+    supervisor = controller.supervisor
+    cluster_id = 0
+    original_clusters = controller.model.spike_clusters.copy()
+    cluster_spikes = np.flatnonzero(original_clusters == cluster_id)
+    expected = cluster_spikes[cluster_spikes % 2 == 0]
+    remaining = cluster_spikes[cluster_spikes % 2 == 1]
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor.select([cluster_id])
+        supervisor.block()
+        waveform = gui.list_views(WaveformView)[0]
+        waveform.waveforms_type = 'waveforms'
+        waveform.plot()
+        bunch = waveform._displayed_bunchs[0]
+        assert len(bunch.spike_ids) < len(cluster_spikes) / 10
+
+        # The large peaks cross this box; the small ones stay below it.
+        box = WaveformSplitBox(bunch.channel_ids[0], -0.05, 0.05, 300.0, 5000.0)
+        waveform.add_split_box(box)
+        n_channels = len(bunch.channel_ids)
+        colors = np.broadcast_to(bunch.color, (len(bunch.spike_ids) * n_channels, 4))
+        previewed = np.all(colors[::n_channels] == waveform.split_preview_color, axis=1)
+        np.testing.assert_array_equal(previewed, bunch.spike_ids % 2 == 0)
+
+        # This is the same request_split path invoked by the K shortcut.
+        supervisor.actions.split()
+        supervisor.block()
+        after_split = controller.model.spike_clusters.copy()
+        split_cluster = after_split[expected]
+        remaining_cluster = after_split[remaining]
+        assert len(np.unique(split_cluster)) == len(np.unique(remaining_cluster)) == 1
+        assert split_cluster[0] != remaining_cluster[0]
+        assert not np.any(after_split[cluster_spikes] == cluster_id)
+        np.testing.assert_array_equal(
+            np.flatnonzero(after_split != original_clusters), cluster_spikes
+        )
+        assert not waveform.split_boxes
+
+        supervisor.actions.undo()
+        supervisor.block()
+        np.testing.assert_array_equal(controller.model.spike_clusters, original_clusters)
+        assert not waveform.split_boxes
+
+        supervisor.actions.redo()
+        supervisor.block()
+        redone = controller.model.spike_clusters
+        np.testing.assert_array_equal(redone[expected], split_cluster)
+        np.testing.assert_array_equal(redone[remaining], remaining_cluster)
+    finally:
+        gui.close()
+        controller.close()
+
+
+def test_waveform_box_split_follows_the_selection(qtbot, tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    controller.n_spikes_waveforms = 8
+    controller.model.get_waveforms = _parity_waveforms
+    supervisor = controller.supervisor
+    original_clusters = controller.model.spike_clusters.copy()
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor.select([0])
+        supervisor.block()
+        waveform = gui.list_views(WaveformView)[0]
+        channel_id = waveform._displayed_bunchs[0].channel_ids[0]
+        box = WaveformSplitBox(channel_id, -0.05, 0.05, 300.0, 5000.0)
+        waveform.add_split_box(box)
+
+        # Selecting another cluster clears the boxes, even while the view is hidden.
+        waveform.dock.hide()
+        supervisor.select([1])
+        supervisor.block()
+        assert not waveform.split_boxes
+        waveform.dock.show()
+        supervisor.select([0])
+        supervisor.block()
+
+        # Two selected clusters cannot be split with boxes.
+        supervisor.select([0, 1])
+        supervisor.block()
+        assert not waveform._can_edit_split_boxes()
+
+        # Without raw data, the split is refused and nothing changes. (Call the Supervisor
+        # directly: a refused split never completes its TaskLogger task, so block() would
+        # time out, as for a split with an empty lasso.)
+        supervisor.select([0])
+        supervisor.block()
+        waveform.add_split_box(box)
+        # Like a template model without raw data or stored waveforms.
+        controller.model.get_waveforms = lambda spike_ids, channel_ids: None
+        assert supervisor.split() is None
+        np.testing.assert_array_equal(controller.model.spike_clusters, original_clusters)
+        assert len(waveform.split_boxes) == 1
     finally:
         gui.close()
         controller.close()

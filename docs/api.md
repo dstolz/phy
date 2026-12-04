@@ -109,6 +109,7 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 * [phy.cluster.TraceImageView](#phyclustertraceimageview)
 * [phy.cluster.TraceView](#phyclustertraceview)
 * [phy.cluster.UpdateInfo](#phyclusterupdateinfo)
+* [phy.cluster.WaveformSplitBox](#phyclusterwaveformsplitbox)
 * [phy.cluster.WaveformView](#phyclusterwaveformview)
 
 
@@ -12100,10 +12101,32 @@ Return a new Bunch instance which is a copy of the current Bunch instance.
 
 ---
 
+### phy.cluster.WaveformSplitBox
+
+A voltage/time window drawn on one channel of the waveform view.
+
+`x0 <= x1` use the waveform view's time coordinates, where -1 and +1 are the first and
+last samples of the waveform window. `y0 <= y1` are in waveform data units.
+
+---
+
+#### WaveformSplitBox.from_corners
+
+
+**`WaveformSplitBox.from_corners(channel_id, p0, p1)`**
+
+Create a box from two opposite corners `(x, y)`, in any order.
+
+---
+
 ### phy.cluster.WaveformView
 
 This view shows the waveforms of the selected clusters, on relevant channels,
 following the probe geometry.
+
+With one cluster selected, voltage/time boxes drawn on the individual waveforms
+(`Alt`+left-drag) select the spikes whose waveforms pass through every box, and the
+split action (`K`) moves those spikes to a new cluster.
 
 **Constructor**
 
@@ -12124,6 +12147,37 @@ following the probe geometry.
 * `waveforms_type : str`
     Default key of the waveforms dictionary to plot initially.
 
+* `split_waveforms : function`
+    Maps a cluster id to an iterable of Bunch instances with attributes `spike_ids`,
+    `data` and `channel_ids`, together covering **every** spike of the cluster and
+    preprocessed exactly like the displayed `waveforms`, or to `None` when they are not
+    available. Splitting with boxes is disabled without this function.
+
+* `split_is_eligible : function`
+    Optional function returning whether box splitting is currently allowed, in addition
+    to the view's own requirement of exactly one displayed cluster.
+
+---
+
+#### WaveformView.activate_split_selection
+
+
+**`WaveformView.activate_split_selection(self)`**
+
+Make this view's transient split selection the active built-in one.
+
+---
+
+#### WaveformView.add_split_box
+
+
+**`WaveformView.add_split_box(self, box)`**
+
+Add a split box, a `WaveformSplitBox` on one of the displayed channels.
+
+The spikes whose waveforms pass through every box are previewed in the split color
+and split off by the split action (`K`). Return the index of the new box.
+
 ---
 
 #### WaveformView.attach
@@ -12132,6 +12186,24 @@ following the probe geometry.
 **`WaveformView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### WaveformView.clear_split_selection
+
+
+**`WaveformView.clear_split_selection(self)`**
+
+Clear the split boxes when another view starts a split selection.
+
+---
+
+#### WaveformView.clear_waveform_split_boxes
+
+
+**`WaveformView.clear_waveform_split_boxes(self)`**
+
+Clear the waveform split boxes.
 
 ---
 
@@ -12223,13 +12295,7 @@ Switch to the next waveforms type.
 
 **`WaveformView.on_cluster(self, up)`**
 
-Callback function when a clustering action occurs. May be overridden.
-
-Note: this method is called *before* on_select() so as to give a chance to the view
-to update itself before the selection of the new clusters.
-
-This method is mostly only useful to views that show all clusters and not just the
-selected clusters (template view, raster view).
+Clear the split boxes after any clustering change, including undo and redo.
 
 ---
 
@@ -12238,7 +12304,35 @@ selected clusters (template view, raster view).
 
 **`WaveformView.on_mouse_click(self, e)`**
 
-Select a channel by clicking on a box in the waveform view.
+Select a channel by clicking on a box in the waveform view, or delete a split box
+with `Alt`+right-click.
+
+---
+
+#### WaveformView.on_mouse_move
+
+
+**`WaveformView.on_mouse_move(self, e)`**
+
+Draw, move or resize the split box being dragged.
+
+---
+
+#### WaveformView.on_mouse_press
+
+
+**`WaveformView.on_mouse_press(self, e)`**
+
+Start drawing, moving or resizing a split box with `Alt`+left-drag.
+
+---
+
+#### WaveformView.on_mouse_release
+
+
+**`WaveformView.on_mouse_release(self, e)`**
+
+Finish dragging a split box.
 
 ---
 
@@ -12248,6 +12342,18 @@ Select a channel by clicking on a box in the waveform view.
 **`WaveformView.on_mouse_wheel(self, e)`**
 
 Change the scaling with the wheel.
+
+---
+
+#### WaveformView.on_request_split
+
+
+**`WaveformView.on_request_split(self, sender=None)`**
+
+Return the spikes of the selected cluster whose waveforms pass through every box.
+
+Every spike of the cluster is tested, not only the displayed ones. A selection with
+no spike or with the whole cluster is rejected and the boxes stay in place.
 
 ---
 
@@ -12284,6 +12390,15 @@ Update the view with the current cluster selection.
 **`WaveformView.previous_waveforms_type(self)`**
 
 Switch to the previous waveforms type.
+
+---
+
+#### WaveformView.remove_split_box
+
+
+**`WaveformView.remove_split_box(self, index)`**
+
+Remove the split box with the given index.
 
 ---
 
