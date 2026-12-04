@@ -804,6 +804,8 @@ class Table(QWidget):
         self.value_names = list(value_names or self.columns)
         self.data = list(data or [])
         self._selected_ids = []
+        # (row id, view row) of the last selected row when the table last kept it in view.
+        self._revealed_selection = None
         self._hovered_row_id = None
         self._selected_index_offset = 0
         self._selected_index_by_id = None
@@ -1289,7 +1291,34 @@ class Table(QWidget):
                     QItemSelectionModel.Select | QItemSelectionModel.Rows,
                 )
         selection_model.setCurrentIndex(QModelIndex(), QItemSelectionModel.NoUpdate)
+        self._reveal_moved_selection()
         self.table_view.viewport().update()
+
+    def _reveal_moved_selection(self):
+        """Scroll the last selected row into view when it changes or moves to another row.
+
+        Navigation, wizard steps, undo, sorting and relabelling a row in a sorted table all
+        move the selected row. Updates that leave it where it was do not scroll, so a user who
+        has scrolled away from the selection stays where they are.
+
+        """
+        selected = self._selected_visible_ids()
+        if not selected:
+            self._revealed_selection = None
+            return
+        index = self._proxy_index_for_id(selected[-1])
+        if not index.isValid():  # pragma: no cover
+            self._revealed_selection = None
+            return
+        position = (selected[-1], index.row())
+        if position == self._revealed_selection:
+            return
+        self._revealed_selection = position
+        # Scroll vertically only: the index is in the first column.
+        horizontal = self.table_view.horizontalScrollBar()
+        x = horizontal.value()
+        self.table_view.scrollTo(index, QAbstractItemView.EnsureVisible)
+        horizontal.setValue(x)
 
     def _selected_payload(self, kwargs=None):
         selected = self.get_selected_ids()

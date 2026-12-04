@@ -548,6 +548,63 @@ def test_table_scroll(qtbot, table):
     table.scroll_to(1400)
 
 
+def _row_is_shown(table, row_id):
+    rect = table.table_view.visualRect(table._proxy_index_for_id(row_id))
+    return table.table_view.viewport().rect().contains(rect)
+
+
+@fixture
+def long_table(qtbot):
+    table = Table(columns=['id', 'count'], data=[{'id': i, 'count': i} for i in range(200)])
+    _wait_until_table_ready(qtbot, table)
+    table.resize(240, 180)
+    qtbot.wait(1)
+    yield table
+    table.close()
+
+
+def test_table_reveals_selection_moved_by_projection_and_navigation(long_table):
+    table = long_table
+    assert not _row_is_shown(table, 150)
+
+    # A selection set by the supervisor, such as a wizard step or an undo, emits nothing.
+    table.set_selected_ids([150])
+    assert _row_is_shown(table, 150)
+
+    table.set_selected_ids([3])
+    assert _row_is_shown(table, 3)
+    for _ in range(40):
+        table.next()
+        assert _row_is_shown(table, table.get_selected_ids()[-1])
+
+
+def test_table_reveals_selected_row_moved_by_sort_or_change(long_table):
+    table = long_table
+    table.set_selected_ids([5])
+    assert _row_is_shown(table, 5)
+
+    table.sort_by('count', 'desc')
+    assert _row_is_shown(table, 5)
+
+    # Relabelling the selected row moves it to the other end of the sorted table.
+    table.change([{'id': 5, 'count': 1000}])
+    assert table._visible_ids()[0] == 5
+    assert _row_is_shown(table, 5)
+
+
+def test_table_keeps_user_scroll_when_selected_row_stays(long_table):
+    table = long_table
+    table.set_selected_ids([2])
+    scrollbar = table.table_view.verticalScrollBar()
+    scrollbar.setValue(scrollbar.maximum())
+    assert not _row_is_shown(table, 2)
+
+    # An update that leaves the selected row in place does not pull the view back to it.
+    table.change([{'id': 150, 'count': 151}])
+    table.filter('')
+    assert scrollbar.value() == scrollbar.maximum()
+
+
 def test_table_busy(qtbot, table):
     table.select([1, 2])
     table.set_busy(True)

@@ -103,7 +103,8 @@ behavior they verify rather than listed separately.
   plugin on Linux desktops where `Alt`+drag moves the window.
 - Mean waveforms in the Waveform View (`M`) are drawn over a band of ±1
   standard deviation of the sampled waveforms, in a fainter shade of the
-  cluster color, and the y axis is scaled to fit the bands. Set
+  cluster color. When the mean waveforms set the y axis, it is scaled to fit
+  the bands; toggled from raw waveforms, they keep the raw waveforms' y axis. Set
   `WaveformView.std_band_alpha` in a plugin to change the band's opacity.
 - Waveform View split boxes show how many spikes of the cluster they capture,
   and what proportion of the cluster that is, such as
@@ -214,6 +215,11 @@ behavior they verify rather than listed separately.
 
 - `Control+Alt+Space` resets the wizard to the first cluster, as the shortcut
   reference has long said; no action had that shortcut.
+- Cluster View and Similarity View scroll to keep the selected row in view
+  whenever it moves: after a wizard step, labelling, undo or redo, a split, or a
+  sort, and when a new label or value moves the selected row in a sorted table.
+  Updates that leave the selected row where it was do not scroll, so a table you
+  scrolled away from stays where you put it.
 - Merging or splitting clusters no longer reorders Cluster View rows that tie on
   every sort column, such as clusters on one channel sorted by channel. Rows
   keep the order they were shown in, and a new cluster that ties with a cluster
@@ -328,10 +334,11 @@ behavior they verify rather than listed separately.
   outside clicks release filter focus so global shortcuts resume.
 - Display metadata columns containing multiple values in the Cluster and
   Similarity Views instead of leaving their cells blank.
-- Rescale the Waveform View y axis when the waveforms type changes. Templates
-  and mean waveforms are no longer drawn as flat lines after switching away
-  from raw waveforms, and raw waveforms no longer overflow their box after
-  switching back.
+- Rescale the Waveform View y axis when switching to or from templates.
+  Templates are no longer drawn as flat lines after switching away from raw
+  waveforms, and raw waveforms no longer overflow their box after switching
+  back. Raw and mean waveforms are in the same units, so toggling between them
+  (`M`) keeps the y axis and the two can be compared at the same scale.
 - Sort text columns holding numbers, such as the channel column `ch`, by
   numeric value in the Cluster and Similarity Views. Channel 2 no longer
   appears after channel 10.
