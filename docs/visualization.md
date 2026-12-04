@@ -216,6 +216,27 @@ discriminator:
 * **Alt+right-click** on a box deletes it. **View > Clear waveform split boxes**
   deletes them all.
 
+`Alt` is the default modifier key. Many Linux desktops (KDE, XFCE, older GNOME)
+use Alt+drag to move windows, so the gesture never reaches phy there. Choose
+another key, `Shift` or `Meta` (`Control` is not allowed: Control+click selects
+a channel), with a plugin in `~/.phy/plugins/` that you activate in
+`~/.phy/phy_config.py` with `c.TemplateGUI.plugins = ['SplitBoxModifierPlugin']`
+(see [Customization](customization.md)):
+
+```python
+from phy import IPlugin
+from phy.cluster.views import WaveformView
+
+
+class SplitBoxModifierPlugin(IPlugin):
+    def attach_to_controller(self, controller):
+        # Shift+left-drag draws, moves and resizes boxes; Shift+right-click deletes one.
+        WaveformView.split_box_modifier = 'Shift'
+```
+
+Any other value raises a `ValueError` when the Waveform View is created. The
+setting is not saved in the GUI state.
+
 A spike is selected when its waveform passes through **every** box. A waveform
 passes through a box when its trace touches the box, including the straight
 line between two successive samples, so a steep spike edge cannot jump over a

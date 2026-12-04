@@ -12152,8 +12152,14 @@ This view shows the waveforms of the selected clusters, on relevant channels,
 following the probe geometry.
 
 With one cluster selected, voltage/time boxes drawn on the individual waveforms
-(`Alt`+left-drag) select the spikes whose waveforms pass through every box, and the
-split action (`K`) moves those spikes to a new cluster.
+(`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
+and the split action (`K`) moves those spikes to a new cluster.
+
+The class attribute `split_box_modifier` sets the modifier key of the box gestures:
+`'Alt'` (default), `'Shift'` or `'Meta'`. Set it before the view is created, for example
+in a plugin, when the window manager takes `Alt`+drag to move windows (many Linux
+desktops). Any other value, `'Control'` included, raises a `ValueError` when the view is
+created.
 
 **Constructor**
 
@@ -12337,7 +12343,7 @@ Clear the split boxes after any clustering change, including undo and redo.
 **`WaveformView.on_mouse_click(self, e)`**
 
 Select a channel by clicking on a box in the waveform view, or delete a split box
-with `Alt`+right-click.
+with `Alt`+right-click (the `split_box_modifier` key).
 
 ---
 
@@ -12355,7 +12361,8 @@ Draw, move or resize the split box being dragged.
 
 **`WaveformView.on_mouse_press(self, e)`**
 
-Start drawing, moving or resizing a split box with `Alt`+left-drag.
+Start drawing, moving or resizing a split box with `Alt`+left-drag (the
+`split_box_modifier` key).
 
 ---
 

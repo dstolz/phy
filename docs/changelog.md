@@ -81,7 +81,13 @@ behavior they verify rather than listed separately.
   draws, moves, or resizes a box on any displayed channel and `Alt`-right-click
   deletes it. Waveforms passing through every box are previewed in orange as the
   boxes change, and `K` splits every matching spike of the cluster, not only the
-  displayed ones.
+  displayed ones. The split loads and filters waveforms only on the channels
+  that have a box. When it takes more than a second, a progress dialog shows
+  how many spikes have been tested, and **Cancel** stops it, leaving the
+  cluster and the boxes unchanged. With a raw data filter added by a plugin,
+  all displayed channels are loaded, because such a filter may combine
+  channels. Set `WaveformView.split_box_modifier` to `Shift` or `Meta` in a
+  plugin on Linux desktops where `Alt`+drag moves the window.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands

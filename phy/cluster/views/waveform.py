@@ -258,8 +258,14 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     following the probe geometry.
 
     With one cluster selected, voltage/time boxes drawn on the individual waveforms
-    (`Alt`+left-drag) select the spikes whose waveforms pass through every box, and the
-    split action (`K`) moves those spikes to a new cluster.
+    (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
+    and the split action (`K`) moves those spikes to a new cluster.
+
+    The class attribute `split_box_modifier` sets the modifier key of the box gestures:
+    `'Alt'` (default), `'Shift'` or `'Meta'`. Set it before the view is created, for example
+    in a plugin, when the window manager takes `Alt`+drag to move windows (many Linux
+    desktops). Any other value, `'Control'` included, raises a `ValueError` when the view is
+    created.
 
     Constructor
     -----------
@@ -309,6 +315,10 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     split_box_grab_distance = 5
     # Smaller drags do not create a box.
     split_box_min_drag = 3
+    # Keyboard modifier of the split box gestures: one of `split_box_modifiers`. Control is not
+    # allowed: Control+click selects a channel in this view and starts the lasso in others.
+    split_box_modifier = 'Alt'
+    split_box_modifiers = ('Alt', 'Shift', 'Meta')
     tick_size = 5.0
     cluster_ids = ()
     # Seconds after which a box split still loading waveforms shows a progress dialog.
@@ -365,6 +375,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self._split_box_drag = None
         self._preview_key = None
         self._preview_counts = (0, 0)
+        # Fail when the view is created rather than on the first mouse event.
+        self._split_box_modifier_name()
         assert sample_rate > 0.0, 'The sample rate must be provided to the waveform view.'
 
         # Initialize the view.
@@ -854,9 +866,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
 
     def on_mouse_click(self, e):
         """Select a channel by clicking on a box in the waveform view, or delete a split box
-        with `Alt`+right-click."""
+        with `Alt`+right-click (the `split_box_modifier` key)."""
         b = e.button
-        if b == 'Right' and 'Alt' in e.modifiers:
+        if b == 'Right' and self._split_box_modifier_name() in e.modifiers:
             hit = self._split_box_at(e.pos)
             if hit is not None:
                 self.remove_split_box(hit[0])
@@ -872,6 +884,16 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
 
     # Split boxes
     # -------------------------------------------------------------------------
+
+    def _split_box_modifier_name(self):
+        """Return the validated modifier key of the split box gestures."""
+        modifier = self.split_box_modifier
+        if modifier not in self.split_box_modifiers:
+            raise ValueError(
+                f'WaveformView.split_box_modifier must be one of {self.split_box_modifiers}, '
+                f'not {modifier!r}.'
+            )
+        return modifier
 
     def _split_boxes_visible(self):
         """Whether split boxes apply to what is displayed: the individual waveforms of the one
@@ -1090,8 +1112,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.clear_waveform_split_boxes()
 
     def on_mouse_press(self, e):
-        """Start drawing, moving or resizing a split box with `Alt`+left-drag."""
-        if e.button != 'Left' or 'Alt' not in e.modifiers:
+        """Start drawing, moving or resizing a split box with `Alt`+left-drag (the
+        `split_box_modifier` key)."""
+        if e.button != 'Left' or self._split_box_modifier_name() not in e.modifiers:
             return
         if not self._can_edit_split_boxes():
             return
@@ -1156,7 +1179,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         """Draw, move or resize the split box being dragged."""
         if self._split_box_drag is None:
             return
-        if e.button != 'Left' or 'Alt' not in (e.mouse_press_modifiers or ()):
+        if e.button != 'Left' or self._split_box_modifier_name() not in (
+            e.mouse_press_modifiers or ()
+        ):
             return
         if self._split_box_drag.index is not None and self._split_box_drag.index >= len(
             self.split_boxes

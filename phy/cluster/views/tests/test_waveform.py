@@ -480,6 +480,45 @@ def test_waveform_view_split_box_mouse(qtbot, gui):
     _stop_and_close(qtbot, v)
 
 
+def test_waveform_view_split_box_modifier(qtbot, gui, monkeypatch):
+    assert WaveformView.split_box_modifier == 'Alt'
+    monkeypatch.setattr(WaveformView, 'split_box_modifier', 'Shift')
+    v = _box_view(qtbot, gui)
+
+    # The default modifier does nothing any more.
+    p0, p1 = _data_to_window(v, (-0.5, 15)), _data_to_window(v, (0.5, 25))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+    assert not v.split_boxes
+    v.canvas.panzoom.reset()
+
+    # The configured modifier draws, moves, resizes and deletes a box.
+    p0, p1 = _data_to_window(v, (-0.5, 15)), _data_to_window(v, (0.5, 25))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Shift',))
+    assert len(v.split_boxes) == 1
+    p0, p1 = _data_to_window(v, (0.0, 20)), _data_to_window(v, (0.0, 30))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Shift',))
+    ac([v.split_boxes[0].y0, v.split_boxes[0].y1], [25, 35], atol=1.0)
+    p0 = _data_to_window(v, (0.0, v.split_boxes[0].y1))
+    p1 = _data_to_window(v, (0.0, 45))
+    mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Shift',))
+    ac(v.split_boxes[0].y1, 45, atol=1.0)
+
+    pos = _data_to_window(v, (0.0, 40))
+    mouse_click(qtbot, v.canvas, pos, button='right', modifiers=('Alt',))
+    assert len(v.split_boxes) == 1
+    mouse_click(qtbot, v.canvas, pos, button='right', modifiers=('Shift',))
+    assert not v.split_boxes
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_box_modifier_invalid(qtbot, gui, monkeypatch):
+    # Control selects a channel on click, and a typo would silently disable the gestures.
+    for value in ('Control', 'alt', None):
+        monkeypatch.setattr(WaveformView, 'split_box_modifier', value)
+        with np.testing.assert_raises(ValueError):
+            _box_view(qtbot, gui)
+
+
 def test_waveform_view_split_box_mouse_follows_zoom_and_scaling(qtbot, gui):
     v = _box_view(qtbot, gui)
     bounds = v._channel_box_bounds()
