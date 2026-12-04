@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-from phylib.io.model import get_template_params, load_model
+from phylib.io.model import get_template_params, load_metadata, load_model
 from phylib.io.tests.conftest import _make_dataset
 from phylib.utils.testing import captured_output
 from pytest import approx, mark, raises
@@ -170,6 +170,48 @@ def test_kilosort_amplitude_of_split_and_merged_clusters(tempdir, version):
             expected = (n * values[cluster_id] + n_other * values[other]) / (n + n_other)
         assert controller._get_sorter_metric_formula('Amplitude').__name__ == formula
         assert amplitude(merged) == approx(expected, abs=0.051)
+    finally:
+        controller.close()
+
+
+def test_unreproducible_kilosort_values_survive_saving(tempdir):
+    # Clusters 0 and 1 are merged into a new cluster, as by an earlier phy session.
+    dataset = _make_dataset(tempdir, param='merged', has_spike_attributes=False)
+    model = load_model(dataset)
+    try:
+        cluster_ids = [int(c) for c in np.unique(model.spike_clusters)]
+        merged = int(np.max(model.spike_clusters[np.isin(model.spike_templates, (0, 1))]))
+    finally:
+        model.close()
+    # The clusters have too few spikes for Kilosort to label any of them `good`.
+    labels = dict.fromkeys(cluster_ids, 'good')
+    lines = ['cluster_id\tKSLabel'] + [f'{c}\t{label}' for c, label in labels.items()]
+    path = tempdir / 'cluster_KSLabel.tsv'
+    path.write_text('\n'.join(lines) + '\n')
+
+    controller = _template_controller(tempdir, dataset.parent)
+    supervisor = controller.supervisor
+    clustering = supervisor.clustering
+
+    def save():
+        controller.on_save_clustering(supervisor, clustering.spike_clusters, {})
+        return load_metadata(path)['KSLabel']
+
+    try:
+        assert controller._get_sorter_metric_formula('KSLabel') is None
+        assert not controller._is_sorter_cluster(merged)
+        assert supervisor.get_cluster_info(merged)['KSLabel'] == 'good'
+        # Opening and saving the dataset keeps the values on disk.
+        assert save() == labels
+
+        # A split cluster has no value, and its parent's value comes back with an undo.
+        spike_ids = clustering.spikes_per_cluster[merged]
+        halves = (np.arange(len(spike_ids)) >= len(spike_ids) // 2).astype(np.int64)
+        added = clustering.split(spike_ids, halves).added
+        assert all(supervisor.get_cluster_info(c)['KSLabel'] is None for c in added)
+        assert save() == {c: label for c, label in labels.items() if c != merged}
+        clustering.undo()
+        assert save() == labels
     finally:
         controller.close()
 

@@ -219,19 +219,28 @@ columns are different: phy computes them from the new cluster's own spikes.
   within a few milliseconds, relative to the rate in the shoulders of the
   autocorrelogram, in percent.
 - `KSLabel` is `good` when that rate is below Kilosort's `acg_threshold` and the
-  refractory dip is significant, as in Kilosort 4. Set
-  `controller.kilosort_acg_threshold` in a plugin if you sorted with a value
-  other than 0.2.
+  refractory dip is significant, as in Kilosort 4. phy tries
+  `controller.kilosort_acg_threshold` first (0.2 by default), then the common
+  values 0.2 (Kilosort 4's default) and 0.1 (the value in the Kilosort 4 paper),
+  and uses the one that reproduces the sorter's labels. The log says so when it
+  is not `controller.kilosort_acg_threshold`. If you sorted with another value,
+  set `controller.kilosort_acg_threshold` in a plugin.
 - `Amplitude` follows Kilosort 4 (the norm of the cluster's template) or
   Kilosort 2.5 (the mean of the template's peak-to-peak amplitude times the spike
   amplitude), whichever matches the file. For a cluster made of parts of
   templates, phy estimates the Kilosort 4 template from the cluster's spikes.
 
 phy first checks that each formula reproduces the sorter's own values on
-clusters the sorter made. If it does not, as with Kilosort 2.5's `KSLabel`,
-clusters created by splits and merges show no value instead of a parent's value.
-Clusters the sorter made keep the sorter's values. Saving writes the values of
-all current clusters back to the `cluster_<field>.tsv` files.
+clusters the sorter made, and keeps the outcome in the dataset's `.phy` cache
+folder for later sessions, until the values in the file change. Clusters the
+sorter made keep the sorter's values. When a formula reproduces them, phy
+computes the values of all other clusters, which replaces values that earlier
+versions copied from a parent. When none does, as with Kilosort 2.5's `KSLabel`,
+other clusters loaded from the files, such as clusters created in earlier
+sessions, keep their values until a split or a merge changes them, and clusters
+created by splits and merges show no value instead of a parent's value. Saving
+writes the values of all current clusters back to the `cluster_<field>.tsv`
+files.
 
 `cluster_info.tsv` is different: phy regenerates it as a convenient export of
 the complete Cluster View when saving, and does not reload it as authoritative

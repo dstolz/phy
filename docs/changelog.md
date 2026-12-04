@@ -162,10 +162,15 @@ behavior they verify rather than listed separately.
 - Clusters created by splits and merges no longer show a parent's Kilosort
   `ContamPct`, `KSLabel`, or `Amplitude`. phy computes these columns from the new
   cluster's spikes with Kilosort's definitions, after checking that they
-  reproduce the sorter's values on the sorter's clusters. When they do not, as
-  for Kilosort 2.5's `KSLabel`, the cell is left empty. Saving writes the
-  recomputed values to the `cluster_*.tsv` files. Values copied by earlier
-  versions are replaced.
+  reproduce the sorter's values on the sorter's clusters. For `KSLabel`, phy
+  uses the Kilosort `acg_threshold` that reproduces the sorter's labels:
+  `kilosort_acg_threshold` (0.2 by default) or 0.1, the value in the Kilosort 4
+  paper. Saving writes the recomputed values to the `cluster_*.tsv` files, and
+  values copied by earlier versions are replaced. When phy cannot reproduce a
+  column, as for Kilosort 2.5's `KSLabel`, new clusters have an empty cell, and
+  clusters loaded with the dataset keep the value they have on disk until a
+  split or a merge changes them. phy keeps the outcome of this check in the
+  dataset's `.phy` folder, and checks again when the sorter's values change.
 - Peak channel similarity, and the example mean-waveform similarity plugin,
   list clusters created after a cluster was first compared. Previously they
   reused the cached list.

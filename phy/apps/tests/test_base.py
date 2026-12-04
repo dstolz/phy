@@ -52,6 +52,8 @@ from ..base import (
     TraceMixin,
     WaveformMixin,
     _allocate_spike_counts,
+    _formula_name,
+    _metric_values_agree,
     _select_spikes_evenly,
     _spike_budget_fields,
     _spike_budget_values,
@@ -1142,13 +1144,13 @@ def test_recording_time_unit_menu(qtbot, tempdir):
     gui.close()
 
 
-def _kilosort_values(spike_times):
+def _kilosort_values(spike_times, acg_threshold=0.2):
     """Return the `ContamPct` and `KSLabel` that Kilosort 4 writes for a spike train."""
     metrics = kilosort_refractoriness(spike_times)
     if metrics is None:
         return 0.0, 'mua'
     contamination, probability = metrics
-    label = 'good' if contamination < 0.2 and probability < 0.2 else 'mua'
+    label = 'good' if contamination < acg_threshold and probability < 0.2 else 'mua'
     return float(f'{100 * contamination:.1f}'), label
 
 
@@ -1256,6 +1258,336 @@ def test_sorter_metrics_of_split_and_merged_clusters(tempdir):
         assert saved['quality'][second] == 'great'
     finally:
         controller.close()
+
+
+def _contaminated_model(keep=0.2):
+    """Return a mock model whose clusters are partly refractory.
+
+    Each cluster but the last keeps a fraction `keep` of its spikes that come within 3 ms of
+    the previous one, and gives the others to the last cluster. Many clusters then have a
+    contamination rate between 0.1 and 0.2, which Kilosort labels differently with its
+    `acg_threshold` at 0.1 or 0.2.
+
+    """
+    model = MyModel()
+    clusters = model.spike_clusters
+    rng = np.random.default_rng(0)
+    last_cluster = model.n_clusters - 1
+    for cluster in range(last_cluster):
+        last = -np.inf
+        for spike_id in np.flatnonzero(clusters == cluster):
+            time = model.spike_times[spike_id]
+            if time - last < 3e-3 and rng.random() >= keep:
+                clusters[spike_id] = last_cluster
+            else:
+                last = time
+    model.spike_templates = clusters.copy()
+    return model
+
+
+def _halves(spike_ids):
+    """Return relative cluster ids that split spikes into their first and second halves."""
+    return (np.arange(len(spike_ids)) >= len(spike_ids) // 2).astype(np.int64)
+
+
+@mark.parametrize('sorter_threshold, configured', [(0.1, 0.2), (0.2, 0.1), (0.1, 0.1)])
+def test_kilosort_label_detects_acg_threshold(tempdir, caplog, sorter_threshold, configured):
+    model = _contaminated_model()
+    other_threshold = 0.3 - sorter_threshold
+    cluster_ids = np.unique(model.spike_clusters)
+    trains = {c: model.spike_times[model.spike_clusters == c] for c in cluster_ids}
+    labels = {c: _kilosort_values(trains[c], sorter_threshold)[1] for c in cluster_ids}
+    other = {c: _kilosort_values(trains[c], other_threshold)[1] for c in cluster_ids}
+    # The other threshold gives other labels to many of the sorter's clusters.
+    assert sum(labels[c] != other[c] for c in cluster_ids) > 0.25 * len(cluster_ids)
+    model.metadata = {'KSLabel': labels}
+    controller = MyControllerTmp(
+        dir_path=tempdir,
+        config_dir=tempdir / 'config',
+        model=model,
+        clear_cache=True,
+        enable_threading=False,
+    )
+    # As a plugin would set it.
+    controller.kilosort_acg_threshold = configured
+    supervisor = controller.supervisor
+    clustering = supervisor.clustering
+    try:
+        with caplog.at_level(logging.DEBUG, logger='phy'):
+            formula = controller._get_sorter_metric_formula('KSLabel')
+        assert formula.keywords == {'acg_threshold': sorter_threshold}
+        # The detected threshold is logged at the info level when it is not the configured one.
+        infos = [
+            r.getMessage()
+            for r in caplog.records
+            if r.levelno == logging.INFO and 'acg_threshold' in r.getMessage()
+        ]
+        if sorter_threshold == configured:
+            assert not infos
+        else:
+            assert len(infos) == 1 and f'acg_threshold={sorter_threshold}' in infos[0]
+
+        # Clusters created by a split are labeled with the detected threshold. Split a cluster
+        # whose halves the two thresholds label differently.
+        def half_labels(cluster_id, threshold):
+            spike_ids = clustering.spikes_per_cluster[cluster_id]
+            halves = _halves(spike_ids)
+            return [
+                _kilosort_values(model.spike_times[spike_ids[halves == h]], threshold)[1]
+                for h in (0, 1)
+            ]
+
+        cluster_id = next(
+            c
+            for c in cluster_ids
+            if half_labels(c, sorter_threshold) != half_labels(c, other_threshold)
+        )
+        expected = half_labels(cluster_id, sorter_threshold)
+        spike_ids = clustering.spikes_per_cluster[cluster_id]
+        added = clustering.split(spike_ids, _halves(spike_ids)).added
+        assert [supervisor.get_cluster_info(c)['KSLabel'] for c in added] == expected
+    finally:
+        controller.close()
+
+
+def test_kilosort_label_without_matching_acg_threshold(tempdir):
+    model = _contaminated_model()
+    cluster_ids = np.unique(model.spike_clusters)
+    # Labels that no threshold reproduces.
+    model.metadata = {'KSLabel': {c: 'good' if c % 2 else 'mua' for c in cluster_ids}}
+    controller = MyControllerTmp(
+        dir_path=tempdir,
+        config_dir=tempdir / 'config',
+        model=model,
+        clear_cache=True,
+        enable_threading=False,
+    )
+    clustering = controller.supervisor.clustering
+    try:
+        assert controller._get_sorter_metric_formula('KSLabel') is None
+        spike_ids = clustering.spikes_per_cluster[0]
+        added = clustering.split(spike_ids, _halves(spike_ids)).added
+        assert all(controller.supervisor.get_cluster_info(c)['KSLabel'] is None for c in added)
+    finally:
+        controller.close()
+
+
+def test_sorter_metrics_keep_unreproducible_values_on_disk(tempdir):
+    model = _sorted_model()
+    clusters = model.spike_clusters
+    # An earlier session merged clusters 2 and 3 into cluster 40, whose values the sorter
+    # did not compute and phy cannot recompute.
+    clusters[np.isin(clusters, (2, 3))] = 40
+    loaded_ids = np.unique(clusters)
+    first_new = int(loaded_ids.max()) + 1
+    computed = {c: _kilosort_values(model.spike_times[clusters == c]) for c in loaded_ids}
+    rng = np.random.default_rng(0)
+    model.metadata = {
+        # Reproducible: computed for clusters that are not the sorter's, even the stale value
+        # of cluster 40.
+        'ContamPct': {**{c: v[0] for c, v in computed.items()}, 40: 55.5},
+        # Not reproducible: the opposite of Kilosort's labels. A stale value is on disk for the
+        # id of the first cluster to be created.
+        'KSLabel': {
+            **{c: 'mua' if v[1] == 'good' else 'good' for c, v in computed.items()},
+            first_new: 'good',
+        },
+        # Not reproducible either.
+        'Amplitude': {c: float(np.round(rng.uniform(10, 100), 1)) for c in loaded_ids},
+    }
+    on_disk = {name: dict(values) for name, values in model.metadata.items()}
+    saved = {}
+    model.save_metadata = lambda name, values: saved.__setitem__(name, dict(values))
+    controller = MyControllerTmp(
+        dir_path=tempdir,
+        config_dir=tempdir / 'config',
+        model=model,
+        clear_cache=True,
+        enable_threading=False,
+    )
+    supervisor = controller.supervisor
+    clustering = supervisor.clustering
+    unreproducible = ('KSLabel', 'Amplitude')
+
+    def recomputed(cluster_id):
+        return _kilosort_values(model.spike_times[clustering.spikes_per_cluster[cluster_id]])[0]
+
+    def expected(name):
+        """Clusters loaded from disk keep the values on disk, new clusters have none."""
+        return {
+            c: on_disk[name].get(c) if c in loaded_ids else None for c in clustering.cluster_ids
+        }
+
+    def check():
+        """Check the displayed values and the values saved for every current cluster."""
+        controller.on_save_clustering(supervisor, clustering.spike_clusters, {})
+        for name in unreproducible:
+            assert saved[name] == expected(name)
+            for cluster_id, value in expected(name).items():
+                assert supervisor.get_cluster_info(cluster_id)[name] == value
+        assert saved['ContamPct'] == {c: recomputed(c) for c in clustering.cluster_ids}
+
+    try:
+        assert not controller._is_sorter_cluster(40)
+        for name in unreproducible:
+            assert controller._get_sorter_metric_formula(name) is None
+        assert controller._get_sorter_metric_formula('ContamPct') is not None
+        check()
+        assert saved['KSLabel'][40] == on_disk['KSLabel'][40]
+        assert saved['Amplitude'][40] == on_disk['Amplitude'][40]
+        assert saved['ContamPct'][40] == recomputed(40) != 55.5
+
+        # Split the cluster from the earlier session.
+        spike_ids = clustering.spikes_per_cluster[40]
+        first, second = clustering.split(spike_ids, _halves(spike_ids)).added
+        assert first == first_new
+        check()
+        assert 40 not in saved['KSLabel']
+        assert saved['KSLabel'][first] is None
+        assert saved['Amplitude'][second] is None
+
+        # Merge a new cluster with a sorter cluster.
+        merged = clustering.merge([second, 6]).added[0]
+        check()
+        assert saved['KSLabel'][merged] is None
+
+        # Undoing brings back the cluster from the earlier session and its values on disk.
+        clustering.undo()
+        check()
+        assert saved['KSLabel'][second] is None
+        assert saved['KSLabel'][6] == on_disk['KSLabel'][6]
+        clustering.undo()
+        check()
+        assert saved['KSLabel'][40] == on_disk['KSLabel'][40]
+        assert saved['Amplitude'][40] == on_disk['Amplitude'][40]
+
+        # Redoing brings back the clusters without values.
+        clustering.redo()
+        check()
+        assert saved['KSLabel'][first] is None
+        clustering.undo()
+
+        # Merge the cluster from the earlier session, then undo.
+        merged = clustering.merge([40, 5]).added[0]
+        check()
+        assert saved['Amplitude'][merged] is None
+        clustering.undo()
+        check()
+        assert saved['Amplitude'][40] == on_disk['Amplitude'][40]
+        assert saved['Amplitude'][5] == on_disk['Amplitude'][5]
+    finally:
+        controller.close()
+
+
+def test_sorter_metric_formulas_are_cached_per_dataset(tempdir):
+    model = _contaminated_model()
+    clusters = model.spike_clusters.copy()
+    cluster_ids = np.unique(clusters)
+    values = {c: _kilosort_values(model.spike_times[clusters == c], 0.1) for c in cluster_ids}
+    rng = np.random.default_rng(0)
+    metadata = {
+        'ContamPct': {c: v[0] for c, v in values.items()},
+        'KSLabel': {c: v[1] for c, v in values.items()},
+        # Values that phy cannot reproduce.
+        'Amplitude': {c: float(np.round(rng.uniform(10, 100), 1)) for c in cluster_ids},
+    }
+    names = tuple(metadata)
+    cache_path = tempdir / '.phy' / 'sorter_metric_formulas.json'
+
+    def open_session(clear_cache=False, **attrs):
+        """Open the dataset in a new controller and find the formulas of all sorter metrics.
+
+        Return the name of each metric's formula, and the number of values that each metric
+        checked to find it.
+
+        """
+        model = MyModel()
+        model.spike_clusters = clusters.copy()
+        model.spike_templates = clusters.copy()
+        model.metadata = {name: dict(values) for name, values in metadata.items()}
+        controller = MyControllerTmp(
+            dir_path=tempdir,
+            config_dir=tempdir / 'config',
+            model=model,
+            clear_cache=clear_cache,
+            enable_threading=False,
+        )
+        for attr, value in attrs.items():
+            setattr(controller, attr, value)
+        formulas, n_checked = {}, {}
+        try:
+            for name in names:
+                with patch(
+                    'phy.apps.base._metric_values_agree', wraps=_metric_values_agree
+                ) as agree:
+                    formula = controller._get_sorter_metric_formula(name)
+                formulas[name] = None if formula is None else _formula_name(formula)
+                n_checked[name] = agree.call_count
+            # The formulas, checked or read from the cache, compute the values of new clusters.
+            clustering = controller.supervisor.clustering
+            spike_ids = clustering.spikes_per_cluster[1]
+            halves = _halves(spike_ids)
+            for half, cluster_id in enumerate(clustering.split(spike_ids, halves).added):
+                info = controller.supervisor.get_cluster_info(cluster_id)
+                computed = _kilosort_values(model.spike_times[spike_ids[halves == half]], 0.1)
+                assert (info['ContamPct'], info['KSLabel']) == computed
+                assert info['Amplitude'] is None
+        finally:
+            controller.close()
+        return formulas, n_checked
+
+    expected = {
+        'ContamPct': '_kilosort_contam_pct()',
+        'KSLabel': '_kilosort_label(acg_threshold=0.1)',
+        'Amplitude': None,
+    }
+    formulas, n_checked = open_session(clear_cache=True)
+    assert formulas == expected
+    assert all(n_checked.values())
+    assert cache_path.exists()
+
+    # A second session on the same dataset reuses the outcome, with the detected threshold.
+    formulas, n_checked = open_session()
+    assert formulas == expected
+    assert not any(n_checked.values())
+
+    # A changed value on disk invalidates the outcome for this metric only.
+    metadata['ContamPct'][0] += 10
+    formulas, n_checked = open_session()
+    assert formulas == expected
+    assert n_checked['ContamPct'] and not n_checked['KSLabel'] and not n_checked['Amplitude']
+    formulas, n_checked = open_session()
+    assert not any(n_checked.values())
+
+    # So does another configured threshold, which phy tries first.
+    formulas, n_checked = open_session(kilosort_acg_threshold=0.1)
+    assert formulas == expected
+    assert n_checked['KSLabel'] and not n_checked['ContamPct']
+
+    # And a new version of the formulas.
+    with patch('phy.apps.base._SORTER_METRIC_FORMULAS_VERSION', -1):
+        formulas, n_checked = open_session()
+    assert formulas == expected
+    assert all(n_checked.values())
+    formulas, n_checked = open_session()
+    assert all(n_checked.values())
+
+    # A stale or corrupt cache entry falls back to checking the formulas again.
+    cache = json.loads(cache_path.read_text())
+    cache['KSLabel']['formula'] = '_kilosort_label(acg_threshold=0.3)'
+    del cache['Amplitude']['formula']
+    cache_path.write_text(json.dumps(cache))
+    formulas, n_checked = open_session()
+    assert formulas == expected
+    assert n_checked['KSLabel'] and n_checked['Amplitude'] and not n_checked['ContamPct']
+    cache_path.write_text('{bad')
+    formulas, n_checked = open_session()
+    assert formulas == expected
+    assert all(n_checked.values())
+
+    # Clearing the cache clears the outcome.
+    formulas, n_checked = open_session(clear_cache=True)
+    assert all(n_checked.values())
 
 
 def test_cluster_amplitude_follows_splits_and_merges(tempdir):

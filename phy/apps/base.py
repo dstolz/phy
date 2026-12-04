@@ -5,7 +5,9 @@
 # Imports
 # ------------------------------------------------------------------------------
 
+import hashlib
 import inspect
+import json
 import logging
 import math
 import os
@@ -75,6 +77,12 @@ def _concatenate_parents_attributes(cls, name):
     return _flatten([getattr(_, name, ()) for _ in inspect.getmro(cls)])
 
 
+# Version of the sorter metric formulas, saved in the dataset's cache with the outcome of
+# checking them against the sorter's values. Increase it when a formula changes, so that phy
+# checks the formulas again instead of reusing an outcome from an earlier session.
+_SORTER_METRIC_FORMULAS_VERSION = 1
+
+
 def _round_like_kilosort(value):
     """Round a metric value to one decimal, as Kilosort writes it."""
     return float(f'{value:.1f}')
@@ -85,6 +93,25 @@ def _has_metric_value(value):
     if value is None or (isinstance(value, str) and not value.strip()):
         return False
     return not (isinstance(value, float) and math.isnan(value))
+
+
+def _formula_name(formula):
+    """Return the name of a sorter metric formula with its fixed arguments, such as
+    `_kilosort_label(acg_threshold=0.1)`."""
+    keywords = getattr(formula, 'keywords', None) or {}
+    name = getattr(formula, 'func', formula).__name__
+    args = ', '.join(f'{key}={value!r}' for key, value in sorted(keywords.items()))
+    return f'{name}({args})'
+
+
+def _metric_value_key(value):
+    """Return a value read from a cluster metric file in a form that JSON keeps exactly."""
+    if isinstance(value, str):
+        return value
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return repr(value)
 
 
 def _metric_values_agree(computed, expected):
@@ -879,8 +906,14 @@ class TemplateMixin:
     )
 
     # Kilosort's `acg_threshold` setting, used to label clusters created by splits and merges
-    # `good` or `mua` in the `KSLabel` column. Set it to the value used for sorting.
+    # `good` or `mua` in the `KSLabel` column. phy tries this value first, then the other
+    # common values, and uses the one that reproduces the sorter's own labels (this one when
+    # several do equally well).
     kilosort_acg_threshold = 0.2
+
+    # Common values of Kilosort's `acg_threshold`: Kilosort 4's default, and the value in the
+    # Kilosort 4 paper.
+    _kilosort_acg_thresholds = (0.2, 0.1)
 
     # Largest time shift between two waveforms in the primary channel similarity, in ms.
     similarity_max_lag_ms = 0.2
@@ -1024,6 +1057,14 @@ class TemplateMixin:
 
             self.cluster_metrics[name] = metric
 
+    def _set_supervisor(self):
+        """Record which clusters are loaded from disk when creating the Supervisor."""
+        super()._set_supervisor()
+        # Splits and merges give new clusters ids from this one up, and never reuse an id.
+        # Undoing them brings the parent clusters back under their ids, with the same spikes.
+        # A cluster with a lower id is therefore a cluster loaded from disk, unchanged.
+        self._first_new_cluster_id = self.supervisor.clustering.new_cluster_id()
+
     # Sorter metrics
     # -------------------------------------------------------------------------
 
@@ -1031,13 +1072,15 @@ class TemplateMixin:
         """Return the sorter metric columns that phy can recompute.
 
         Map the name of a `cluster_<name>.tsv` column to the functions `cluster_id => value`
-        that may reproduce the sorter's values. Kilosort 4 and Kilosort 2.5 define `Amplitude`
-        differently, so it has two candidates.
+        that may reproduce the sorter's values, in the order in which phy tries them. Kilosort 4
+        and Kilosort 2.5 define `Amplitude` differently, so it has two candidates. `KSLabel`
+        has one candidate per value of Kilosort's `acg_threshold`, the configured one first.
 
         """
+        thresholds = dict.fromkeys((self.kilosort_acg_threshold, *self._kilosort_acg_thresholds))
         return {
             'ContamPct': (self._kilosort_contam_pct,),
-            'KSLabel': (self._kilosort_label,),
+            'KSLabel': tuple(partial(self._kilosort_label, acg_threshold=t) for t in thresholds),
             'Amplitude': (self._kilosort4_amplitude, self._kilosort2_amplitude),
         }
 
@@ -1060,13 +1103,24 @@ class TemplateMixin:
 
         A cluster that the sorter made has the sorter's value. A cluster created by a split
         or a merge has the value computed from its spikes, provided that phy reproduces the
-        sorter's values on the sorter's own clusters, and no value otherwise.
+        sorter's values on the sorter's own clusters. Otherwise, a cluster loaded from disk
+        and unchanged in this session keeps its value on disk, and a cluster created in this
+        session has no value.
 
         """
+        values = self._sorter_metrics[name]
         if self._is_sorter_cluster(cluster_id):
-            return self._sorter_metrics[name].get(cluster_id)
+            return values.get(cluster_id)
         formula = self._get_sorter_metric_formula(name)
-        return formula(cluster_id) if formula is not None else None
+        if formula is not None:
+            return formula(cluster_id)
+        # phy cannot recompute this metric, so it keeps the value on disk of a cluster created
+        # in an earlier session, or by the sorter in a way that `_is_sorter_cluster()` does not
+        # recognize, while the cluster's spikes are unchanged. Saving then writes the value
+        # back instead of deleting it.
+        if cluster_id < self._first_new_cluster_id:
+            return values.get(cluster_id)
+        return None
 
     def _get_sorter_metric_formula(self, name):
         """Return the formula that reproduces a sorter metric, or None."""
@@ -1076,7 +1130,13 @@ class TemplateMixin:
 
     def _find_sorter_metric_formula(self, name):
         """Find the formula that reproduces a sorter metric on a sample of the sorter's
-        clusters, or return None."""
+        clusters, or return None.
+
+        A formula reproduces the metric when it agrees with at least 90% of the sorter's
+        values. When several do, the one that agrees with the most values wins, the first one
+        in case of a tie. The dataset's cache keeps the outcome for later sessions.
+
+        """
         values = self._sorter_metrics[name]
         spikes_per_cluster = self.supervisor.clustering.spikes_per_cluster
         cluster_ids = sorted(
@@ -1090,28 +1150,103 @@ class TemplateMixin:
         if len(cluster_ids) > n_checks:
             indices = np.unique(np.linspace(0, len(cluster_ids) - 1, n_checks).round())
             cluster_ids = [cluster_ids[int(i)] for i in indices]
-        if cluster_ids:
-            for formula in self._sorter_metric_formulas()[name]:
-                n_agree = sum(
-                    _metric_values_agree(formula(cluster_id), values[cluster_id])
-                    for cluster_id in cluster_ids
-                )
-                if n_agree >= 0.9 * len(cluster_ids):
-                    logger.debug(
-                        'Compute `%s` of new clusters with %s(), which reproduces %d of %d '
-                        "values from the sorter's clusters.",
-                        name,
-                        formula.__name__,
-                        n_agree,
-                        len(cluster_ids),
+        formulas = self._sorter_metric_formulas()[name]
+        key = self._sorter_metric_check_key(name, formulas, cluster_ids) if cluster_ids else None
+        cached, found = self._load_sorter_metric_check(name, key, formulas)
+        if cached:
+            outcome = 'as checked in an earlier session'
+        else:
+            found, found_agree = None, 0
+            if cluster_ids:
+                for formula in formulas:
+                    n_agree = sum(
+                        _metric_values_agree(formula(cluster_id), values[cluster_id])
+                        for cluster_id in cluster_ids
                     )
-                    return formula
-        logger.info(
-            'Clusters created by splits and merges have no `%s` value: phy cannot reproduce '
-            "the sorter's values of this metric.",
-            name,
-        )
-        return None
+                    if n_agree >= 0.9 * len(cluster_ids) and n_agree > found_agree:
+                        found, found_agree = formula, n_agree
+                    if found_agree == len(cluster_ids):
+                        break
+            outcome = (
+                f"which reproduces {found_agree} of {len(cluster_ids)} values from the sorter's "
+                'clusters'
+            )
+            self._save_sorter_metric_check(name, key, found)
+        if found is None:
+            logger.info(
+                'Clusters created by splits and merges have no `%s` value: phy cannot '
+                "reproduce the sorter's values of this metric.",
+                name,
+            )
+            return None
+        threshold = getattr(found, 'keywords', {}).get('acg_threshold')
+        if threshold is not None and threshold != self.kilosort_acg_threshold:
+            logger.info(
+                "Compute `%s` of new clusters with Kilosort's acg_threshold=%s instead of "
+                'kilosort_acg_threshold=%s, %s.',
+                name,
+                threshold,
+                self.kilosort_acg_threshold,
+                outcome,
+            )
+        else:
+            logger.debug(
+                'Compute `%s` of new clusters with %s, %s.', name, _formula_name(found), outcome
+            )
+        return found
+
+    def _sorter_metric_check_key(self, name, formulas, cluster_ids):
+        """Return a digest of what the check of a sorter metric's formulas depends on: the
+        formulas, and the sorter's clusters, spike counts and values they are checked
+        against."""
+        values = self._sorter_metrics[name]
+        counts = self._get_template_totals().counts
+        data = {
+            'version': _SORTER_METRIC_FORMULAS_VERSION,
+            'metric': name,
+            'formulas': [_formula_name(formula) for formula in formulas],
+            'sample_rate': _metric_value_key(getattr(self.model, 'sample_rate', None)),
+            'values': [
+                [int(c), int(counts[c]), _metric_value_key(values[c])] for c in cluster_ids
+            ],
+        }
+        return hashlib.sha256(json.dumps(data, sort_keys=True).encode('utf-8')).hexdigest()
+
+    def _load_sorter_metric_check(self, name, key, formulas):
+        """Return `(True, formula)` when the dataset's cache holds the outcome of the check
+        with this key, the formula being None if none reproduces the metric, and
+        `(False, None)` otherwise."""
+        if key is None:
+            return False, None
+        try:
+            entry = self.context.load('sorter_metric_formulas').get(name)
+        except Exception as e:
+            # A corrupt cache entry only costs a new check.
+            logger.debug('Cannot read the cached sorter metric formulas: %s.', e)
+            return False, None
+        if not isinstance(entry, dict) or entry.get('key') != key or 'formula' not in entry:
+            return False, None
+        if entry['formula'] is None:
+            return True, None
+        for formula in formulas:
+            if _formula_name(formula) == entry['formula']:
+                return True, formula
+        return False, None
+
+    def _save_sorter_metric_check(self, name, key, formula):
+        """Save the outcome of the check of a sorter metric's formulas in the dataset's cache."""
+        if key is None:
+            return
+        try:
+            cache = self.context.load('sorter_metric_formulas')
+        except Exception:
+            cache = {}
+        cache = dict(cache) if isinstance(cache, dict) else {}
+        cache[name] = {'key': key, 'formula': None if formula is None else _formula_name(formula)}
+        try:
+            self.context.save('sorter_metric_formulas', cache)
+        except OSError as e:
+            logger.debug('Cannot save the sorter metric formulas in the cache: %s.', e)
 
     def _get_kilosort_refractoriness(self, cluster_id):
         """Return Kilosort 4's refractoriness metrics `(R12, Q12)` of a cluster, or None."""
@@ -1124,17 +1259,21 @@ class TemplateMixin:
         metrics = self._get_kilosort_refractoriness(cluster_id)
         return 0.0 if metrics is None else _round_like_kilosort(100 * metrics[0])
 
-    def _kilosort_label(self, cluster_id):
+    def _kilosort_label(self, cluster_id, acg_threshold=None):
         """Return Kilosort 4's `KSLabel` of a cluster: `good` if it is refractory, else `mua`.
 
-        `kilosort_acg_threshold` is the threshold on the contamination rate.
+        `acg_threshold` is Kilosort's threshold on the contamination rate,
+        `kilosort_acg_threshold` by default. The `KSLabel` column passes the value that
+        reproduces the sorter's labels.
 
         """
+        if acg_threshold is None:
+            acg_threshold = self.kilosort_acg_threshold
         metrics = self._get_kilosort_refractoriness(cluster_id)
         if metrics is None:
             return 'mua'
         contamination, probability = metrics
-        refractory = contamination < self.kilosort_acg_threshold and probability < 0.2
+        refractory = contamination < acg_threshold and probability < 0.2
         return 'good' if refractory else 'mua'
 
     def _kilosort4_amplitude(self, cluster_id):
