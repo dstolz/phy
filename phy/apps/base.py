@@ -594,9 +594,11 @@ class WaveformMixin:
         return int(counts[cluster_ids.index(cluster_id)])
 
     def _get_mean_waveforms(self, cluster_id, current_filter=None):
-        """Get the mean waveform of a cluster on its best channels."""
+        """Get the mean waveform of a cluster on its best channels, and its standard deviation
+        across the waveforms the Waveform View samples (`std`)."""
         b = self._get_waveforms(cluster_id)
         if b.data is not None:
+            b.std = b.data.std(axis=0)[np.newaxis, ...]
             b.data = b.data.mean(axis=0)[np.newaxis, ...]
         # The mean is one trace synthesized from many spikes, so it has no
         # one-to-one spike identity.

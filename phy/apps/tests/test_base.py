@@ -649,6 +649,18 @@ def test_mean_waveforms_do_not_expose_individual_spike_ids(tempdir):
     controller.close()
 
 
+def test_mean_waveforms_have_the_standard_deviation_of_the_sampled_waveforms(tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    waveforms = controller._get_waveforms(0).data
+    assert len(waveforms) > 1
+    bunch = controller._get_mean_waveforms(0)
+    assert bunch.std.shape == bunch.data.shape == (1,) + waveforms.shape[1:]
+    np.testing.assert_allclose(bunch.data[0], waveforms.mean(axis=0))
+    np.testing.assert_allclose(bunch.std[0], waveforms.std(axis=0))
+    assert np.any(bunch.std > 0)
+    controller.close()
+
+
 def test_amplitude_preview_highlights_waveforms_with_cached_resolver(qtbot, tempdir):
     controller = _mock_controller(tempdir, MyControllerW)
     amplitude = controller.create_amplitude_view()

@@ -88,6 +88,10 @@ behavior they verify rather than listed separately.
   all displayed channels are loaded, because such a filter may combine
   channels. Set `WaveformView.split_box_modifier` to `Shift` or `Meta` in a
   plugin on Linux desktops where `Alt`+drag moves the window.
+- Mean waveforms in the Waveform View (`M`) are drawn over a band of ±1
+  standard deviation of the sampled waveforms, in a fainter shade of the
+  cluster color, and the y axis is scaled to fit the bands. Set
+  `WaveformView.std_band_alpha` in a plugin to change the band's opacity.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands

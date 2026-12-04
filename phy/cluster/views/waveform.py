@@ -279,6 +279,10 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         * `channel_positions` : a 2D array with the coordinates of the channels on the probe
         * `masks` : a 2D array `(n_spikes, n_channels)` with the waveforms masks
         * `alpha` : the alpha transparency channel
+        * `std` : optional, an array with the shape of `data`: a standard deviation drawn as
+          a band from `data - std` to `data + std` behind every waveform, in the waveform's
+          color with the opacity `std_band_alpha`. The controllers give it with the mean
+          waveforms.
 
         The keys of the dictionary are called **waveform types**. The `next_waveforms_type`
         action cycles through all available waveform types. The key `waveforms` is mandatory.
@@ -311,6 +315,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     split_preview_color = (1.0, 0.4, 0.1, 1.0)
     split_box_color = (1.0, 0.4, 0.1, 1.0)
     split_box_fill_color = (1.0, 0.4, 0.1, 0.12)
+    # Opacity of the standard deviation band behind the mean waveforms, which keeps the band
+    # fainter than the opaque mean line of the same color.
+    std_band_alpha = 0.3
     # Distance in pixels within which an edge of a box can be grabbed.
     split_box_grab_distance = 5
     # Smaller drags do not create a box.
@@ -403,6 +410,12 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.text_visual = TextVisual()
         self.canvas.add_visual(self.text_visual)
 
+        # Standard deviation bands. Visuals are drawn in the order they are added, so the
+        # bands are behind the axes and the waveforms.
+        self.std_band_visual = PatchVisual(primitive_type='triangle_strip')
+        self.std_band_visual.hide()
+        self.canvas.add_visual(self.std_band_visual)
+
         self.line_visual = LineVisual()
         self.canvas.add_visual(self.line_visual)
 
@@ -436,9 +449,25 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         else:
             return self.waveform_agg_visual
 
+    @staticmethod
+    def _std_band(bunch):
+        """Return the lower and upper edges of a bunch's standard deviation band, or None."""
+        std = bunch.get('std', None)
+        data = bunch.data
+        if std is None or data is None or not data.size:
+            return None
+        std = np.asarray(std)
+        assert std.shape == data.shape
+        return data - std, data + std
+
     def _get_data_bounds(self, bunchs):
-        m = min(_min(b.data) for b in bunchs)
-        M = max(_max(b.data) for b in bunchs)
+        # Standard deviation bands must fit in the boxes too.
+        extents = []
+        for b in bunchs:
+            band = self._std_band(b)
+            extents.append(band if band is not None else (b.data, b.data))
+        m = min(_min(lower) for lower, _ in extents)
+        M = max(_max(upper) for _, upper in extents)
         # Symmetrize on the y axis.
         M = max(abs(m), abs(M))
         return [-1, -M, +1, M]
@@ -544,6 +573,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             return
 
         self._current_visual.reset_batch()
+        self.std_band_visual.reset_batch()
         self.line_visual.reset_batch()
         self.tick_visual.reset_batch()
         for bunch in bunchs:
@@ -551,6 +581,11 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.canvas.update_visual(self.tick_visual)
         self.canvas.update_visual(self.line_visual)
         self.canvas.update_visual(self._current_visual)
+        if self.std_band_visual._acc.items:
+            self.canvas.update_visual(self.std_band_visual)
+            self.std_band_visual.show()
+        else:
+            self.std_band_visual.hide()
 
         self._plot_labels(self.channel_ids, len(self.cluster_ids), self._channel_labels)
 
@@ -629,6 +664,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             box_index=box_index,
             data_bounds=self.data_bounds,
         )
+        self._plot_std_band(bunch)
 
         # Waveform axes.
         # --------------
@@ -669,6 +705,40 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             x=x,
             y=np.zeros_like(x),
             data_bounds=ax_db,
+            box_index=box_index,
+        )
+
+    def _plot_std_band(self, bunch):
+        """Add the standard deviation bands of a bunch, if it has any, to the band visual."""
+        band = self._std_band(bunch)
+        if band is None:
+            return
+        n_traces, n_samples, n_channels = bunch.data.shape
+        if n_samples < 2:
+            return
+        # One band per trace and channel, in the order of `_plot_cluster()`.
+        lower, upper = (np.transpose(e, (0, 2, 1)).reshape((-1, n_samples)) for e in band)
+        n_bands = lower.shape[0]
+        # Every band is a triangle strip zigzagging between its lower and upper edges. Its
+        # first and last vertices are repeated, so that the triangles joining consecutive
+        # bands in the batch are degenerate and not drawn.
+        n_vertices = 2 * n_samples + 2
+        y = np.empty((n_bands, n_vertices))
+        y[:, 1:-1:2] = lower
+        y[:, 2:-1:2] = upper
+        y[:, 0] = lower[:, 0]
+        y[:, -1] = upper[:, -1]
+        t = get_linear_x(1, n_samples).ravel()
+        t = _overlap_transform(t, offset=bunch.offset, n=bunch.n_clu, overlap=self.overlap)
+        x = np.repeat(t, 2)
+        x = np.r_[x[0], x, x[-1]]
+        pos = np.c_[np.tile(x, n_bands), y.ravel()]
+        box_index = _index_of(bunch.channel_ids, self.channel_ids)
+        box_index = np.repeat(np.tile(box_index, n_traces), n_vertices)
+        color = tuple(bunch.base_color[:3]) + (self.std_band_alpha,)
+        self.std_band_visual.add_batch_data(
+            pos=Range(self.data_bounds, NDC).apply(pos),
+            color=color,
             box_index=box_index,
         )
 

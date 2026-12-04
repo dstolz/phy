@@ -12198,6 +12198,10 @@ created.
     * `channel_positions` : a 2D array with the coordinates of the channels on the probe
     * `masks` : a 2D array `(n_spikes, n_channels)` with the waveforms masks
     * `alpha` : the alpha transparency channel
+    * `std` : optional, an array with the shape of `data`: a standard deviation drawn as
+      a band from `data - std` to `data + std` behind every waveform, in the waveform's
+      color with the opacity `std_band_alpha`. The controllers give it with the mean
+      waveforms.
 
     The keys of the dictionary are called **waveform types**. The `next_waveforms_type`
     action cycles through all available waveform types. The key `waveforms` is mandatory.

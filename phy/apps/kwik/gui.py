@@ -222,6 +222,7 @@ class KwikController(WaveformMixin, FeatureMixin, TraceMixin, BaseController):
         b = self._get_waveforms(cluster_id).copy()
         if not len(b.data):
             return b
+        b.std = np.std(b.data, axis=0)[np.newaxis, ...]
         b.data = np.mean(b.data, axis=0)[np.newaxis, ...]
         b.masks = np.mean(b.masks, axis=0)[np.newaxis, ...] ** 0.1
         b['alpha'] = 1.0

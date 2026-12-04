@@ -269,6 +269,79 @@ def test_waveform_view_type_shortcuts(qtbot, gui):
     _stop_and_close(qtbot, v)
 
 
+def test_waveform_view_mean_waveforms_std_band(qtbot, gui):
+    n_channels, n_samples = 3, 10
+    rng = np.random.default_rng(0)
+    raw = rng.normal(size=(5, n_samples, n_channels))
+    mean = raw.mean(axis=0)[np.newaxis, ...]
+    std = raw.std(axis=0)[np.newaxis, ...]
+
+    def get_waveforms(cluster_id):
+        return Bunch(
+            data=raw,
+            channel_ids=np.arange(n_channels),
+            channel_positions=staggered_positions(n_channels),
+        )
+
+    def get_mean_waveforms(cluster_id):
+        return Bunch(
+            data=mean,
+            std=std,
+            channel_ids=np.arange(n_channels),
+            channel_positions=staggered_positions(n_channels),
+            alpha=1.0,
+        )
+
+    v = WaveformView(
+        waveforms={'waveforms': get_waveforms, 'mean_waveforms': get_mean_waveforms},
+        sample_rate=10000.0,
+    )
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    visuals = [b.visual for b in v.canvas.visuals]
+    # The band is drawn first, behind the axes and the waveforms.
+    assert visuals.index(v.std_band_visual) < visuals.index(v.line_visual)
+    assert visuals.index(v.std_band_visual) < visuals.index(v.waveform_agg_visual)
+
+    # Individual waveforms have no band.
+    v.on_select(cluster_ids=[0, 1])
+    assert v.std_band_visual._hidden
+
+    v.toggle_mean_waveforms(True)
+    assert not v.std_band_visual._hidden
+    # The y axis fits the bands, not only the mean waveforms.
+    ac(v.data_bounds[3], np.abs(np.r_[(mean - std).ravel(), (mean + std).ravel()]).max())
+
+    acc = v.std_band_visual._acc
+    n_vertices = 2 * n_samples + 2
+    # One band per cluster and channel.
+    assert acc.pos.shape == (2 * n_channels * n_vertices, 2)
+    # Each band zigzags between the lower and the upper edge of its channel.
+    y_ndc = acc.pos[:n_vertices, 1]
+    M = v.data_bounds[3]
+    ac(y_ndc[1:-1:2] * M, mean[0, :, 0] - std[0, :, 0], atol=1e-6)
+    ac(y_ndc[2:-1:2] * M, mean[0, :, 0] + std[0, :, 0], atol=1e-6)
+    # Its end vertices are repeated: the triangles joining two bands are degenerate.
+    ac(acc.pos[0], acc.pos[1])
+    ac(acc.pos[n_vertices - 1], acc.pos[n_vertices - 2])
+    assert np.all(acc.box_index[:n_vertices] == 0)
+
+    # The band has the cluster color, fainter than the opaque mean line.
+    for i, bunch in enumerate(v._displayed_bunchs):
+        colors = acc.color[i * n_channels * n_vertices : (i + 1) * n_channels * n_vertices]
+        ac(colors[:, :3], np.tile(bunch.base_color[:3], (len(colors), 1)))
+        ac(colors[:, 3], v.std_band_alpha)
+        assert bunch.base_color[3] == 1.0
+    assert v.std_band_alpha < 1.0
+
+    # Back to individual waveforms: the band is hidden.
+    v.toggle_mean_waveforms(False)
+    assert v.std_band_visual._hidden
+
+    _stop_and_close(qtbot, v)
+
+
 # ------------------------------------------------------------------------------
 # Test waveform split boxes
 # ------------------------------------------------------------------------------

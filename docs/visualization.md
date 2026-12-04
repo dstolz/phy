@@ -204,6 +204,13 @@ You can select a channel with **Control+click** (this impacts the feature view).
 
 You can show: spike waveforms, mean spike waveforms, or template waveforms (`toggle_mean_waveforms` and `toggle_templates` actions).
 
+Mean waveforms are drawn over a band of one standard deviation on either side,
+in a fainter shade of the cluster color. The mean and the standard deviation
+come from the same sampled spikes as the individual waveforms, after the same
+median subtraction and raw data filter, and the y axis is scaled to fit the
+bands. To change the band's opacity, set `WaveformView.std_band_alpha` (default
+`0.3`) in a plugin before the view is created.
+
 #### Splitting with waveform boxes
 
 With exactly one cluster selected in Normal mode, you can split it with
