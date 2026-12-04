@@ -2745,6 +2745,24 @@ def test_supervisor_label(supervisor):
     assert supervisor.get_labels('my_field')[30] == 1.23
 
 
+def test_supervisor_label_rejects_metric_columns(supervisor, gui):
+    # A label field replaces the metric of the same name in the cluster view, which would
+    # empty the column for every cluster without the label.
+    _select(supervisor, [20])
+    supervisor.label('n_spikes', 5)
+    supervisor.block()
+
+    assert 'n_spikes' not in supervisor.cluster_meta.fields
+    assert supervisor.get_cluster_info(20)['n_spikes'] == 2
+    assert supervisor.get_cluster_info(30)['n_spikes'] == 2
+    assert 'computed column' in gui.status_message
+
+    # Other names are still labels.
+    supervisor.label('my_field', 5)
+    supervisor.block()
+    assert supervisor.get_cluster_info(20)['my_field'] == 5
+
+
 def test_supervisor_label_cluster_1(supervisor):
     _select(supervisor, [20, 30])
     supervisor.label('my_field', 3.14)

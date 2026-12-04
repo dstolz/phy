@@ -10332,6 +10332,8 @@ Return whether there are any pending changes.
 
 Assign a label to some clusters.
 
+The name of a cluster metric, such as `n_spikes`, is rejected: metrics are computed.
+
 ---
 
 #### Supervisor.last

@@ -1204,6 +1204,13 @@ def test_sorter_metrics_of_split_and_merged_clusters(tempdir):
         assert supervisor.get_cluster_info(5)['Amplitude'] == model.metadata['Amplitude'][5]
         assert supervisor.get_cluster_info(0)['KSLabel'] == 'good'
 
+        # A sorter metric is a computed column: a label cannot replace it for one cluster
+        # and empty it for the others.
+        supervisor.label('KSLabel', 'mua', cluster_ids=[0])
+        assert 'KSLabel' not in supervisor.cluster_meta.fields
+        assert supervisor.get_cluster_info(0)['KSLabel'] == 'good'
+        assert supervisor.get_cluster_info(1)['KSLabel'] == 'mua'
+
         def recomputed(cluster_id):
             spike_ids = clustering.spikes_per_cluster[cluster_id]
             return _kilosort_values(model.spike_times[spike_ids])

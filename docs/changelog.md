@@ -165,6 +165,10 @@ behavior they verify rather than listed separately.
 - Peak channel similarity, and the example mean-waveform similarity plugin,
   list clusters created after a cluster was first compared. Previously they
   reused the cached list.
+- Labeling a computed Cluster View column, such as `:l KSLabel good` or
+  `:l amp 10`, is rejected with a status bar message. Previously the label
+  emptied that column for every other cluster, and a label on a Kilosort
+  metric column was not saved.
 - Sorting a Cluster View or Similarity View column that contains NaN values
   orders the other rows correctly. NaN cells sort with the empty cells;
   previously rows on either side of a NaN could stay out of order.

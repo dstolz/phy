@@ -232,6 +232,10 @@ cluster_id	neurontype
 299	interneuron
 ```
 
+Computed columns cannot be changed with a label. These include `n_spikes`, `amp`, `ch`, `depth`,
+`fr`, and Kilosort's `KSLabel`, `ContamPct`, and `Amplitude`, which phy
+[computes for new clusters](dataset.md). The status bar says so; use another label name instead.
+
 
 ## Undo and redo
 

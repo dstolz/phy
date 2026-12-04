@@ -2320,7 +2320,11 @@ class Supervisor:
         return {c: self.cluster_meta.get(field, c) for c in self.clustering.cluster_ids}
 
     def label(self, name, value, cluster_ids=None):
-        """Assign a label to some clusters."""
+        """Assign a label to some clusters.
+
+        The name of a cluster metric, such as `n_spikes`, is rejected: metrics are computed.
+
+        """
         self._settle_selection()
         if self.selection.state.is_merge_mode:
             logger.warning('Cluster metadata changes are unavailable in Merge mode.')
@@ -2330,6 +2334,14 @@ class Supervisor:
         if not hasattr(cluster_ids, '__len__'):
             cluster_ids = [cluster_ids]
         if len(cluster_ids) == 0:
+            return
+        if name in self.cluster_metrics:
+            # A label field replaces the metric of the same name in the cluster view, so the
+            # column would become empty for every cluster without the label.
+            message = f'`{name}` is a computed column: it cannot be changed with a label.'
+            logger.warning(message)
+            if self.gui is not None:
+                self.gui.status_message = message
             return
         selection_before = self.selection.snapshot()
         self.cluster_meta.set(name, cluster_ids, value)
