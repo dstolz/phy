@@ -6,6 +6,15 @@
 [![GitHub release](https://img.shields.io/github/release/cortex-lab/phy.svg)](https://github.com/cortex-lab/phy/releases/latest)
 [![PyPI release](https://img.shields.io/pypi/v/phy.svg)](https://pypi.python.org/pypi/phy)
 
+> **This is a fork of [cortex-lab/phy](https://github.com/cortex-lab/phy).** It adds curation tools
+> for Kilosort datasets: primary channel and merge evidence similarity, waveform box splits,
+> multi-column Cluster View sorting, and Kilosort metrics recomputed for split and merged clusters.
+> **See the [wiki](https://github.com/dstolz/phy/wiki)** for what the fork changes and how to
+> install it (`uv tool install --python 3.12 git+https://github.com/dstolz/phy.git`). For
+> everything else, use the [original phy documentation](https://phy.readthedocs.io/en/latest/).
+> Report problems with the fork's features on [this fork's issues](https://github.com/dstolz/phy/issues).
+> The rest of this README is upstream's.
+
 [**phy**](https://github.com/cortex-lab/phy) is an open-source Python library providing a graphical user interface for visualization and manual curation of large-scale electrophysiological data. It is optimized for high-density multielectrode arrays containing hundreds to thousands of recording sites, especially Neuropixels recordings.
 
 > **Current release:** `phy 2.1.0` is a maintenance-focused release that improves installation and GUI reliability on current systems. See the [release notes](https://phy.readthedocs.io/en/latest/release/) for details and compatibility notes.
