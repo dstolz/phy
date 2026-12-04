@@ -224,6 +224,7 @@ def test_primary_channel_similarity(tempdir):
         assert controller.similarity == 'primary_channel'
         assert list(controller.similarity_functions) == [
             'primary_channel',
+            'merge_evidence',
             'peak_channel',
             'template',
         ]
@@ -289,9 +290,10 @@ def test_similarity_metric_menu(qtbot, tempdir):
     supervisor = controller.supervisor
     try:
         actions = controller._similarity_actions
-        assert list(actions) == ['primary_channel', 'peak_channel', 'template']
+        assert list(actions) == ['primary_channel', 'merge_evidence', 'peak_channel', 'template']
         assert [action.text() for action in actions.values()] == [
             'Primary channel',
+            'Merge evidence',
             'Peak channel',
             'Template',
         ]
@@ -327,6 +329,82 @@ def test_similarity_metric_menu(qtbot, tempdir):
         assert controller.similarity == 'template'
         assert controller._similarity_actions['template'].isChecked()
         assert controller.supervisor.similarity == controller.template_similarity
+    finally:
+        gui.close()
+        controller.close()
+
+
+def test_merge_evidence_similarity_columns(qtbot, tempdir):
+    dataset = _make_dataset(tempdir, param='dense', has_spike_attributes=False)
+    columns = ['similarity', 'shape', 'size', 'ccg', 'merged_contam']
+
+    def create_gui(clear_state):
+        controller = TemplateController(
+            config_dir=tempdir / 'config',
+            plugin_dirs=[plugins_dir()],
+            clear_cache=True,
+            clear_state=clear_state,
+            enable_threading=False,
+            **get_template_params(dataset),
+        )
+        return controller, controller.create_gui(do_prompt_save=False)
+
+    controller, gui = create_gui(clear_state=True)
+    supervisor = controller.supervisor
+    view = supervisor.similarity_view
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        # The clusters of more than 10 spikes, the only ones whose spike trains compare.
+        spikes_per_cluster = supervisor.clustering.spikes_per_cluster
+        large = [c for c in supervisor.clustering.cluster_ids if len(spikes_per_cluster[c]) > 10]
+        cluster_id = next(
+            c
+            for c in large
+            if any(info['ccg'] is not None for *_, info in controller.merge_evidence_similarity(c))
+        )
+        supervisor.select([cluster_id])
+        supervisor.block()
+        assert view.columns[-1] == 'similarity'
+
+        controller._similarity_actions['merge_evidence'].trigger()
+        supervisor.block()
+        assert controller.similarity == 'merge_evidence'
+        assert supervisor.similarity == controller.merge_evidence_similarity
+        assert supervisor.similarity_columns == tuple(columns[1:])
+        assert view.columns[-5:] == columns
+        assert supervisor.selected == [cluster_id]
+        # The values of the ranking.
+        similar = controller.merge_evidence_similarity(cluster_id)
+        assert set(view.get_ids()) == {c for c, _, _ in similar}
+        for c, similarity, info in similar:
+            row = view.get(c)
+            assert row['similarity'] == f'{similarity:.3f}'
+            assert {name: row[name] for name in columns[1:]} == info
+            assert row['shape'] is not None and row['size'] is not None
+        assert any(view.get(c)['ccg'] is not None for c, _, _ in similar)
+
+        # Another similarity removes the columns.
+        controller._similarity_actions['primary_channel'].trigger()
+        supervisor.block()
+        assert supervisor.similarity_columns == ()
+        assert view.columns[-1] == 'similarity'
+        assert not set(columns[1:]) & set(view.columns)
+
+        controller._similarity_actions['merge_evidence'].trigger()
+        supervisor.block()
+    finally:
+        gui.close()
+        controller.close()
+
+    # The choice is restored in the next session, with its columns.
+    controller, gui = create_gui(clear_state=False)
+    try:
+        assert controller.similarity == 'merge_evidence'
+        assert controller._similarity_actions['merge_evidence'].isChecked()
+        assert controller.supervisor.similarity == controller.merge_evidence_similarity
+        assert controller.supervisor.similarity_columns == tuple(columns[1:])
+        assert controller.supervisor.similarity_view.columns[-5:] == columns
     finally:
         gui.close()
         controller.close()

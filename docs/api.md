@@ -9699,7 +9699,8 @@ Display a table of clusters with metrics and labels as columns, and an additiona
 similarity column.
 
 This view displays clusters similar to the clusters currently selected
-in the cluster view.
+in the cluster view. The similarity function can add columns, given after `similarity`
+in `columns` (see `Supervisor.similarity_columns`).
 
 **Events**
 
@@ -10194,7 +10195,9 @@ Component that brings manual clustering facilities to a GUI:
     Maps a metric name to a function `cluster_id => value`
 
 * `similarity : function`
-    Maps a cluster id to a list of pairs `[(similar_cluster_id, similarity), ...]`
+    Maps a cluster id to a list of candidates `[(similar_cluster_id, similarity), ...]`.
+    A candidate can also be a triple `(similar_cluster_id, similarity, info)`, where
+    `info` is a dictionary `{column_name: value}` filling the `similarity_columns`.
 
 * `new_cluster_id : function`
     Function that takes no argument and returns a brand new cluster id (smallest cluster id
@@ -10214,6 +10217,12 @@ Component that brings manual clustering facilities to a GUI:
 * `skip_masked_clusters : bool`
     Whether automatic navigation and similar-cluster selection skip noise and MUA
     clusters. The default is True.
+
+* `similarity_columns : list`
+    Names of extra similarity view columns, shown right after `similarity` and filled
+    from the `info` of each candidate. A candidate without a value shows an empty cell.
+    Names already used by the similarity view (`id`, `similarity`, a metric, a label,
+    `group`, `is_masked`) are left out with a warning.
 
 **Events**
 
@@ -10535,13 +10544,16 @@ Select the preceding batch of eligible similar clusters in visible order.
 #### Supervisor.set_similarity
 
 
-**`Supervisor.set_similarity(self, similarity, callback=None)`**
+**`Supervisor.set_similarity(self, similarity, columns=None, callback=None)`**
 
 Rank the clusters in the similarity view with another similarity function.
 
-`similarity` maps a cluster id to a list of pairs `(cluster_id, similarity)`. The
-similarity view is recomputed for the current reference cluster, and its selection,
-which belonged to the previous ranking, is cleared.
+`similarity` maps a cluster id to a list of candidates `(cluster_id, similarity)` or
+`(cluster_id, similarity, info)`, where `info` is a dictionary `{column_name: value}`.
+`columns` replaces the extra columns shown right after `similarity` and filled from
+`info` (see `similarity_columns`); `None` means no extra column. The similarity view
+is recomputed for the current reference cluster, and its selection, which belonged to
+the previous ranking, is cleared.
 
 ---
 
@@ -10695,6 +10707,19 @@ Immutable mapping from cluster IDs to stable selected-color slots.
 **`Supervisor.shown_cluster_ids`**
 
 The sorted list of cluster ids as they are currently shown in the cluster view.
+
+---
+
+#### Supervisor.similarity_columns
+
+
+**`Supervisor.similarity_columns`**
+
+Names of the extra similarity view columns, shown right after `similarity`.
+
+They are filled from the `info` dictionary of the candidates returned by the
+similarity function. Assign them before `attach()`, like `similarity`; afterwards,
+change them with `set_similarity()`.
 
 ---
 
@@ -13126,6 +13151,15 @@ get_template(template_id) : int => Bunch(template, channel_ids)
 
 ---
 
+#### TemplateMixin.close
+
+
+**`TemplateMixin.close(self, close_model=True)`**
+
+Release files owned by the controller, and the merge evidence caches.
+
+---
+
 #### TemplateMixin.create_template_view
 
 
@@ -13217,6 +13251,42 @@ Return a histogram of the number of spikes in each template for a given cluster.
 **`TemplateMixin.get_template_for_cluster(self, cluster_id)`**
 
 Return the largest template associated to a cluster.
+
+---
+
+#### TemplateMixin.merge_evidence_similarity
+
+
+**`TemplateMixin.merge_evidence_similarity(self, cluster_id)`**
+
+Return the clusters of similar shape to a given cluster, with the evidence of their
+spike trains for a merge.
+
+The candidates are those of `primary_channel_similarity()`. Each candidate's `shape` is
+the `waveform_shape_similarity()` of the two estimated mean waveforms on the channels
+of either, shifted by up to `similarity_max_lag_ms`: 1 for the same shape at any size.
+Its `size` is the size of its waveform relative to the cluster's.
+
+The spike trains of the `merge_evidence_n_candidates` candidates of most similar shape
+are compared with the cluster's with `pair_refractoriness()`, counting at most
+`merge_evidence_max_pairs` pairs of spikes per correlogram: `ccg` is the
+refractoriness ratio of their cross-correlogram, and `merged_contam` the contamination
+of the two clusters merged, as Kilosort computes `ContamPct`, both in percent. The
+similarity is the shape, multiplied by `merge_evidence_demotion` when the shape is
+positive and the cross-correlogram shows that the clusters are different neurons
+(with Kilosort's `ccg_threshold` at `kilosort_ccg_threshold`).
+
+**Parameters**
+
+* `cluster_id : int`
+
+**Returns**
+
+* `similarities : list`
+    List of tuples `(other_cluster_id, similarity_value, info)` sorted by decreasing
+    similarity value, at most 100. `info` holds `shape` and `size`, rounded to 3
+    decimals, and `ccg` and `merged_contam`, rounded to 1 decimal like `ContamPct`, or
+    None when they were not computed.
 
 ---
 
@@ -13414,10 +13484,7 @@ To be called before creating a GUI.
 
 **`TemplateController.close(self, close_model=True)`**
 
-Release files owned by the controller.
-
-Closing a GUI does not necessarily end a controller's lifetime: callers may
-recreate a GUI around the same model. Resource cleanup is therefore explicit.
+Release files owned by the controller, and the merge evidence caches.
 
 ---
 
@@ -13766,6 +13833,42 @@ Return a histogram of the number of spikes in each template for a given cluster.
 **`TemplateController.get_template_for_cluster(self, cluster_id)`**
 
 Return the largest template associated to a cluster.
+
+---
+
+#### TemplateController.merge_evidence_similarity
+
+
+**`TemplateController.merge_evidence_similarity(self, cluster_id)`**
+
+Return the clusters of similar shape to a given cluster, with the evidence of their
+spike trains for a merge.
+
+The candidates are those of `primary_channel_similarity()`. Each candidate's `shape` is
+the `waveform_shape_similarity()` of the two estimated mean waveforms on the channels
+of either, shifted by up to `similarity_max_lag_ms`: 1 for the same shape at any size.
+Its `size` is the size of its waveform relative to the cluster's.
+
+The spike trains of the `merge_evidence_n_candidates` candidates of most similar shape
+are compared with the cluster's with `pair_refractoriness()`, counting at most
+`merge_evidence_max_pairs` pairs of spikes per correlogram: `ccg` is the
+refractoriness ratio of their cross-correlogram, and `merged_contam` the contamination
+of the two clusters merged, as Kilosort computes `ContamPct`, both in percent. The
+similarity is the shape, multiplied by `merge_evidence_demotion` when the shape is
+positive and the cross-correlogram shows that the clusters are different neurons
+(with Kilosort's `ccg_threshold` at `kilosort_ccg_threshold`).
+
+**Parameters**
+
+* `cluster_id : int`
+
+**Returns**
+
+* `similarities : list`
+    List of tuples `(other_cluster_id, similarity_value, info)` sorted by decreasing
+    similarity value, at most 100. `info` holds `shape` and `size`, rounded to 3
+    decimals, and `ccg` and `merged_contam`, rounded to 1 decimal like `ContamPct`, or
+    None when they were not computed.
 
 ---
 

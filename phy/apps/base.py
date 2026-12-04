@@ -12,6 +12,7 @@ import logging
 import math
 import os
 import shutil
+from collections import OrderedDict
 from functools import partial
 from operator import itemgetter
 from pathlib import Path
@@ -25,7 +26,13 @@ from phylib.utils._misc import write_tsv
 from scipy.signal import butter, lfilter
 
 from phy._provenance import _add_log_file, _append_curation_save, _new_session
-from phy.cluster._metrics import kilosort_refractoriness, waveform_similarity
+from phy.cluster._metrics import (
+    estimated_autocorrelogram,
+    kilosort_refractoriness,
+    pair_refractoriness,
+    waveform_shape_similarity,
+    waveform_similarity,
+)
 from phy.cluster._propositions import (
     MergePropositionCatalog,
     MergePropositionController,
@@ -140,6 +147,21 @@ def _waveform_on_channels(waveform, channel_ids):
         if j < len(waveform.channel_ids) and waveform.channel_ids[j] == channel_id:
             out[:, i] = waveform.data[:, j]
     return out
+
+
+def _get_cached(cache, key, compute, max_size):
+    """Return the value of a key in an `OrderedDict` cache, computed and added if missing.
+
+    The cache keeps the `max_size` keys used last.
+
+    """
+    if key in cache:
+        cache.move_to_end(key)
+        return cache[key]
+    value = cache[key] = compute()
+    while len(cache) > max_size:
+        cache.popitem(last=False)
+    return value
 
 
 def _allocate_spike_counts(available, per_cluster=None, total=None):
@@ -951,15 +973,50 @@ class TemplateMixin:
     # Kilosort 4 paper.
     _kilosort_acg_thresholds = (0.2, 0.1)
 
-    # Largest time shift between two waveforms in the primary channel similarity, in ms.
+    # Kilosort's `ccg_threshold` setting: Kilosort merges two clusters whose cross-correlogram
+    # has a refractoriness ratio below it. The merge evidence similarity calls two clusters
+    # different neurons when their ratio is clearly above it.
+    kilosort_ccg_threshold = 0.25
+
+    # Largest time shift between two waveforms in the primary channel and merge evidence
+    # similarities, in ms.
     similarity_max_lag_ms = 0.2
+
+    # Merge evidence similarity: the number of candidates, the most similar in shape, whose
+    # spike trains are compared with the cluster's, and the largest expected number of pairs of
+    # spikes that one correlogram counts. Larger clusters are compared on random subsets of
+    # their spikes. Both bound the work done at each selection. 100,000 pairs put about 100
+    # pairs per bin in the shoulders of a cross-correlogram, where 20 suffice for a verdict.
+    merge_evidence_n_candidates = 10
+    merge_evidence_max_pairs = 100_000
+
+    # Merge evidence similarity: the factor of a positive shape similarity when the
+    # cross-correlogram shows that the two clusters are different neurons.
+    merge_evidence_demotion = 0.5
+
+    # Numbers of spike train comparisons of pairs of clusters (a few numbers each), and of
+    # autocorrelograms of clusters (8 kB each), kept in memory.
+    _merge_evidence_cache_size = 10_000
+    _merge_evidence_autocorrelogram_cache_size = 1_000
 
     # Number of the sorter's own clusters on which phy checks that it reproduces the sorter's
     # metric values before computing them for new clusters.
     _n_sorter_metric_checks = 20
 
     def __init__(self, *args, **kwargs):
+        # Spike train comparisons of pairs of clusters, and autocorrelograms and spike times of
+        # clusters, for the merge evidence similarity.
+        self._merge_evidence_pairs = OrderedDict()
+        self._merge_evidence_autocorrelograms = OrderedDict()
+        self._merge_evidence_spike_times = OrderedDict()
         super().__init__(*args, **kwargs)
+
+    def close(self, close_model=True):
+        """Release files owned by the controller, and the merge evidence caches."""
+        self._merge_evidence_pairs.clear()
+        self._merge_evidence_autocorrelograms.clear()
+        self._merge_evidence_spike_times.clear()
+        super().close(close_model=close_model)
 
     def _get_amplitude_functions(self):
         out = super()._get_amplitude_functions()
@@ -1356,12 +1413,15 @@ class TemplateMixin:
     # -------------------------------------------------------------------------
 
     def _set_similarity_functions(self):
-        """Add the primary channel similarity, and use it by default."""
+        """Add the primary channel and merge evidence similarities, and use the primary channel
+        similarity by default."""
         super()._set_similarity_functions()
         self.similarity_functions = {
             'primary_channel': self.primary_channel_similarity,
+            'merge_evidence': self.merge_evidence_similarity,
             **self.similarity_functions,
         }
+        self.similarity_columns['merge_evidence'] = ('shape', 'size', 'ccg', 'merged_contam')
         self.similarity = 'primary_channel'
 
     def _templates_are_normalized(self):
@@ -1451,10 +1511,35 @@ class TemplateMixin:
         reference = self._get_similarity_waveform(cluster_id)
         if reference is None:
             return self.peak_channel_similarity(cluster_id)
+        max_lag = int(round(self.similarity_max_lag_ms * 1e-3 * self.model.sample_rate))
+        out = []
+        for other, waveform in self._get_similarity_candidates(cluster_id, reference):
+            channel_ids = sorted({reference.primary_channel, waveform.primary_channel})
+            similarity = waveform_similarity(
+                _waveform_on_channels(reference, channel_ids),
+                _waveform_on_channels(waveform, channel_ids),
+                max_lag=max_lag,
+            )
+            out.append((other, similarity))
+        return sorted(out, key=itemgetter(1), reverse=True)[:100]
+
+    def _get_similarity_candidates(self, cluster_id, reference):
+        """Return the clusters near a cluster, with their estimated mean waveforms.
+
+        The candidates are the clusters whose best channels include the primary channel of the
+        cluster's waveform `reference`, or whose best channel is among the cluster's channels,
+        and that have a template.
+
+        Returns
+        -------
+        candidates : list
+            List of tuples `(other_cluster_id, waveform)`, `waveform` as returned by
+            `_get_similarity_waveform()`.
+
+        """
         primary_channel = reference.primary_channel
         nearby = set(reference.channel_ids.tolist())
         nearby.update(int(c) for c in self.get_best_channels(cluster_id))
-        max_lag = int(round(self.similarity_max_lag_ms * 1e-3 * self.model.sample_rate))
         out = []
         for other in self.supervisor.clustering.cluster_ids:
             if other == cluster_id:
@@ -1467,14 +1552,136 @@ class TemplateMixin:
             waveform = self._get_similarity_waveform(other)
             if waveform is None:
                 continue
-            channel_ids = sorted({primary_channel, waveform.primary_channel})
-            similarity = waveform_similarity(
+            out.append((other, waveform))
+        return out
+
+    # Merge evidence similarity
+    # -------------------------------------------------------------------------
+
+    def merge_evidence_similarity(self, cluster_id):
+        """Return the clusters of similar shape to a given cluster, with the evidence of their
+        spike trains for a merge.
+
+        The candidates are those of `primary_channel_similarity()`. Each candidate's `shape` is
+        the `waveform_shape_similarity()` of the two estimated mean waveforms on the channels
+        of either, shifted by up to `similarity_max_lag_ms`: 1 for the same shape at any size.
+        Its `size` is the size of its waveform relative to the cluster's.
+
+        The spike trains of the `merge_evidence_n_candidates` candidates of most similar shape
+        are compared with the cluster's with `pair_refractoriness()`, counting at most
+        `merge_evidence_max_pairs` pairs of spikes per correlogram: `ccg` is the
+        refractoriness ratio of their cross-correlogram, and `merged_contam` the contamination
+        of the two clusters merged, as Kilosort computes `ContamPct`, both in percent. The
+        similarity is the shape, multiplied by `merge_evidence_demotion` when the shape is
+        positive and the cross-correlogram shows that the clusters are different neurons
+        (with Kilosort's `ccg_threshold` at `kilosort_ccg_threshold`).
+
+        Parameters
+        ----------
+        cluster_id : int
+
+        Returns
+        -------
+        similarities : list
+            List of tuples `(other_cluster_id, similarity_value, info)` sorted by decreasing
+            similarity value, at most 100. `info` holds `shape` and `size`, rounded to 3
+            decimals, and `ccg` and `merged_contam`, rounded to 1 decimal like `ContamPct`, or
+            None when they were not computed.
+
+        """
+        reference = self._get_similarity_waveform(cluster_id)
+        if reference is None:
+            return self.peak_channel_similarity(cluster_id)
+        max_lag = int(round(self.similarity_max_lag_ms * 1e-3 * self.model.sample_rate))
+        shapes = []
+        for other, waveform in self._get_similarity_candidates(cluster_id, reference):
+            channel_ids = np.union1d(reference.channel_ids, waveform.channel_ids)
+            shape, size = waveform_shape_similarity(
                 _waveform_on_channels(reference, channel_ids),
                 _waveform_on_channels(waveform, channel_ids),
                 max_lag=max_lag,
             )
-            out.append((other, similarity))
+            shapes.append((other, shape, size))
+        shapes.sort(key=itemgetter(1), reverse=True)
+        out = []
+        for rank, (other, shape, size) in enumerate(shapes):
+            info = {
+                'shape': round(shape, 3),
+                'size': round(size, 3),
+                'ccg': None,
+                'merged_contam': None,
+            }
+            similarity = shape
+            # Comparing spike trains costs much more than comparing waveforms.
+            metrics = None
+            if rank < self.merge_evidence_n_candidates:
+                metrics = self._get_merge_evidence(cluster_id, other)
+            if metrics is not None:
+                info['ccg'] = _round_like_kilosort(100 * metrics.ccg_ratio)
+                info['merged_contam'] = _round_like_kilosort(100 * metrics.merged_ratio)
+                if metrics.verdict == 'different':
+                    # Reduces a positive shape, and leaves a negative one, which already ranks
+                    # below every positive one: a demoted candidate never ranks higher.
+                    similarity = min(shape, self.merge_evidence_demotion * shape)
+            out.append((other, similarity, info))
         return sorted(out, key=itemgetter(1), reverse=True)[:100]
+
+    def _get_merge_evidence(self, cluster_id, other):
+        """Return `pair_refractoriness()` of the spike trains of two clusters, or None.
+
+        A cluster id always designates the same spikes, so a pair's result holds for the
+        session. The clusters are compared in increasing id order, so that the result does not
+        depend on which one is the reference: the random subsets of large clusters, and the
+        shoulders of the cross-correlogram, depend on the order.
+
+        """
+        pair = (min(cluster_id, other), max(cluster_id, other))
+        max_pairs = self.merge_evidence_max_pairs
+
+        def compare():
+            trains = [self._get_merge_evidence_spike_times(c) for c in pair]
+            autocorrelograms = [
+                self._get_merge_evidence_autocorrelogram(c, train)
+                for c, train in zip(pair, trains)
+            ]
+            return pair_refractoriness(
+                *trains,
+                max_pairs=max_pairs,
+                ccg_threshold=self.kilosort_ccg_threshold,
+                autocorrelograms=autocorrelograms,
+            )
+
+        # The settings are in the key, in case a plugin or the IPython view changes them.
+        key = (*pair, max_pairs, self.kilosort_ccg_threshold)
+        return _get_cached(
+            self._merge_evidence_pairs, key, compare, self._merge_evidence_cache_size
+        )
+
+    def _get_merge_evidence_spike_times(self, cluster_id):
+        """Return the times of all the spikes of a cluster."""
+
+        def compute():
+            spike_ids = self.supervisor.clustering.spikes_per_cluster[cluster_id]
+            return self.model.spike_times[spike_ids]
+
+        # Gathering the times of a large cluster's spikes takes about 1 ms per 100,000 spikes.
+        # Keeping the last two gathers the reference's once per ranking.
+        return _get_cached(self._merge_evidence_spike_times, cluster_id, compute, 2)
+
+    def _get_merge_evidence_autocorrelogram(self, cluster_id, spike_times):
+        """Return `estimated_autocorrelogram()` of a cluster's spike train, which the
+        comparisons of the cluster with every other one share."""
+        max_pairs = self.merge_evidence_max_pairs
+
+        def compute():
+            return estimated_autocorrelogram(spike_times, max_pairs=max_pairs)
+
+        return _get_cached(
+            self._merge_evidence_autocorrelograms,
+            (cluster_id, max_pairs),
+            compute,
+            self._merge_evidence_autocorrelogram_cache_size,
+        )
 
     def get_spike_template_amplitudes(self, spike_ids, **kwargs):
         """Return the spike template amplitudes as stored in `amplitudes.npy`."""
@@ -2023,12 +2230,20 @@ class BaseController:
 
     def _set_similarity_functions(self):
         """Set the `similarity_functions` dictionary that maps similarity names to functions
-        `cluster_id => [(other_cluster_id, similarity_value)...]`."""
+        `cluster_id => [(other_cluster_id, similarity_value)...]`, and the
+        `similarity_columns` dictionary that maps the names of the functions that return
+        `(other_cluster_id, similarity_value, info)` to the names of the similarity view
+        columns that `info` fills."""
         self.similarity_functions = {
             'peak_channel': self.peak_channel_similarity,
         }
+        self.similarity_columns = {}
         # Default similarity function name.
         self.similarity = list(self.similarity_functions.keys())[0]
+
+    def _get_similarity_columns(self, name):
+        """Return the names of the extra similarity view columns of a similarity function."""
+        return tuple(getattr(self, 'similarity_columns', {}).get(name, ()))
 
     def _set_supervisor(self):
         """Create the Supervisor instance."""
@@ -2054,6 +2269,7 @@ class BaseController:
             cluster_metrics=self.cluster_metrics,
             cluster_labels=cluster_labels,
             similarity=self.similarity_functions[self.similarity],
+            similarity_columns=self._get_similarity_columns(self.similarity),
             new_cluster_id=new_cluster_id,
             context=self.context,
             merge_propositions=merge_propositions,
@@ -3158,7 +3374,9 @@ class BaseController:
         if gui is not None:
             gui.state['similarity'] = name
         logger.info('Rank similar clusters by %s similarity.', name.replace('_', ' '))
-        self.supervisor.set_similarity(self.similarity_functions[name])
+        self.supervisor.set_similarity(
+            self.similarity_functions[name], columns=self._get_similarity_columns(name)
+        )
 
     def _add_default_color_schemes(self, view):
         """Add the default color schemes to every view."""
@@ -3265,6 +3483,7 @@ class BaseController:
         elif saved_similarity is not None:
             logger.debug('Ignoring the unavailable saved similarity `%s`.', saved_similarity)
         self.supervisor.similarity = self.similarity_functions[self.similarity]
+        self.supervisor.similarity_columns = self._get_similarity_columns(self.similarity)
 
         # Get the state's current sort, and make sure the cluster view is initialized with it.
         self.supervisor.attach(gui)

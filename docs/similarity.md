@@ -11,8 +11,9 @@ violations before merging.
 **Select > Similarity metric** lists the available similarities. Choosing one
 re-ranks the Similarity View for the current selection, clears the Similarity
 View selection, and is remembered across sessions. The Template GUI offers
-**Primary channel** (the default), **Peak channel**, and **Template**; plugins
-can add more.
+**Primary channel** (the default), **Merge evidence**, **Peak channel**, and
+**Template**; plugins can add more. A similarity can add columns to the
+Similarity View, after `similarity`: merge evidence does.
 
 ## Primary channel similarity (Template GUI default)
 
@@ -50,6 +51,97 @@ most 100 clusters.
 The score has no merge threshold. Clusters that drift or burst change size, and
 different neurons near one channel can look alike there. Check the correlograms,
 amplitudes, and other channels before merging.
+
+## Merge evidence
+
+Merge evidence ranks the same candidates as the primary channel similarity by
+the shape of their mean waveforms on all their channels, whatever their size. It
+then checks the spike trains of the best candidates: two clusters that are parts
+of one neuron never fire within a few milliseconds of each other, while two
+different neurons do. It adds four columns after `similarity` in the Similarity
+View:
+
+| Column | Meaning |
+| --- | --- |
+| `similarity` | The ranking score: `shape`, halved when the spike trains show that the two clusters are different neurons. |
+| `shape` | How alike the two waveforms are in shape, from −1 to 1. 1 is the same shape, even if one waveform is larger; 0 is unrelated; below 0, opposite polarities. |
+| `size` | Size of the candidate's waveform relative to the selected cluster's: 0.62 is 62%. |
+| `ccg` | The rate of pairs of spikes, one from each cluster, within a few milliseconds of each other, in percent of their rate 10 to 500 ms apart. Near 0 for two parts of one neuron, near 100 for unrelated neurons. |
+| `merged_contam` | The `ContamPct` that Kilosort would give the two clusters merged: their refractory period violations, in percent. |
+
+The waveforms are estimated from the templates, as for the primary channel
+similarity. `shape` is their cosine similarity on the channels of either
+cluster, maximized over time shifts of up to 0.2 ms
+(`controller.similarity_max_lag_ms`), and rounded to 3 decimals like `size`.
+`ccg` and `merged_contam` follow Kilosort 4's definitions, rounded to 1 decimal
+like `ContamPct`. `ccg` is the ratio of the pair's cross-correlogram that
+Kilosort's merge test uses.
+
+The cross-correlogram gives a verdict. The two clusters are the same neuron when
+`ccg` is below Kilosort's `ccg_threshold` (25%) and so few close pairs are
+unlikely by chance. They are different neurons when `ccg` is above the
+threshold by more than chance explains. Otherwise there are too few spikes to
+tell. Only "different" changes the ranking: it halves a positive `shape`, so
+that the candidate ranks below candidates of less similar shape without that
+verdict. A negative `shape` is left as it is, since it already ranks last. A
+candidate is never promoted. The ranking uses `ccg` rather than
+`merged_contam`: merging a small unrelated unit into a large one hardly raises
+the merged contamination, while `ccg` is near 100 for unrelated units whatever
+their sizes.
+
+Comparing spike trains costs more than comparing waveforms, so only the 10
+candidates with the most similar shape get `ccg` and `merged_contam`. The other
+rows have empty cells there, and their `similarity` is their `shape`. A
+cross-correlogram or an autocorrelogram counts at most 100,000 pairs of spikes:
+larger clusters are compared on random subsets of their spikes, always the same
+ones for the same clusters. The results are kept during the session. On a
+two-hour recording, a cluster whose candidates have 100,000 spikes each takes
+about 0.1 s to rank the first time (about 0.2 s with a million spikes each),
+and about 10 ms when it is selected again.
+
+The settings are controller attributes:
+
+| Attribute | Default | Meaning |
+| --- | --- | --- |
+| `merge_evidence_n_candidates` | `10` | Number of candidates, the most similar in shape, whose spike trains are compared. |
+| `merge_evidence_max_pairs` | `100000` | Largest number of pairs of spikes that one correlogram counts. |
+| `merge_evidence_demotion` | `0.5` | Factor of a positive `shape` when the clusters are different neurons. |
+| `kilosort_ccg_threshold` | `0.25` | Kilosort's `ccg_threshold`. |
+| `similarity_max_lag_ms` | `0.2` | Largest time shift between two waveforms, shared with the primary channel similarity. |
+
+A plugin can change them:
+
+```python
+from phy import IPlugin
+
+
+class MergeEvidenceSettings(IPlugin):
+    def attach_to_controller(self, controller):
+        controller.merge_evidence_n_candidates = 20
+        controller.merge_evidence_demotion = 0
+```
+
+More candidates and more pairs make the ranking slower when a cluster is
+selected the first time.
+
+What merge evidence cannot do:
+
+- A unit that drifted across channels during the recording has different mean
+  waveforms in its two parts, so they lose shape similarity, and may not be among
+  the candidates whose spike trains are compared.
+- Sparse units give no verdict. A clear verdict needs about 10 to 20 pairs of
+  spikes per millisecond of the cross-correlogram, which is about
+  `n1 × n2 × 1 ms / duration`: two clusters of 5,000 spikes over an hour have 7.
+  With fewer spikes, `ccg` is uncertain and usually gives no verdict, and
+  clusters of 10 spikes or fewer have no `ccg`.
+- For large clusters, `ccg` and `merged_contam` are estimated from subsets of
+  the spikes and vary by a few percent. Because `ccg` is a minimum over several
+  windows, it also reads lower from a subset: unrelated large units often show
+  about 90 rather than 100.
+- The verdict judges the refractory period only. Two clusters made of the same
+  spikes detected twice, or two halves of a contaminated cluster, can show as
+  different neurons; two units that never fire close together can show as the
+  same. Check the waveforms, amplitudes, and correlograms before merging.
 
 ## Template similarity
 
@@ -97,6 +189,20 @@ the default, also set `controller.similarity` to its name when the plugin is
 attached. A choice saved from the menu in an earlier session takes precedence.
 `controller.set_similarity(name)` switches the similarity from code.
 
+The function can also show values in columns of their own, after `similarity`.
+It then returns `(cluster_id, score, values)` triples, where `values` is a
+dictionary `{column_name: value}`, and the plugin names the columns in
+`controller.similarity_columns`:
+
+```python
+controller.similarity_functions['mean_waveform'] = mean_waveform_similarity
+controller.similarity_columns['mean_waveform'] = ('distance',)
+# mean_waveform_similarity(cluster_id) returns [(other_id, score, {'distance': d}), ...]
+```
+
+A candidate without a value shows an empty cell. A column whose name the
+Similarity View already uses, such as a cluster metric or label, is not shown.
+
 See [Writing a custom cluster similarity metric](plugins.md#writing-a-custom-cluster-similarity-metrics)
 for a complete mean-waveform example. Keep custom metric code in a plugin
 rather than editing phy: it remains separate from the curation workflow and is
@@ -109,7 +215,7 @@ When designing a metric:
 - use the live clustering if the result should follow manual merges and splits;
 - return a bounded candidate list if computing or displaying every pair is
   expensive;
-- cache values per cluster rather than whole ranking lists: a cluster ID always
-  designates the same spikes, but a list computed earlier misses the clusters
-  that later splits and merges create;
+- cache values per cluster or per pair of clusters rather than whole ranking
+  lists: a cluster ID always designates the same spikes, but a list computed
+  earlier misses the clusters that later splits and merges create;
 - invalidate any plugin cache when the metric or its inputs change.

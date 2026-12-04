@@ -22,6 +22,19 @@ from phylib.utils import Bunch
 # ------------------------------------------------------------------------------
 
 
+def _sorted_spike_times(spike_times):
+    """Return spike times as a sorted float64 array.
+
+    Spike times usually come sorted, and checking that they are costs much less than sorting
+    them again: a million spikes take less than 1 ms to check and about 10 ms to sort.
+
+    """
+    st = np.asarray(spike_times, dtype=np.float64)
+    if len(st) > 1 and not np.all(st[1:] >= st[:-1]):
+        st = np.sort(st)
+    return st
+
+
 def _count_pair_bins(st, start, n_pairs, tbin, block_size=1 << 16, ref=None, offset=0):
     """Count the time differences between pairs of spikes, by bins of `tbin`.
 
@@ -112,7 +125,7 @@ def kilosort_autocorrelogram(spike_times, nbins=500, tbin=1 / 1000):
         Time between the first and the last spike, in seconds.
 
     """
-    st = np.sort(np.asarray(spike_times, dtype=np.float64))
+    st = _sorted_spike_times(spike_times)
     K = np.zeros(2 * nbins + 1)
     if not len(st):
         return K, 0.0
@@ -172,8 +185,8 @@ def kilosort_crosscorrelogram(spike_times_1, spike_times_2, nbins=500, tbin=1 / 
         empty.
 
     """
-    st1 = np.sort(np.asarray(spike_times_1, dtype=np.float64))
-    st2 = np.sort(np.asarray(spike_times_2, dtype=np.float64))
+    st1 = _sorted_spike_times(spike_times_1)
+    st2 = _sorted_spike_times(spike_times_2)
     K = np.zeros(2 * nbins + 1)
     if not len(st1) or not len(st2):
         return K, 0.0
@@ -337,20 +350,10 @@ def _kept_pairs(n1, n2, m1, m2):
     return m1 * (m1 - 1) / (n1 * (n1 - 1)), m2 * (m2 - 1) / (n2 * (n2 - 1)), m1 * m2 / (n1 * n2)
 
 
-def _thinned_size(st1, st2, dt, max_pairs):
-    """Return the largest number of spikes `m` such that keeping at most `m` spikes of each
-    train keeps at most `max_pairs` pairs closer than `dt` in expectation, within the trains
-    and across, or None when all spikes can be kept."""
-    n1, n2 = len(st1), len(st2)
-    within1 = (_window_pairs(st1, st1, dt) - n1) / 2
-    within2 = (_window_pairs(st2, st2, dt) - n2) / 2
-    across = _window_pairs(st1, st2, dt)
-
-    def n_pairs(m):
-        p11, p22, p12 = _kept_pairs(n1, n2, min(n1, m), min(n2, m))
-        return p11 * within1 + p22 * within2 + p12 * across
-
-    lo, hi = _THINNED_MIN_SPIKES, max(n1, n2)
+def _largest_size(n_pairs, max_pairs, n):
+    """Return the largest number of spikes `m`, at least 11, such that `n_pairs(m)` is at most
+    `max_pairs`, or None when `n_pairs(n)` is. `n_pairs` must increase with `m`."""
+    lo, hi = _THINNED_MIN_SPIKES, n
     if n_pairs(hi) <= max_pairs:
         return None
     while lo < hi:
@@ -362,6 +365,77 @@ def _thinned_size(st1, st2, dt, max_pairs):
     return lo
 
 
+def _thinned_size(st1, st2, dt, max_pairs, within=True):
+    """Return the largest number of spikes `m` such that keeping at most `m` spikes of each
+    train keeps at most `max_pairs` pairs closer than `dt` in expectation, within the trains
+    and across (across only if `within` is False), or None when all spikes can be kept."""
+    n1, n2 = len(st1), len(st2)
+    within1 = (_window_pairs(st1, st1, dt) - n1) / 2 if within else 0
+    within2 = (_window_pairs(st2, st2, dt) - n2) / 2 if within else 0
+    across = _window_pairs(st1, st2, dt)
+
+    def n_pairs(m):
+        p11, p22, p12 = _kept_pairs(n1, n2, min(n1, m), min(n2, m))
+        return p11 * within1 + p22 * within2 + p12 * across
+
+    return _largest_size(n_pairs, max_pairs, max(n1, n2))
+
+
+def estimated_autocorrelogram(spike_times, max_pairs=None, seed=0, nbins=500, tbin=1 / 1000):
+    """Return Kilosort 4's autocorrelogram of a spike train, estimated from a random subset of
+    its spikes when it has more than `max_pairs` pairs of spikes closer than `nbins * tbin`.
+
+    The subset is as large as the bound allows, and at least 11 spikes. Its counts are divided
+    by the probability `m (m - 1) / (n (n - 1))` that a pair of spikes of the train is kept
+    with `m` of its `n` spikes, which makes every bin an unbiased estimate of the bin of the
+    whole train; the center bin, which also counts each spike paired with itself, counts the
+    `n` spikes of the whole train. Without thinning, the autocorrelogram is exactly
+    `kilosort_autocorrelogram()`. The subset depends only on the spike times, `max_pairs` and
+    `seed`.
+
+    `pair_refractoriness()` takes the autocorrelograms of the two trains of a pair, so that a
+    train compared with several others has its autocorrelogram computed once.
+
+    Parameters
+    ----------
+    spike_times : array-like
+        Spike times in seconds.
+    max_pairs : int
+        Largest expected number of pairs to count, or None to count all.
+    seed : int
+        Seed of the random subset that `max_pairs` may require.
+    nbins : int
+        Number of bins on each side of the center bin.
+    tbin : float
+        Bin width in seconds.
+
+    Returns
+    -------
+    autocorrelogram : Bunch
+        * `K`: estimated pair counts, shape `(2 * nbins + 1,)`.
+        * `n_spikes`: number of spikes of the train.
+        * `thinned`: whether `max_pairs` required a random subset.
+
+    """
+    st = _sorted_spike_times(spike_times)
+    n = len(st)
+    m = None
+    if max_pairs is not None and n > _THINNED_MIN_SPIKES:
+        within = (_window_pairs(st, st, nbins * tbin) - n) / 2
+        m = _largest_size(lambda m: m * (m - 1) / (n * (n - 1)) * within, max_pairs, n)
+    if m is None:
+        K, _ = kilosort_autocorrelogram(st, nbins=nbins, tbin=tbin)
+        return Bunch(K=K, n_spikes=n, thinned=False)
+    rng = np.random.default_rng(seed)
+    K, _ = kilosort_autocorrelogram(
+        st[np.sort(rng.choice(n, m, replace=False, shuffle=False))], nbins=nbins, tbin=tbin
+    )
+    K[nbins] -= m
+    K /= m * (m - 1) / (n * (n - 1))
+    K[nbins] += n
+    return Bunch(K=K, n_spikes=n, thinned=True)
+
+
 def pair_refractoriness(
     spike_times_1,
     spike_times_2,
@@ -370,6 +444,7 @@ def pair_refractoriness(
     ccg_threshold=0.25,
     nbins=500,
     tbin=1 / 1000,
+    autocorrelograms=None,
 ):
     """Return Kilosort 4's refractoriness metrics of a pair of spike trains, and a verdict.
 
@@ -414,6 +489,13 @@ def pair_refractoriness(
     which keeps every bin of it an unbiased estimate. The subsets depend only on the spike
     times, `max_pairs` and `seed`.
 
+    `autocorrelograms` gives the autocorrelograms of the two trains, as
+    `estimated_autocorrelogram()` returns them, for a train that is compared with several
+    others. A pair then costs one cross-correlogram: `max_pairs` bounds the pairs across the
+    trains only, and the merged autocorrelogram adds the given estimates of the pairs within
+    each train to the pairs across, divided by the probability that they were kept. Without
+    thinning, the metrics are those computed without `autocorrelograms`.
+
     Parameters
     ----------
     spike_times_1 : array-like
@@ -430,6 +512,10 @@ def pair_refractoriness(
         Number of bins on each side of the center bin of the correlograms.
     tbin : float
         Bin width in seconds.
+    autocorrelograms : tuple
+        The autocorrelograms of the first and the second train, from
+        `estimated_autocorrelogram()` with the same `nbins` and `tbin`, or None to compute
+        them.
 
     Returns
     -------
@@ -443,20 +529,28 @@ def pair_refractoriness(
         * `merged_ratio`: `R12` of the autocorrelogram of both trains together, as
           `kilosort_refractoriness()` gives it: Kilosort's contamination of the merged
           cluster, as a fraction.
-        * `thinned`: whether `max_pairs` required random subsets.
+        * `thinned`: whether `max_pairs` required random subsets, here or in the given
+          autocorrelograms.
 
     """
-    st1 = np.sort(np.asarray(spike_times_1, dtype=np.float64))
-    st2 = np.sort(np.asarray(spike_times_2, dtype=np.float64))
+    st1 = _sorted_spike_times(spike_times_1)
+    st2 = _sorted_spike_times(spike_times_2)
     n1, n2 = len(st1), len(st2)
     if n1 <= 10 or n2 <= 10:
         return None
     T = max(st1[-1], st2[-1]) - min(st1[0], st2[0])
     if T == 0:
         return None
+    if autocorrelograms is not None:
+        acg1, acg2 = autocorrelograms
+        if (acg1.n_spikes, acg2.n_spikes) != (n1, n2):
+            raise ValueError('The autocorrelograms are not those of these spike trains.')
 
     m1, m2 = n1, n2
-    m = None if max_pairs is None else _thinned_size(st1, st2, nbins * tbin, max_pairs)
+    m = None
+    if max_pairs is not None:
+        within = autocorrelograms is None
+        m = _thinned_size(st1, st2, nbins * tbin, max_pairs, within=within)
     if m is not None:
         rng = np.random.default_rng(seed)
         m1, m2 = min(n1, m), min(n2, m)
@@ -476,10 +570,17 @@ def pair_refractoriness(
     # tests decide and which the metrics do not use. Each part is divided by the probability
     # that thinning kept its pairs, which keeps each bin an unbiased estimate when the two
     # trains are thinned by different fractions.
-    K11, _ = kilosort_autocorrelogram(st1, nbins=nbins, tbin=tbin)
-    K22, _ = kilosort_autocorrelogram(st2, nbins=nbins, tbin=tbin)
     p11, p22, p12 = _kept_pairs(n1, n2, m1, m2)
-    merged = K11 / p11 + K22 / p22 + (K12 + K12[::-1]) / p12
+    thinned = m is not None
+    if autocorrelograms is None:
+        K11, _ = kilosort_autocorrelogram(st1, nbins=nbins, tbin=tbin)
+        K22, _ = kilosort_autocorrelogram(st2, nbins=nbins, tbin=tbin)
+        K11, K22 = K11 / p11, K22 / p22
+    else:
+        # Estimates of the whole trains already.
+        K11, K22 = acg1.K, acg2.K
+        thinned = thinned or acg1.thinned or acg2.thinned
+    merged = K11 + K22 + (K12 + K12[::-1]) / p12
     merged_ratio, _ = _kilosort_ccg_metrics(merged, n1 + n2, n1 + n2, T, nbins=nbins, tbin=tbin)
 
     if ccg_ratio < ccg_threshold and ccg_probability < 0.05:
@@ -493,7 +594,7 @@ def pair_refractoriness(
         ccg_probability=ccg_probability,
         verdict=verdict,
         merged_ratio=merged_ratio,
-        thinned=m is not None,
+        thinned=thinned,
     )
 
 

@@ -138,6 +138,20 @@ behavior they verify rather than listed separately.
   nor `similar_templates.npy`. Choose between it, template, and peak channel
   similarity from **Select > Similarity metric**; the choice is remembered
   across sessions.
+- Merge evidence similarity, a new choice in **Select > Similarity metric** of
+  the Template GUI. It ranks candidates by the shape of their mean waveforms on
+  all their channels, whatever their size, and compares the spike trains of the
+  10 most similar. The Similarity View gains the columns `shape`, `size`, `ccg`
+  (Kilosort 4's refractoriness ratio of the pair's cross-correlogram, in
+  percent: near 0 for two parts of one neuron, near 100 for unrelated neurons)
+  and `merged_contam` (the `ContamPct` the two clusters would have once
+  merged). A candidate whose cross-correlogram clearly shows a different neuron
+  ranks lower. Primary channel similarity remains the default. See
+  [Cluster similarity](similarity.md#merge-evidence).
+- A similarity function added by a plugin can fill Similarity View columns of
+  its own: it returns `(cluster_id, score, values)` for each candidate, and the
+  plugin names the columns in `controller.similarity_columns`. Functions that
+  return `(cluster_id, score)` pairs work as before.
 - Select every cluster labeled `good` that Cluster View shows with `Shift+G`
   (**Select > Select all good**), in table order. Good clusters hidden by the
   Cluster View filter are left out, and the status bar reports how many.

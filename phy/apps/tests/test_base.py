@@ -27,7 +27,12 @@ from phylib.utils import Bunch, connect, emit, reset, unconnect
 from pytest import approx, mark, raises
 from pytestqt.plugin import QtBot
 
-from phy.cluster._metrics import kilosort_refractoriness
+from phy.cluster._metrics import (
+    estimated_autocorrelogram,
+    kilosort_refractoriness,
+    pair_refractoriness,
+    waveform_shape_similarity,
+)
 from phy.cluster._propositions import PropositionStatus
 from phy.cluster.clustering import Clustering
 from phy.cluster.views import (
@@ -57,6 +62,7 @@ from ..base import (
     _select_spikes_evenly,
     _spike_budget_fields,
     _spike_budget_values,
+    _waveform_on_channels,
 )
 
 logger = logging.getLogger(__name__)
@@ -1825,6 +1831,315 @@ def test_amplitude_view_excludes_unavailable_features(qtbot, tempdir):
         assert list(view.amplitudes) == ['template']
         view.amplitudes_type = 'feature'
         assert view.amplitudes_type == 'template'
+    finally:
+        controller.close()
+
+
+def _merge_evidence_template(template_id):
+    """Return a template of `_merge_evidence_model()`: the waveform of a neuron (0), the same
+    with noise (1), the same spike with another channel profile (2), the opposite polarity (3),
+    or noise. The first channel is the largest."""
+    n_samples = MyModel.n_samples_waveforms
+    t = np.linspace(-1, 1, n_samples)[:, np.newaxis]
+    spike = -np.exp(-(t**2) / 0.01) + 0.3 * np.exp(-((t - 0.2) ** 2) / 0.02)
+    profile = np.array([1, 0.6, 0.3, 0.1])
+    channel_ids = [3, 2, 4, 1]
+    rng = np.random.default_rng(template_id)
+    if template_id == 0:
+        template = spike * profile
+    elif template_id == 1:
+        template = spike * profile + 0.05 * rng.normal(size=(n_samples, 4))
+    elif template_id == 2:
+        template = spike * profile[[1, 0, 2, 3]]
+    elif template_id == 3:
+        template = -spike * profile
+    else:
+        template = 0.25 * rng.normal(size=(n_samples, 4))
+        channel_ids = [(template_id + i) % MyModel.n_channels for i in range(4)]
+    return Bunch(template=template, channel_ids=channel_ids)
+
+
+def _merge_evidence_model():
+    """Return a mock model with a refractory neuron (cluster 0), a neuron of a similar waveform
+    (cluster 1), a cluster of 10 spikes whose waveform is less similar (cluster 2), a neuron of
+    the opposite polarity (cluster 3), and clusters of other waveforms. Their spike trains are
+    unrelated."""
+    model = MyModel()
+    rng = np.random.default_rng(0)
+    duration = 60
+    # About 3000 spikes, never closer than 3 ms.
+    neuron = np.cumsum(0.003 + rng.exponential(1 / 50 - 0.003, size=4000))
+    trains = [neuron[neuron < duration], rng.uniform(0, duration, 1500)]
+    trains += [rng.uniform(0, duration, 10), rng.uniform(0, duration, 1200)]
+    trains += [rng.uniform(0, duration, 100) for _ in range(4, model.n_clusters)]
+    spike_times = np.concatenate(trains)
+    order = np.argsort(spike_times, kind='stable')
+    model.spike_times = spike_times[order]
+    model.spike_samples = np.round(model.spike_times * model.sample_rate).astype(np.int64)
+    clusters = np.repeat(np.arange(len(trains)), [len(train) for train in trains])
+    model.spike_clusters = clusters[order]
+    model.spike_templates = model.spike_clusters.copy()
+    model.amplitudes = np.ones(len(spike_times))
+    model.metadata = {}
+    model.get_template = _merge_evidence_template
+    return model
+
+
+class MyControllerMergeEvidence(MyControllerTmp):
+    """With best channels from the templates, as in the Template GUI."""
+
+    def get_best_channels(self, cluster_id):
+        template = self.model.get_template(self.get_template_for_cluster(cluster_id))
+        return template.channel_ids if template else [0]
+
+
+def _merge_evidence_controller(tempdir):
+    return MyControllerMergeEvidence(
+        dir_path=tempdir,
+        config_dir=tempdir / 'config',
+        model=_merge_evidence_model(),
+        clear_cache=True,
+        enable_threading=False,
+    )
+
+
+def _merge_evidence_info(similar):
+    """Return the ids, similarities and extra values of a ranking, by cluster id."""
+    ids = [c for c, _, _ in similar]
+    return ids, {c: s for c, s, _ in similar}, {c: info for c, _, info in similar}
+
+
+def _split_at_random(clustering, cluster_id):
+    """Split a cluster's spikes at random in two clusters, and return their ids."""
+    spike_ids = clustering.spikes_per_cluster[cluster_id]
+    labels = np.random.default_rng(1).integers(0, 2, size=len(spike_ids))
+    return clustering.split(spike_ids, labels).added
+
+
+def test_merge_evidence_similarity_ranking(tempdir):
+    controller = _merge_evidence_controller(tempdir)
+    clustering = controller.supervisor.clustering
+    unrelated, sparse = 1, 2
+    try:
+        assert controller.similarity == 'primary_channel'
+        assert list(controller.similarity_functions) == [
+            'primary_channel',
+            'merge_evidence',
+            'peak_channel',
+        ]
+        assert controller.similarity_columns == {
+            'merge_evidence': ('shape', 'size', 'ccg', 'merged_contam')
+        }
+
+        first, second = _split_at_random(clustering, 0)
+        similar = controller.merge_evidence_similarity(first)
+        ids, similarity, info = _merge_evidence_info(similar)
+        assert [s for _, s, _ in similar] == sorted(similarity.values(), reverse=True)
+        # The candidates of the primary channel similarity.
+        assert set(ids) == {c for c, _ in controller.primary_channel_similarity(first)}
+        assert first not in ids
+
+        # The two halves of the refractory neuron have the same shape and a refractory
+        # cross-correlogram.
+        assert ids[0] == second
+        assert similarity[second] == info[second]['shape'] == 1.0
+        assert info[second]['size'] == approx(1, abs=0.1)
+        assert info[second]['ccg'] == info[second]['merged_contam'] == 0.0
+
+        # The unrelated neuron has a similar shape, and the cross-correlogram of two different
+        # neurons: it ranks below a less similar shape without a verdict.
+        assert info[unrelated]['shape'] > info[sparse]['shape'] > 0.5
+        assert info[unrelated]['ccg'] > 50
+        assert similarity[unrelated] == approx(0.5 * info[unrelated]['shape'], abs=1e-3)
+        assert ids.index(sparse) < ids.index(unrelated)
+        # Too few spikes for a comparison of the spike trains.
+        assert info[sparse]['ccg'] is info[sparse]['merged_contam'] is None
+        assert similarity[sparse] == approx(info[sparse]['shape'], abs=5e-4)
+
+        # A negative shape keeps its rank, below every positive one, whatever the verdict.
+        inverted = 3
+        assert info[inverted]['ccg'] is None
+        controller.merge_evidence_n_candidates = 100
+        _, similarity, info = _merge_evidence_info(controller.merge_evidence_similarity(first))
+        assert controller._get_merge_evidence(first, inverted).verdict == 'different'
+        assert info[inverted]['shape'] < -0.5
+        assert similarity[inverted] == approx(info[inverted]['shape'], abs=5e-4)
+        assert info[inverted]['ccg'] > 50
+
+        # The demotion is a setting.
+        controller.merge_evidence_demotion = 0.25
+        _, demoted, _ = _merge_evidence_info(controller.merge_evidence_similarity(first))
+        assert demoted[unrelated] == approx(similarity[unrelated] / 2)
+        assert demoted[second] == similarity[second]
+        assert demoted[inverted] == similarity[inverted]
+    finally:
+        controller.close()
+
+
+def test_merge_evidence_similarity_values(tempdir):
+    controller = _merge_evidence_controller(tempdir)
+    model = controller.model
+    spikes_per_cluster = controller.supervisor.clustering.spikes_per_cluster
+    reference = 0
+    max_lag = int(round(controller.similarity_max_lag_ms * 1e-3 * model.sample_rate))
+
+    def spike_times(cluster_id):
+        return model.spike_times[spikes_per_cluster[cluster_id]]
+
+    try:
+        similar = controller.merge_evidence_similarity(reference)
+        waveform = controller._get_similarity_waveform(reference)
+        shapes = {}
+        for c, _, info in similar:
+            other = controller._get_similarity_waveform(c)
+            channel_ids = np.union1d(waveform.channel_ids, other.channel_ids)
+            shape, size = waveform_shape_similarity(
+                _waveform_on_channels(waveform, channel_ids),
+                _waveform_on_channels(other, channel_ids),
+                max_lag=max_lag,
+            )
+            assert info['shape'] == round(shape, 3)
+            assert info['size'] == round(size, 3)
+            shapes[c] = shape
+        n_candidates = controller.merge_evidence_n_candidates
+        assert len(shapes) > n_candidates
+        best = sorted(shapes, key=shapes.get, reverse=True)[:n_candidates]
+
+        n_verdicts = Bunch(same=0, different=0)
+        for c, s, info in similar:
+            if c not in best:
+                # Beyond the bound, no spike train comparison.
+                assert info['ccg'] is info['merged_contam'] is None
+                assert s == shapes[c]
+                continue
+            # Small clusters, which no correlogram thins: Kilosort's metrics of the pair.
+            metrics = pair_refractoriness(spike_times(reference), spike_times(c))
+            if metrics is None:
+                assert info['ccg'] is info['merged_contam'] is None
+                assert len(spike_times(c)) <= 10
+                continue
+            assert info['ccg'] == float(f'{100 * metrics.ccg_ratio:.1f}')
+            assert info['merged_contam'] == float(f'{100 * metrics.merged_ratio:.1f}')
+            if metrics.verdict == 'different':
+                assert s == min(shapes[c], 0.5 * shapes[c])
+                n_verdicts.different += 1
+            else:
+                assert s == shapes[c]
+                n_verdicts.same += metrics.verdict == 'same'
+        assert n_verdicts.different >= 1 and n_verdicts.same == 0
+    finally:
+        controller.close()
+
+
+def test_merge_evidence_similarity_bound_and_cache(tempdir):
+    controller = _merge_evidence_controller(tempdir)
+    # Thin the correlograms, so that the subsets, and the values, depend on the order of the
+    # two clusters of a pair.
+    controller.merge_evidence_max_pairs = 2_000
+    clustering = controller.supervisor.clustering
+    neuron, unrelated = 0, 1
+    times = {c: controller.model.spike_times[clustering.spikes_per_cluster[c]] for c in (0, 1)}
+    acgs = {c: estimated_autocorrelogram(times[c], max_pairs=2_000) for c in (0, 1)}
+    assert pair_refractoriness(
+        times[0], times[1], max_pairs=2_000, autocorrelograms=[acgs[0], acgs[1]]
+    ) != pair_refractoriness(
+        times[1], times[0], max_pairs=2_000, autocorrelograms=[acgs[1], acgs[0]]
+    )
+
+    def compared(calls, cluster_ids):
+        """Count the comparisons of the spike trains of two clusters."""
+        sizes = [len(times[c]) for c in cluster_ids]
+        return sum([len(call.args[0]), len(call.args[1])] == sizes for call in calls)
+
+    try:
+        with (
+            patch('phy.apps.base.pair_refractoriness', wraps=pair_refractoriness) as compare,
+            patch(
+                'phy.apps.base.estimated_autocorrelogram', wraps=estimated_autocorrelogram
+            ) as acg,
+        ):
+            # Only the best candidates by shape: the reference's autocorrelogram, and one of
+            # each candidate, compared once with the reference.
+            controller.merge_evidence_n_candidates = 3
+            similar = controller.merge_evidence_similarity(neuron)
+            assert (compare.call_count, acg.call_count) == (3, 4)
+            _, _, info = _merge_evidence_info(similar)
+            assert sum(i['ccg'] is not None for i in info.values()) == 2  # One has 10 spikes.
+
+            # A revisit computes nothing.
+            assert controller.merge_evidence_similarity(neuron) == similar
+            assert (compare.call_count, acg.call_count) == (3, 4)
+
+            # The other way round, the pair is not compared again, and has the same values.
+            _, _, reverse = _merge_evidence_info(controller.merge_evidence_similarity(unrelated))
+            assert compared(compare.call_args_list, (neuron, unrelated)) == 1
+            assert compared(compare.call_args_list, (unrelated, neuron)) == 0
+            for name in ('ccg', 'merged_contam'):
+                assert reverse[neuron][name] == info[unrelated][name] is not None
+
+        # The caches are bounded.
+        controller._merge_evidence_cache_size = 2
+        controller._merge_evidence_autocorrelogram_cache_size = 3
+        controller.merge_evidence_n_candidates = 10
+        controller.merge_evidence_similarity(5)
+        assert len(controller._merge_evidence_pairs) == 2
+        assert len(controller._merge_evidence_autocorrelograms) == 3
+        assert len(controller._merge_evidence_spike_times) == 2
+    finally:
+        controller.close()
+    # And dropped on close.
+    assert not controller._merge_evidence_pairs
+    assert not controller._merge_evidence_autocorrelograms
+    assert not controller._merge_evidence_spike_times
+
+
+def test_merge_evidence_similarity_follows_splits_and_merges(tempdir):
+    controller = _merge_evidence_controller(tempdir)
+    clustering = controller.supervisor.clustering
+    try:
+        before = controller.merge_evidence_similarity(0)
+        first, second = _split_at_random(clustering, 0)
+
+        # The new clusters get values, in their rankings and in the others.
+        split = controller.merge_evidence_similarity(first)
+        assert split[0][0] == second
+        assert split[0][2]['ccg'] == 0.0
+        _, _, info = _merge_evidence_info(controller.merge_evidence_similarity(1))
+        assert 0 not in info
+        assert info[first]['ccg'] > 50 and info[second]['ccg'] > 50
+
+        # The merged cluster has the neuron's spikes and waveform again.
+        merged = clustering.merge([first, second]).added[0]
+        _, _, info = _merge_evidence_info(controller.merge_evidence_similarity(merged))
+        _, _, info_before = _merge_evidence_info(before)
+        assert {c: (i['shape'], i['size']) for c, i in info.items()} == {
+            c: (i['shape'], i['size']) for c, i in info_before.items()
+        }
+        assert {c for c, i in info.items() if i['ccg'] is not None} == {
+            c for c, i in info_before.items() if i['ccg'] is not None
+        }
+
+        # Undo restores the previous rankings.
+        clustering.undo()
+        assert controller.merge_evidence_similarity(first) == split
+        clustering.undo()
+        assert controller.merge_evidence_similarity(0) == before
+    finally:
+        controller.close()
+
+
+def test_merge_evidence_similarity_without_templates(tempdir):
+    controller = _merge_evidence_controller(tempdir)
+    # Cluster 4 has no template.
+    controller.model.get_template = lambda t: None if t == 4 else _merge_evidence_template(t)
+    try:
+        assert controller._get_similarity_waveform(4) is None
+        # The fallback of the primary channel similarity, without extra values.
+        assert controller.merge_evidence_similarity(4) == controller.peak_channel_similarity(4)
+        assert controller.merge_evidence_similarity(4)
+        # Nor is cluster 4 a candidate, although its best channel is among cluster 5's.
+        assert controller.get_best_channels(4)[0] in controller.get_best_channels(5)
+        assert 4 not in [c for c, _, _ in controller.merge_evidence_similarity(5)]
     finally:
         controller.close()
 

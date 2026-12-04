@@ -5,13 +5,16 @@
 # ------------------------------------------------------------------------------
 
 import numpy as np
-from pytest import approx
+from pytest import approx, raises
 
 from .. import _metrics
 from .._metrics import (
     _count_pair_bins,
     _kilosort_ccg_metrics,
+    _kilosort_shoulders,
+    _sorted_spike_times,
     _thinned_size,
+    estimated_autocorrelogram,
     kilosort_autocorrelogram,
     kilosort_crosscorrelogram,
     kilosort_refractoriness,
@@ -481,6 +484,134 @@ def test_pair_refractoriness_thinning(monkeypatch):
         assert pair_refractoriness(rng.permutation(st1), st2, max_pairs=max_pairs) == thinned
         if name != 'halves':  # whose ratios are 0 with any subsets
             assert pair_refractoriness(st1, st2, max_pairs=max_pairs, seed=1) != thinned
+
+
+def test_sorted_spike_times():
+    st = np.sort(np.random.default_rng(13).uniform(0, 10, size=100))
+    # Sorted times are used as they are, without a copy.
+    assert _sorted_spike_times(st) is st
+    shuffled = np.random.default_rng(14).permutation(st)
+    assert np.array_equal(_sorted_spike_times(shuffled), st)
+    assert np.array_equal(_sorted_spike_times(np.array([3, 1, 2])), [1.0, 2.0, 3.0])
+    assert _sorted_spike_times(np.array([3, 1, 2])).dtype == np.float64
+    assert _sorted_spike_times([]).shape == (0,)
+
+
+def _counting_pair_bins(monkeypatch):
+    """Record the number of time differences that `_count_pair_bins()` computes per call."""
+    n_pairs = []
+    count_pair_bins = _metrics._count_pair_bins
+
+    def _counting(st, start, n, tbin, **kwargs):
+        n_pairs.append(n.sum())
+        return count_pair_bins(st, start, n, tbin, **kwargs)
+
+    monkeypatch.setattr(_metrics, '_count_pair_bins', _counting)
+    return n_pairs
+
+
+def test_estimated_autocorrelogram(monkeypatch):
+    rng = np.random.default_rng(15)
+    st = _refractory_train(40, 600, rng, contamination=0.2)
+    n = len(st)
+    K, T = kilosort_autocorrelogram(st)
+
+    # Without thinning, Kilosort's autocorrelogram.
+    for max_pairs in (None, 10**9):
+        acg = estimated_autocorrelogram(st, max_pairs=max_pairs)
+        assert np.array_equal(acg.K, K)
+        assert acg.n_spikes == n
+        assert acg.thinned is False
+    for st_small in ([], st[:1], st[:11]):
+        acg = estimated_autocorrelogram(st_small, max_pairs=0)
+        assert np.array_equal(acg.K, kilosort_autocorrelogram(st_small)[0])
+        assert acg.n_spikes == len(st_small) and not acg.thinned
+
+    # With thinning, the work is bounded, and each bin is an unbiased estimate.
+    max_pairs = 40_000
+    n_pairs = _counting_pair_bins(monkeypatch)
+    estimates = []
+    for seed in range(20):
+        n_pairs.clear()
+        acg = estimated_autocorrelogram(st, max_pairs=max_pairs, seed=seed)
+        assert acg.thinned and acg.n_spikes == n
+        assert sum(n_pairs) < 1.2 * max_pairs < np.sum(K) / 4
+        estimates.append(acg.K)
+    mean = np.mean(estimates, axis=0)
+    irange1, _, _ = _kilosort_shoulders(500)
+    center = slice(490, 511)
+    for bins in (irange1, center, [500]):
+        assert np.sum(mean[bins]) == approx(np.sum(K[bins]), rel=0.03)
+    # The metrics of a single estimate are close to the exact ones.
+    contamination = _kilosort_ccg_metrics(estimates[0], n, n, T)[0]
+    assert contamination == approx(kilosort_refractoriness(st)[0], abs=0.05)
+
+    # The subset depends on the spike times and the seed only.
+    acg = estimated_autocorrelogram(rng.permutation(st), max_pairs=max_pairs, seed=0)
+    assert np.array_equal(acg.K, estimates[0])
+    assert not np.array_equal(estimates[1], estimates[0])
+
+
+def test_pair_refractoriness_with_autocorrelograms(monkeypatch):
+    rng = np.random.default_rng(16)
+    neuron = _refractory_train(20, 600, rng)
+    first = rng.random(len(neuron)) < 0.7
+    pairs = [
+        (neuron[first], neuron[~first]),
+        (neuron, _refractory_train(5, 600, rng)),
+        _reference_pairs(500, 1 / 1000)['window edge'],
+        _reference_pairs(500, 1 / 1000)['tied samples'],
+    ]
+    # Without thinning, the metrics of the trains alone.
+    for st1, st2 in pairs:
+        acgs = [estimated_autocorrelogram(st) for st in (st1, st2)]
+        expected = pair_refractoriness(st1, st2)
+        for max_pairs in (None, 10**9):
+            assert pair_refractoriness(st1, st2, max_pairs, autocorrelograms=acgs) == expected
+        if len(st1) != len(st2):
+            with raises(ValueError):
+                pair_refractoriness(st1, st2, autocorrelograms=acgs[::-1])
+    acgs = [estimated_autocorrelogram(st) for st in (neuron[:10], neuron)]
+    assert pair_refractoriness(neuron[:10], neuron, autocorrelograms=acgs) is None
+
+    # A thinned autocorrelogram makes the metrics thinned.
+    st1, st2 = neuron, neuron[:500] + 0.001
+    acgs = [estimated_autocorrelogram(st1, max_pairs=1000), estimated_autocorrelogram(st2)]
+    assert pair_refractoriness(st1, st2, autocorrelograms=acgs).thinned
+
+    # With thinning, a pair costs one cross-correlogram of at most about `max_pairs` pairs.
+    duration = 3600
+    neuron = _refractory_train(40, duration, rng)
+    first = rng.random(len(neuron)) < 0.5
+    pairs = {
+        'halves': (neuron[first], neuron[~first], 100_000),
+        'independent': (
+            _refractory_train(30, duration, rng),
+            _refractory_train(30, duration, rng),
+            100_000,
+        ),
+        # A small Poisson train with a large refractory one: only the large one is thinned.
+        'unequal': (_refractory_train(20, duration, rng), rng.uniform(0, duration, 7200), 100_000),
+    }
+    for name, (st1, st2, max_pairs) in pairs.items():
+        full = pair_refractoriness(st1, st2)
+        acgs = [estimated_autocorrelogram(st, max_pairs=max_pairs) for st in (st1, st2)]
+        n_pairs = _counting_pair_bins(monkeypatch)
+        thinned = pair_refractoriness(st1, st2, max_pairs=max_pairs, autocorrelograms=acgs)
+        monkeypatch.undo()
+        assert len(n_pairs) == 1 and n_pairs[0] < 1.2 * max_pairs, name
+        assert thinned.thinned and not full.thinned
+        assert thinned.verdict == full.verdict, name
+        assert thinned.ccg_ratio == approx(full.ccg_ratio, abs=0.1), name
+        # The pairs across the trains are divided by the probability that they were kept, and
+        # the estimates of the pairs within each train are unbiased: so is the merged
+        # autocorrelogram.
+        assert thinned.merged_ratio == approx(full.merged_ratio, abs=0.05), name
+        # The same subsets for the same spike times and seed.
+        again = pair_refractoriness(
+            rng.permutation(st1), st2, max_pairs=max_pairs, autocorrelograms=acgs
+        )
+        assert again == thinned
 
 
 def test_waveform_shape_similarity():
