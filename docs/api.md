@@ -10530,6 +10530,19 @@ Select the preceding batch of eligible similar clusters in visible order.
 
 ---
 
+#### Supervisor.set_similarity
+
+
+**`Supervisor.set_similarity(self, similarity, callback=None)`**
+
+Rank the clusters in the similarity view with another similarity function.
+
+`similarity` maps a cluster id to a list of pairs `(cluster_id, similarity)`. The
+similarity view is recomputed for the current reference cluster, and its selection,
+which belonged to the previous ranking, is cleared.
+
+---
+
 #### Supervisor.set_skip_masked_clusters
 
 
@@ -13006,6 +13019,17 @@ peak channel.
 
 ---
 
+#### BaseController.set_similarity
+
+
+**`BaseController.set_similarity(self, name)`**
+
+Rank the clusters in the similarity view with a function of `similarity_functions`.
+
+The choice is remembered across sessions.
+
+---
+
 ### phy.apps.FeatureMixin
 
 
@@ -13178,6 +13202,33 @@ Return a histogram of the number of spikes in each template for a given cluster.
 **`TemplateMixin.get_template_for_cluster(self, cluster_id)`**
 
 Return the largest template associated to a cluster.
+
+---
+
+#### TemplateMixin.primary_channel_similarity
+
+
+**`TemplateMixin.primary_channel_similarity(self, cluster_id)`**
+
+Return the clusters similar to a given cluster, compared on their primary channels.
+
+A cluster's mean waveform is estimated from its templates, and its primary channel is
+the channel where that waveform is largest. The candidates are the clusters whose best
+channels include the cluster's primary channel, or whose primary channel is near the
+cluster. Each candidate is scored with `waveform_similarity()` between the two
+waveforms on both primary channels, shifted by up to `similarity_max_lag_ms`. The
+score is 1 for identical waveforms and decreases with differences in shape, in size,
+and in the ratio between the two channels.
+
+**Parameters**
+
+* `cluster_id : int`
+
+**Returns**
+
+* `similarities : list`
+    List of tuples `(other_cluster_id, similarity_value)` sorted by decreasing
+    similarity value, at most 100.
 
 ---
 
@@ -13738,6 +13789,44 @@ peak channel.
 * `similarities : list`
     List of tuples `(other_cluster_id, similarity_value)` sorted by decreasing
     similarity value.
+
+---
+
+#### TemplateController.primary_channel_similarity
+
+
+**`TemplateController.primary_channel_similarity(self, cluster_id)`**
+
+Return the clusters similar to a given cluster, compared on their primary channels.
+
+A cluster's mean waveform is estimated from its templates, and its primary channel is
+the channel where that waveform is largest. The candidates are the clusters whose best
+channels include the cluster's primary channel, or whose primary channel is near the
+cluster. Each candidate is scored with `waveform_similarity()` between the two
+waveforms on both primary channels, shifted by up to `similarity_max_lag_ms`. The
+score is 1 for identical waveforms and decreases with differences in shape, in size,
+and in the ratio between the two channels.
+
+**Parameters**
+
+* `cluster_id : int`
+
+**Returns**
+
+* `similarities : list`
+    List of tuples `(other_cluster_id, similarity_value)` sorted by decreasing
+    similarity value, at most 100.
+
+---
+
+#### TemplateController.set_similarity
+
+
+**`TemplateController.set_similarity(self, name)`**
+
+Rank the clusters in the similarity view with a function of `similarity_functions`.
+
+The choice is remembered across sessions.
 
 ---
 
@@ -14410,5 +14499,16 @@ peak channel.
 * `similarities : list`
     List of tuples `(other_cluster_id, similarity_value)` sorted by decreasing
     similarity value.
+
+---
+
+#### KwikController.set_similarity
+
+
+**`KwikController.set_similarity(self, name)`**
+
+Rank the clusters in the similarity view with a function of `similarity_functions`.
+
+The choice is remembered across sessions.
 
 ---

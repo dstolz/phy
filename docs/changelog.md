@@ -125,6 +125,13 @@ behavior they verify rather than listed separately.
 - Skip clusters labeled `noise` or `mua` during wizard navigation and batch
   similarity selection. **Select > Skip Noise and MUA** controls the behavior
   and remembers the preference across sessions.
+- Primary channel similarity, the new Template GUI default, ranks nearby
+  clusters by how alike their mean waveforms are on the two clusters' primary
+  channels, in shape and size. It estimates waveforms from the templates and
+  spike amplitudes, so it follows splits and merges and needs neither raw data
+  nor `similar_templates.npy`. Choose between it, template, and peak channel
+  similarity from **Select > Similarity metric**; the choice is remembered
+  across sessions.
 - Select every cluster labeled `good` that Cluster View shows with `Shift+G`
   (**Select > Select all good**), in table order. Good clusters hidden by the
   Cluster View filter are left out, and the status bar reports how many.
@@ -155,6 +162,9 @@ behavior they verify rather than listed separately.
   for Kilosort 2.5's `KSLabel`, the cell is left empty. Saving writes the
   recomputed values to the `cluster_*.tsv` files. Values copied by earlier
   versions are replaced.
+- Peak channel similarity, and the example mean-waveform similarity plugin,
+  list clusters created after a cluster was first compared. Previously they
+  reused the cached list.
 - Use the system font when a bundled font cannot load, and readable text for
   dock buttons whose icon glyph is unavailable.
 
@@ -240,6 +250,9 @@ behavior they verify rather than listed separately.
 
 ### Changed
 
+- The Template GUI ranks similar clusters by primary channel similarity instead
+  of template similarity. Restore template similarity from **Select > Similarity
+  metric**.
 - The `amp` column follows splits and merges. Each template's amplitude is
   scaled by the relative amplitude of the cluster's spikes from that template,
   then averaged over the spikes. Previously, both halves of a split showed the

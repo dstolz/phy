@@ -1,4 +1,4 @@
-"""Test cluster metrics."""
+"""Test cluster metrics and waveform similarity."""
 
 # ------------------------------------------------------------------------------
 # Imports
@@ -7,7 +7,7 @@
 import numpy as np
 from pytest import approx
 
-from .._metrics import kilosort_autocorrelogram, kilosort_refractoriness
+from .._metrics import kilosort_autocorrelogram, kilosort_refractoriness, waveform_similarity
 
 # ------------------------------------------------------------------------------
 # Utils
@@ -97,3 +97,28 @@ def test_kilosort_refractoriness_few_spikes():
     assert kilosort_refractoriness(np.arange(10) * 0.1) is None
     assert kilosort_refractoriness(np.zeros(20)) is None
     assert kilosort_refractoriness(np.arange(11) * 0.1) is not None
+
+
+def test_waveform_similarity():
+    t = np.linspace(-1, 1, 40)
+    a = np.zeros((60, 2))
+    a[10:50, 0] = -np.exp(-(t**2) / 0.05)
+    a[10:50, 1] = 0.5 * a[10:50, 0]
+
+    assert waveform_similarity(a, a) == approx(1)
+    assert waveform_similarity(a, 2 * a) == approx(0.8)
+    assert waveform_similarity(2 * a, a) == approx(0.8)
+    assert waveform_similarity(a, -a) == approx(-1)
+    assert waveform_similarity(np.zeros_like(a), np.zeros_like(a)) == 0
+
+    # The same waveform on swapped channels is less similar.
+    swapped = a[:, ::-1]
+    assert waveform_similarity(a, swapped) < 0.9
+
+    # A shifted copy matches when the shift is allowed.
+    shifted = np.roll(a, 3, axis=0)
+    assert waveform_similarity(a, shifted) < 0.9
+    assert waveform_similarity(a, shifted, max_lag=3) == approx(1)
+    assert waveform_similarity(shifted, a, max_lag=3) == approx(1)
+    # A larger lag than the waveform is harmless.
+    assert waveform_similarity(a, shifted, max_lag=1000) == approx(1)

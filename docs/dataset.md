@@ -154,7 +154,7 @@ Most real sorting exports should also contain the following files:
 | --- | --- |
 | `templates.npy` | `(n_templates, n_samples, n_template_channels)` floating-point template waveforms; enables template and mean-waveform displays. |
 | `amplitudes.npy` | `(n_spikes,)` amplitude or template scaling per spike; enables spike-amplitude plots. |
-| `similar_templates.npy` | `(n_templates, n_templates)` similarity matrix used by the Template GUI's default similarity ranking. Larger values rank first; the score's scale is defined by the exporter. |
+| `similar_templates.npy` | `(n_templates, n_templates)` similarity matrix used by the Template GUI's template similarity ranking. Larger values rank first; the score's scale is defined by the exporter. |
 | `whitening_mat.npy` | `(n_channels, n_channels)` whitening matrix. |
 | `whitening_mat_inv.npy` | `(n_channels, n_channels)` inverse whitening matrix used to display unwhitened templates. If absent, phy computes and writes it. |
 | `pc_features.npy` | `(n_spikes_subset, n_pcs, n_channels_loc)` floating-point principal-component features used by the Feature View. phy swaps the last two axes on load, so `model.get_features()` returns `(n_spikes, n_channels, n_pcs)`. |
@@ -250,7 +250,8 @@ Missing optional data changes what phy can show:
 - No PC features: no Feature View.
 - No amplitudes: no spike-amplitude series.
 - No `similar_templates.npy`: the template-similarity matrix is all zeros, so
-  the default Similarity View has no informative sorter-provided ranking.
+  the template similarity gives no informative ranking. The default primary
+  channel similarity does not use this file.
 - No whitening matrices: phy assumes identity whitening and may write a computed
   inverse.
 

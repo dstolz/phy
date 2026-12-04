@@ -281,8 +281,8 @@ def _dot_product(mw1, c1, mw2, c2):
 
 class ExampleSimilarityPlugin(IPlugin):
     def attach_to_controller(self, controller):
-        # We cache this function in memory and on disk.
-        @controller.context.memcache
+        # We do not cache this function: its list would miss the clusters created by later
+        # splits and merges. The mean waveforms it uses are already cached per cluster.
         def mean_waveform_similarity(cluster_id):
             """This function returns a list of pairs `(other_cluster_id, similarity)` sorted
             by decreasing similarity."""

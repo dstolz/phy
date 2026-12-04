@@ -2717,6 +2717,21 @@ class Supervisor:
                 start = cluster_ids.index(selected[-1]) + 1
         self.similarity_view.select(cluster_ids[start : start + n], callback=callback)
 
+    def set_similarity(self, similarity, callback=None):
+        """Rank the clusters in the similarity view with another similarity function.
+
+        `similarity` maps a cluster id to a list of pairs `(cluster_id, similarity)`. The
+        similarity view is recomputed for the current reference cluster, and its selection,
+        which belonged to the previous ranking, is cleared.
+
+        """
+        self.similarity = similarity
+        if getattr(self, 'similarity_view', None) is None:
+            return
+        self._settle_selection()
+        change = self.selection.clear_similarity_selection()
+        self._apply_selection_change(change, callback=callback)
+
     def set_skip_masked_clusters(self, skip_masked, callback=None):
         """Set whether automatic navigation and selection skip noise and MUA clusters."""
         self.skip_masked_clusters = self._validate_skip_masked_clusters(skip_masked)

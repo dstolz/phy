@@ -13,7 +13,7 @@ import numpy as np
 from phylib.io.model import get_template_params, load_model
 from phylib.io.tests.conftest import _make_dataset
 from phylib.utils.testing import captured_output
-from pytest import approx, mark
+from pytest import approx, mark, raises
 
 from phy.apps.tests.test_base import BaseControllerTests, GlobalViewsTests, MinimalControllerTests
 
@@ -174,6 +174,122 @@ def test_kilosort_amplitude_of_split_and_merged_clusters(tempdir, version):
         controller.close()
 
 
+def test_primary_channel_similarity(tempdir):
+    dataset = _make_dataset(tempdir, param='dense', has_spike_attributes=False)
+    controller = _template_controller(tempdir, dataset.parent)
+    clustering = controller.supervisor.clustering
+    try:
+        assert controller.similarity == 'primary_channel'
+        assert list(controller.similarity_functions) == [
+            'primary_channel',
+            'peak_channel',
+            'template',
+        ]
+
+        def ids(similarities):
+            return [other for other, _ in similarities]
+
+        cluster_id = _largest_cluster(controller)
+        similar = controller.primary_channel_similarity(cluster_id)
+        scores = [score for _, score in similar]
+        assert similar and scores == sorted(scores, reverse=True)
+        assert all(-1 <= score <= 1 for score in scores)
+        assert cluster_id not in ids(similar)
+        # Candidates are near the cluster's primary channel.
+        waveform = controller._get_similarity_waveform(cluster_id)
+        nearby = set(waveform.channel_ids) | set(controller.get_best_channels(cluster_id))
+        for other in ids(similar):
+            best_channels = list(controller.get_best_channels(other))
+            assert waveform.primary_channel in best_channels or best_channels[0] in nearby
+
+        # A neighbor whose rankings, computed now, include the cluster.
+        neighbor = next(
+            other
+            for other in ids(similar)
+            if cluster_id in ids(controller.peak_channel_similarity(other))
+            and cluster_id in ids(controller.primary_channel_similarity(other))
+        )
+
+        # The two halves of a split cluster are the most similar to each other.
+        spike_ids = clustering.spikes_per_cluster[cluster_id]
+        halves = (np.arange(len(spike_ids)) % 2).astype(np.int64)
+        first, second = clustering.split(spike_ids, halves).added
+        similar = controller.primary_channel_similarity(first)
+        assert similar[0][0] == second
+        assert similar[0][1] > 0.95
+
+        # Clusters created after a ranking appear in the next ranking.
+        for similarity in (
+            controller.peak_channel_similarity,
+            controller.primary_channel_similarity,
+        ):
+            assert {first, second} <= set(ids(similarity(neighbor)))
+            assert cluster_id not in ids(similarity(neighbor))
+    finally:
+        controller.close()
+
+
+def test_similarity_metric_menu(qtbot, tempdir):
+    dataset = _make_dataset(tempdir, param='dense', has_spike_attributes=False)
+
+    def create_gui(clear_state):
+        controller = TemplateController(
+            config_dir=tempdir / 'config',
+            plugin_dirs=[plugins_dir()],
+            clear_cache=True,
+            clear_state=clear_state,
+            enable_threading=False,
+            **get_template_params(dataset),
+        )
+        return controller, controller.create_gui(do_prompt_save=False)
+
+    controller, gui = create_gui(clear_state=True)
+    supervisor = controller.supervisor
+    try:
+        actions = controller._similarity_actions
+        assert list(actions) == ['primary_channel', 'peak_channel', 'template']
+        assert [action.text() for action in actions.values()] == [
+            'Primary channel',
+            'Peak channel',
+            'Template',
+        ]
+        assert actions['primary_channel'].isChecked()
+        assert supervisor.similarity == controller.primary_channel_similarity
+
+        with qtbot.waitExposed(gui):
+            gui.show()
+        cluster_id = _largest_cluster(controller)
+        supervisor.select([cluster_id])
+        supervisor.block()
+        nearby = supervisor.similarity_view.get_ids()
+
+        actions['template'].trigger()
+        supervisor.block()
+        assert controller.similarity == 'template'
+        assert actions['template'].isChecked()
+        assert not actions['primary_channel'].isChecked()
+        assert supervisor.similarity == controller.template_similarity
+        assert supervisor.selected == [cluster_id]
+        # Template similarity ranks every cluster, not only nearby ones.
+        assert len(supervisor.similarity_view.get_ids()) > len(nearby)
+
+        with raises(ValueError):
+            controller.set_similarity('unknown')
+    finally:
+        gui.close()
+        controller.close()
+
+    # The choice is remembered in the next session.
+    controller, gui = create_gui(clear_state=False)
+    try:
+        assert controller.similarity == 'template'
+        assert controller._similarity_actions['template'].isChecked()
+        assert controller.supervisor.similarity == controller.template_similarity
+    finally:
+        gui.close()
+        controller.close()
+
+
 class TemplateControllerTests(GlobalViewsTests, BaseControllerTests):
     """Base template controller tests."""
 
@@ -273,25 +389,31 @@ class TemplateControllerMiscTests(TemplateControllerTests, unittest.TestCase):
         return _make_dataset(tempdir, param='misc')
 
     def test_a1_template_similarity(self):
-        self.cluster_view.sort_by('id', 'desc')
-        cl = 63
-        self.supervisor.select_actions.select(cl)
-        self.next()
-        self.similarity_view.sort_by('id', 'desc')
+        # Template similarity ranks every cluster, unlike the default primary channel
+        # similarity, which only ranks nearby clusters.
+        self.controller.set_similarity('template')
+        try:
+            self.cluster_view.sort_by('id', 'desc')
+            cl = 63
+            self.supervisor.select_actions.select(cl)
+            self.next()
+            self.similarity_view.sort_by('id', 'desc')
 
-        self.assertEqual(self.selected, [cl])
+            self.assertEqual(self.selected, [cl])
 
-        self.next()
-        self.assertEqual(self.selected, [cl, cl - 1])
+            self.next()
+            self.assertEqual(self.selected, [cl, cl - 1])
 
-        self.next()
-        self.assertEqual(self.selected, [cl, cl - 2])
+            self.next()
+            self.assertEqual(self.selected, [cl, cl - 2])
 
-        self.merge()
+            self.merge()
 
-        self.next_best()
-        self.next()
-        self.assertEqual(self.selected, [cl - 1, cl + 1])
+            self.next_best()
+            self.next()
+            self.assertEqual(self.selected, [cl - 1, cl + 1])
+        finally:
+            self.controller.set_similarity('primary_channel')
 
     def test_template_feature_view_split(self):
         # NOTE; the misc dataset has no template_features.

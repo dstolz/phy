@@ -11,6 +11,7 @@ import math
 import os
 import shutil
 from functools import partial
+from operator import itemgetter
 from pathlib import Path
 
 import numpy as np
@@ -22,7 +23,7 @@ from phylib.utils._misc import write_tsv
 from scipy.signal import butter, lfilter
 
 from phy._provenance import _add_log_file, _append_curation_save, _new_session
-from phy.cluster._metrics import kilosort_refractoriness
+from phy.cluster._metrics import kilosort_refractoriness, waveform_similarity
 from phy.cluster._propositions import (
     MergePropositionCatalog,
     MergePropositionController,
@@ -102,6 +103,16 @@ def _metric_values_agree(computed, expected):
     except (TypeError, ValueError):
         return False
     return abs(computed - expected) <= 0.05 + 0.05 * abs(expected)
+
+
+def _waveform_on_channels(waveform, channel_ids):
+    """Return a waveform's data on some channels, with zeros where it is not defined."""
+    out = np.zeros((waveform.data.shape[0], len(channel_ids)))
+    for i, channel_id in enumerate(channel_ids):
+        j = np.searchsorted(waveform.channel_ids, channel_id)
+        if j < len(waveform.channel_ids) and waveform.channel_ids[j] == channel_id:
+            out[:, i] = waveform.data[:, j]
+    return out
 
 
 def _allocate_spike_counts(available, per_cluster=None, total=None):
@@ -863,12 +874,16 @@ class TemplateMixin:
         'get_template_for_cluster',
         'get_template_amplitude',
         '_get_cluster_template_amplitude',
+        '_get_similarity_waveform',
         '_get_kilosort_refractoriness',
     )
 
     # Kilosort's `acg_threshold` setting, used to label clusters created by splits and merges
     # `good` or `mua` in the `KSLabel` column. Set it to the value used for sorting.
     kilosort_acg_threshold = 0.2
+
+    # Largest time shift between two waveforms in the primary channel similarity, in ms.
+    similarity_max_lag_ms = 0.2
 
     # Number of the sorter's own clusters on which phy checks that it reproduces the sorter's
     # metric values before computing them for new clusters.
@@ -1161,6 +1176,130 @@ class TemplateMixin:
         )
         amplitude = np.sum(b.counts * b.mean_amplitudes * template_amplitudes) / np.sum(b.counts)
         return _round_like_kilosort(amplitude)
+
+    # Primary channel similarity
+    # -------------------------------------------------------------------------
+
+    def _set_similarity_functions(self):
+        """Add the primary channel similarity, and use it by default."""
+        super()._set_similarity_functions()
+        self.similarity_functions = {
+            'primary_channel': self.primary_channel_similarity,
+            **self.similarity_functions,
+        }
+        self.similarity = 'primary_channel'
+
+    def _templates_are_normalized(self):
+        """Return whether all templates have the same norm.
+
+        Kilosort 1 to 3 save normalized templates, and a spike is its template scaled by the
+        spike's amplitude. The templates alone then do not tell large units from small ones.
+
+        """
+        normalized = getattr(self, '_templates_normalized', None)
+        if normalized is None:
+            normalized = False
+            templates = getattr(self.model, 'sparse_templates', None)
+            if templates is not None and getattr(self.model, 'amplitudes', None) is not None:
+                used = np.flatnonzero(self._get_template_totals().counts)
+                used = used[used < len(templates.data)]
+                if len(used):
+                    norms = np.array([np.linalg.norm(templates.data[t]) for t in used])
+                    median = np.median(norms)
+                    normalized = bool(median > 0 and np.ptp(norms) <= 1e-2 * median)
+            self._templates_normalized = normalized
+        return normalized
+
+    def _get_similarity_waveform(self, cluster_id):
+        """Return the mean waveform of a cluster, estimated from its templates.
+
+        The templates are averaged, weighted by the number of the cluster's spikes from each,
+        and scaled by the amplitude of these spikes: relative to all the template's spikes,
+        or absolute when the templates are normalized. The estimate follows splits and merges
+        without reading raw data.
+
+        Returns
+        -------
+        waveform : Bunch or None
+            `data`, shape `(n_samples, n_channels)`, on `channel_ids` (sorted), and
+            `primary_channel`, the channel where the waveform's peak-to-peak amplitude is
+            largest. None if the cluster has no template.
+
+        """
+        b = self._get_cluster_templates(cluster_id)
+        if not len(b.template_ids):
+            return None
+        if self._templates_are_normalized() and b.mean_amplitudes is not None:
+            scales = np.abs(b.mean_amplitudes)
+        else:
+            scales = b.relative_amplitudes
+        weights = b.counts * scales / np.sum(b.counts)
+        templates = [self.model.get_template(template_id) for template_id in b.template_ids]
+        if any(not template for template in templates):
+            return None
+        channels = [np.asarray(template.channel_ids, dtype=np.int64) for template in templates]
+        channel_ids = np.unique(np.concatenate(channels))
+        n_samples = max(template.template.shape[0] for template in templates)
+        data = np.zeros((n_samples, len(channel_ids)), dtype=np.float32)
+        for weight, template, template_channels in zip(weights, templates, channels):
+            columns = np.searchsorted(channel_ids, template_channels)
+            data[: template.template.shape[0], columns] += weight * template.template
+        amplitude = data.max(axis=0) - data.min(axis=0)
+        return Bunch(
+            data=data,
+            channel_ids=channel_ids,
+            primary_channel=int(channel_ids[np.argmax(amplitude)]),
+        )
+
+    def primary_channel_similarity(self, cluster_id):
+        """Return the clusters similar to a given cluster, compared on their primary channels.
+
+        A cluster's mean waveform is estimated from its templates, and its primary channel is
+        the channel where that waveform is largest. The candidates are the clusters whose best
+        channels include the cluster's primary channel, or whose primary channel is near the
+        cluster. Each candidate is scored with `waveform_similarity()` between the two
+        waveforms on both primary channels, shifted by up to `similarity_max_lag_ms`. The
+        score is 1 for identical waveforms and decreases with differences in shape, in size,
+        and in the ratio between the two channels.
+
+        Parameters
+        ----------
+        cluster_id : int
+
+        Returns
+        -------
+        similarities : list
+            List of tuples `(other_cluster_id, similarity_value)` sorted by decreasing
+            similarity value, at most 100.
+
+        """
+        reference = self._get_similarity_waveform(cluster_id)
+        if reference is None:
+            return self.peak_channel_similarity(cluster_id)
+        primary_channel = reference.primary_channel
+        nearby = set(reference.channel_ids.tolist())
+        nearby.update(int(c) for c in self.get_best_channels(cluster_id))
+        max_lag = int(round(self.similarity_max_lag_ms * 1e-3 * self.model.sample_rate))
+        out = []
+        for other in self.supervisor.clustering.cluster_ids:
+            if other == cluster_id:
+                continue
+            best_channels = [int(c) for c in self.get_best_channels(other)]
+            if not best_channels or (
+                primary_channel not in best_channels and best_channels[0] not in nearby
+            ):
+                continue
+            waveform = self._get_similarity_waveform(other)
+            if waveform is None:
+                continue
+            channel_ids = sorted({primary_channel, waveform.primary_channel})
+            similarity = waveform_similarity(
+                _waveform_on_channels(reference, channel_ids),
+                _waveform_on_channels(waveform, channel_ids),
+                max_lag=max_lag,
+            )
+            out.append((other, similarity))
+        return sorted(out, key=itemgetter(1), reverse=True)[:100]
 
     def get_spike_template_amplitudes(self, spike_ids, **kwargs):
         """Return the spike template amplitudes as stored in `amplitudes.npy`."""
@@ -1512,14 +1651,15 @@ class BaseController:
         'recording_time_unit',
     )
 
-    # Methods that are cached in memory (and on disk) for performance.
+    # Methods that are cached in memory (and on disk) for performance. Their only argument is
+    # a cluster id, and a cluster id always designates the same spikes. Similarity functions
+    # are not cached: they list other clusters, which splits and merges replace.
     _memcached = (
         'get_mean_firing_rate',
         'get_best_channel',
         'get_best_channels',
         'get_channel_shank',
         'get_probe_depth',
-        'peak_channel_similarity',
     )
     # Methods that are cached on disk for performance.
     _cached = ('_get_correlograms_cached',)
@@ -2798,6 +2938,53 @@ class BaseController:
             if isinstance(view, RecordingTimeAxisMixin):
                 view._set_recording_time_format(unit, self.recording_time_decimals)
 
+    def _create_similarity_actions(self, gui):
+        """Add a submenu to choose the similarity function that ranks similar clusters."""
+        actions = self.supervisor.select_actions
+        actions.separator()
+        self._similarity_actions = {}
+        self._similarity_action_group = QActionGroup(gui)
+        self._similarity_action_group.setExclusive(True)
+        for name in self.similarity_functions:
+            label = name.replace('_', ' ').capitalize()
+
+            def set_similarity(checked, name=name):
+                if checked:
+                    self.set_similarity(name)
+
+            action_name = f'{name}_similarity'
+            actions.add(
+                set_similarity,
+                name=action_name,
+                submenu='Similarity metric',
+                checkable=True,
+                checked=name == self.similarity,
+                show_shortcut=False,
+                docstring=f'Rank similar clusters by {label.lower()} similarity.',
+            )
+            action = actions.get(action_name)
+            action.setText(label)
+            self._similarity_action_group.addAction(action)
+            self._similarity_actions[name] = action
+
+    def set_similarity(self, name):
+        """Rank the clusters in the similarity view with a function of `similarity_functions`.
+
+        The choice is remembered across sessions.
+
+        """
+        if name not in self.similarity_functions:
+            available = ', '.join(self.similarity_functions)
+            raise ValueError(f'Unknown similarity `{name}`. Available: {available}.')
+        self.similarity = name
+        for action_name, action in getattr(self, '_similarity_actions', {}).items():
+            action.setChecked(action_name == name)
+        gui = self.supervisor.gui
+        if gui is not None:
+            gui.state['similarity'] = name
+        logger.info('Rank similar clusters by %s similarity.', name.replace('_', ' '))
+        self.supervisor.set_similarity(self.similarity_functions[name])
+
     def _add_default_color_schemes(self, view):
         """Add the default color schemes to every view."""
         group_colors = {
@@ -2896,10 +3083,19 @@ class BaseController:
                 # Show selected clusters when adding new views in the GUI.
                 view.on_select(cluster_ids=self.supervisor.selected_clusters)
 
+        # Rank similar clusters with the similarity chosen in a previous session, if any.
+        saved_similarity = gui.state.get('similarity', None)
+        if saved_similarity in self.similarity_functions:
+            self.similarity = saved_similarity
+        elif saved_similarity is not None:
+            logger.debug('Ignoring the unavailable saved similarity `%s`.', saved_similarity)
+        self.supervisor.similarity = self.similarity_functions[self.similarity]
+
         # Get the state's current sort, and make sure the cluster view is initialized with it.
         self.supervisor.attach(gui)
         gui.set_default_actions()
         self.create_misc_actions(gui)
+        self._create_similarity_actions(gui)
         gui.create_views()
 
         # Bind the `select_more` event to add clusters to the existing selection.

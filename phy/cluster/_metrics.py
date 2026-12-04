@@ -1,4 +1,4 @@
-"""Cluster metrics computed from a cluster's own spikes.
+"""Cluster metrics and waveform similarity computed from a cluster's own spikes.
 
 Kilosort writes per-cluster metrics, such as `cluster_ContamPct.tsv` and
 `cluster_KSLabel.tsv`, for the clusters it found. The refractoriness functions below reproduce
@@ -134,3 +134,49 @@ def kilosort_refractoriness(spike_times, nbins=500, tbin=1 / 1000):
     K, T = kilosort_autocorrelogram(spike_times, nbins=nbins, tbin=tbin)
     n = len(spike_times)
     return _kilosort_ccg_metrics(K, n, n, T, nbins=nbins, tbin=tbin)
+
+
+# ------------------------------------------------------------------------------
+# Waveform similarity
+# ------------------------------------------------------------------------------
+
+
+def waveform_similarity(a, b, max_lag=0):
+    """Return the similarity of two waveforms on the same channels.
+
+    The similarity is `2 <a, b> / (|a|^2 + |b|^2)`, maximized over shifts of `b` by up to
+    `max_lag` samples in either direction. It is 1 for identical waveforms and decreases with
+    differences in shape and in size: a waveform twice as large as another one scores at most
+    0.8 against it. Waveforms of opposite polarity score below 0.
+
+    Parameters
+    ----------
+    a : array-like
+        Waveform, shape `(n_samples, n_channels)`.
+    b : array-like
+        Waveform on the same channels as `a`, shape `(n_samples, n_channels)`.
+    max_lag : int
+        Largest time shift, in samples.
+
+    Returns
+    -------
+    similarity : float
+        Between -1 and 1. 0 if both waveforms are zero.
+
+    """
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    n = min(len(a), len(b))
+    a, b = a[:n], b[:n]
+    norm = np.sum(a**2) + np.sum(b**2)
+    if norm <= 0:
+        return 0.0
+    max_lag = max(0, min(int(max_lag), n - 1))
+    best = -np.inf
+    for lag in range(-max_lag, max_lag + 1):
+        if lag >= 0:
+            dot = np.sum(a[lag:] * b[: n - lag])
+        else:
+            dot = np.sum(a[: n + lag] * b[-lag:])
+        best = max(best, dot)
+    return float(2 * best / norm)

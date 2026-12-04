@@ -109,9 +109,9 @@ class TemplateController(WaveformMixin, FeatureMixin, TemplateMixin, TraceMixin,
                 supervisor.actions.split(s, self.model.spike_templates[s])
 
     def _set_similarity_functions(self):
+        """Add the template similarity. The primary channel similarity remains the default."""
         super()._set_similarity_functions()
         self.similarity_functions['template'] = self.template_similarity
-        self.similarity = 'template'
 
     def _get_template_features(self, cluster_ids, load_all=False):
         """Get the template features of a pair of clusters."""
