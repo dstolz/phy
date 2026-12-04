@@ -2058,6 +2058,22 @@ Set explicit selected-row palette indices independently of role order.
 
 ---
 
+#### Table.set_sort_keys
+
+
+**`Table.set_sort_keys(self, keys)`**
+
+Replace every sort key.
+
+**Parameters**
+
+
+* `keys : list`
+    Pairs `(column_name, order)`, primary key first, where order is `asc` or `desc`.
+    Keys naming a column that the table does not have are ignored.
+
+---
+
 #### Table.sizeHint
 
 
@@ -2072,7 +2088,10 @@ sizeHint(self) -> QSize
 
 **`Table.sort_by(self, name, sort_dir='asc')`**
 
+Sort by a column, keeping the previous sort keys as tie-breakers.
 
+Sorting by `shank` and then by `n_spikes` orders the rows by spike count, and rows
+with the same spike count by shank.
 
 ---
 
@@ -2082,6 +2101,15 @@ sizeHint(self) -> QSize
 **`Table.debouncer`**
 
 
+
+---
+
+#### Table.sort_keys
+
+
+**`Table.sort_keys`**
+
+Every sort key as a `(column_name, order)` pair, primary key first.
 
 ---
 
@@ -6681,9 +6709,9 @@ Display a table of all clusters with metrics and labels as columns. Derive from 
 * `columns : list`
     List of columns in the table.
 
-* `sort : 2-tuple`
+* `sort : 2-tuple or list`
     Initial sort of the table as a pair (column_name, order), where order is
-    either `asc` or `desc`.
+    either `asc` or `desc`, or a list of such pairs, primary key first.
 
 * `skip_masked : bool`
     Whether navigation should skip noise and MUA rows.
@@ -7068,6 +7096,22 @@ Set explicit selected-row palette indices independently of role order.
 
 ---
 
+#### ClusterView.set_sort_keys
+
+
+**`ClusterView.set_sort_keys(self, keys)`**
+
+Replace every sort key.
+
+**Parameters**
+
+
+* `keys : list`
+    Pairs `(column_name, order)`, primary key first, where order is `asc` or `desc`.
+    Keys naming a column that the table does not have are ignored.
+
+---
+
 #### ClusterView.set_state
 
 
@@ -7091,7 +7135,10 @@ sizeHint(self) -> QSize
 
 **`ClusterView.sort_by(self, name, sort_dir='asc')`**
 
+Sort by a column, keeping the previous sort keys as tie-breakers.
 
+Sorting by `shank` and then by `n_spikes` orders the rows by spike count, and rows
+with the same spike count by shank.
 
 ---
 
@@ -7104,12 +7151,24 @@ sizeHint(self) -> QSize
 
 ---
 
+#### ClusterView.sort_keys
+
+
+**`ClusterView.sort_keys`**
+
+Every sort key as a `(column_name, order)` pair, primary key first.
+
+---
+
 #### ClusterView.state
 
 
 **`ClusterView.state`**
 
 Return the cluster view state, with the current sort and selection.
+
+`current_sort` is the primary sort key and `sort_keys` lists every key, primary
+key first.
 
 ---
 
@@ -10030,6 +10089,22 @@ view.
 
 ---
 
+#### SimilarityView.set_sort_keys
+
+
+**`SimilarityView.set_sort_keys(self, keys)`**
+
+Replace every sort key.
+
+**Parameters**
+
+
+* `keys : list`
+    Pairs `(column_name, order)`, primary key first, where order is `asc` or `desc`.
+    Keys naming a column that the table does not have are ignored.
+
+---
+
 #### SimilarityView.set_state
 
 
@@ -10053,7 +10128,10 @@ sizeHint(self) -> QSize
 
 **`SimilarityView.sort_by(self, name, sort_dir='asc')`**
 
+Sort by a column, keeping the previous sort keys as tie-breakers.
 
+Sorting by `shank` and then by `n_spikes` orders the rows by spike count, and rows
+with the same spike count by shank.
 
 ---
 
@@ -10066,12 +10144,24 @@ sizeHint(self) -> QSize
 
 ---
 
+#### SimilarityView.sort_keys
+
+
+**`SimilarityView.sort_keys`**
+
+Every sort key as a `(column_name, order)` pair, primary key first.
+
+---
+
 #### SimilarityView.state
 
 
 **`SimilarityView.state`**
 
 Return the cluster view state, with the current sort and selection.
+
+`current_sort` is the primary sort key and `sort_keys` lists every key, primary
+key first.
 
 ---
 
@@ -10104,8 +10194,10 @@ Component that brings manual clustering facilities to a GUI:
     Function that takes no argument and returns a brand new cluster id (smallest cluster id
     not used in the cache).
 
-* `sort : 2-tuple`
-    Initial sort as a pair `(column_name, order)` where `order` is either `asc` or `desc`
+* `sort : 2-tuple or list`
+    Initial sort as a pair `(column_name, order)` where `order` is either `asc` or `desc`,
+    or a list of such pairs, primary key first. A sort saved in the GUI state takes
+    precedence.
 
 * `context : Context`
     Handles the cache.

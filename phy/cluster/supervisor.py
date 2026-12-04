@@ -30,7 +30,7 @@ from phy.gui.qt import (
     _wait,
     set_busy,
 )
-from phy.gui.widgets import Barrier, Table, _uniq
+from phy.gui.widgets import Barrier, Table, _normalize_sort_keys, _uniq
 from phy.utils.selection import SelectionIntent, SelectionMutation
 
 from ._history import GlobalHistory
@@ -289,6 +289,21 @@ table tr[data-group='noise'] {
 """
 
 
+def _saved_sort_keys(state):
+    """Return the sort keys saved in a cluster view state, primary key first.
+
+    `sort_keys` holds every key. Older phy versions save only the primary key, in
+    `current_sort`, and leave a `sort_keys` entry in place without updating it, so
+    `sort_keys` is used only when it agrees with `current_sort`.
+
+    """
+    current = _normalize_sort_keys(state.get('current_sort'))
+    keys = _normalize_sort_keys(state.get('sort_keys'))
+    if keys and (not current or keys[0] == current[0]):
+        return keys
+    return current
+
+
 class ClusterView(Table):
     """Display a table of all clusters with metrics and labels as columns. Derive from Table.
 
@@ -300,9 +315,9 @@ class ClusterView(Table):
         List of dictionaries mapping fields to values.
     columns : list
         List of columns in the table.
-    sort : 2-tuple
+    sort : 2-tuple or list
         Initial sort of the table as a pair (column_name, order), where order is
-        either `asc` or `desc`.
+        either `asc` or `desc`, or a list of such pairs, primary key first.
     skip_masked : bool
         Whether navigation should skip noise and MUA rows.
 
@@ -371,8 +386,9 @@ class ClusterView(Table):
 
         # Keep group metadata available so the table can style rows based on cluster group.
         value_names = columns + [{'data': ['group']}]
-        # Default sort.
-        sort = sort or ('n_spikes', 'desc')
+        # Default sort, also used when no requested key names a column of this dataset.
+        sort = [key for key in _normalize_sort_keys(sort) if key[0] in columns]
+        sort = sort or [('n_spikes', 'desc')]
         self._init_table(columns=columns, value_names=value_names, data=data, sort=sort)
 
     def _set_styles(self):
@@ -380,7 +396,12 @@ class ClusterView(Table):
 
     @property
     def state(self):
-        """Return the cluster view state, with the current sort and selection."""
+        """Return the cluster view state, with the current sort and selection.
+
+        `current_sort` is the primary sort key and `sort_keys` lists every key, primary
+        key first.
+
+        """
 
         b = Barrier()
         self.get_current_sort(b('current_sort'))
@@ -392,15 +413,16 @@ class ClusterView(Table):
 
         return {
             'current_sort': current_sort,
+            'sort_keys': self.sort_keys,
             'selected': selected,
             'column_order': self.column_order(),
         }
 
     def set_state(self, state):
         """Set the cluster view state, with a specified sort."""
-        sort_by, sort_dir = state.get('current_sort', (None, None))
-        if sort_by:
-            self.sort_by(sort_by, sort_dir)
+        sort_keys = _saved_sort_keys(state)
+        if sort_keys:
+            self.set_sort_keys(sort_keys)
         self.set_column_order(state.get('column_order', ()))
         selected = state.get('selected', [])
         if selected:
@@ -772,8 +794,10 @@ class Supervisor:
     new_cluster_id : function
         Function that takes no argument and returns a brand new cluster id (smallest cluster id
         not used in the cache).
-    sort : 2-tuple
-        Initial sort as a pair `(column_name, order)` where `order` is either `asc` or `desc`
+    sort : 2-tuple or list
+        Initial sort as a pair `(column_name, order)` where `order` is either `asc` or `desc`,
+        or a list of such pairs, primary key first. A sort saved in the GUI state takes
+        precedence.
     context : Context
         Handles the cache.
     n_similar_clusters_to_select : int
@@ -1005,7 +1029,7 @@ class Supervisor:
     def _table_workflow_state(view):
         """Capture lightweight native-table context used by Merge cancellation."""
         return {
-            'sort': tuple(view._current_sort) if view._current_sort else None,
+            'sort': view.sort_keys,
             'filter': view._filter_text,
             'scroll': view.table_view.verticalScrollBar().value(),
         }
@@ -1022,7 +1046,7 @@ class Supervisor:
             return
         sort = state.get('sort')
         if sort:
-            view.sort_by(*sort)
+            view.set_sort_keys(sort)
         view.filter(state.get('filter', ''))
         view.table_view.verticalScrollBar().setValue(state.get('scroll', 0))
 
@@ -1935,10 +1959,8 @@ class Supervisor:
         # supervisor state, as this information is dataset-dependent.
         gui.state.add_local_keys(['ClusterView.selected'])
 
-        # Create the cluster view and similarity view.
-        self._create_views(
-            gui=gui, sort=gui.state.get('ClusterView', {}).get('current_sort', None)
-        )
+        # Create the cluster view and similarity view, sorted as the user last left them.
+        self._create_views(gui=gui, sort=_saved_sort_keys(gui.state.get('ClusterView', {})))
         self.cluster_view.set_column_order(self._table_column_orders.get('cluster', ()))
         self.similarity_view.set_column_order(self._table_column_orders.get('similarity', ()))
 

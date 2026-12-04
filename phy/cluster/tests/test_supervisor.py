@@ -249,6 +249,7 @@ def test_cluster_view_1(qtbot, gui, data):
     qtbot.wait(10)
     assert cv.state == {
         'current_sort': ('n_spikes', 'asc'),
+        'sort_keys': [('n_spikes', 'asc')],
         'selected': [1],
         'column_order': ['id', 'n_spikes'],
     }
@@ -256,9 +257,39 @@ def test_cluster_view_1(qtbot, gui, data):
     cv.set_state({'current_sort': ('id', 'desc'), 'selected': [2]})
     assert cv.state == {
         'current_sort': ('id', 'desc'),
+        'sort_keys': [('id', 'desc')],
         'selected': [2],
         'column_order': ['id', 'n_spikes'],
     }
+
+
+def test_cluster_view_state_holds_every_sort_key(qtbot, gui):
+    # Spike counts tie in pairs, so the order within a pair comes from the shank.
+    data = [
+        {'id': i, 'n_spikes': n_spikes, 'shank': shank}
+        for i, (n_spikes, shank) in enumerate([(5, 1), (5, 0), (3, 0), (3, 1)])
+    ]
+    cv = ClusterView(gui, data=data, columns=['n_spikes', 'shank'])
+    _wait_until_table_ready(qtbot, cv)
+
+    cv.sort_by('shank', 'asc')
+    cv.sort_by('n_spikes', 'desc')
+    assert cv.state['current_sort'] == ('n_spikes', 'desc')
+    assert cv.state['sort_keys'] == [('n_spikes', 'desc'), ('shank', 'asc')]
+    _assert(cv.get_ids, [1, 0, 2, 3])
+
+    # State reloaded from JSON holds lists.
+    cv.set_state(
+        {'current_sort': ['shank', 'desc'], 'sort_keys': [['shank', 'desc'], ['id', 'asc']]}
+    )
+    assert cv.sort_keys == [('shank', 'desc'), ('id', 'asc')]
+    _assert(cv.get_ids, [0, 3, 1, 2])
+
+    # An older phy version updates only `current_sort` and leaves `sort_keys` stale.
+    cv.set_state({'current_sort': ['n_spikes', 'asc'], 'sort_keys': [['shank', 'desc']]})
+    assert cv.sort_keys == [('n_spikes', 'asc')]
+
+    cv.close()
 
 
 def test_cluster_view_plain_right_click_reports_unselected_row_without_selecting_it(
@@ -2307,6 +2338,59 @@ def test_supervisor_sort(qtbot, supervisor):
     supervisor.select_actions.sort_by_n_spikes()
     qtbot.wait(50)
     assert supervisor.state.cluster_view.current_sort == ('n_spikes', 'desc')
+
+
+def test_supervisor_remembers_every_sort_key_across_sessions(qtbot, tempdir, gui, similarity):
+    cluster_ids = [0, 1, 2, 10, 11, 20, 30]
+    spike_clusters = np.repeat(cluster_ids, [3, 1, 3, 1, 2, 2, 1])
+    shanks = {'shank': {0: 1, 1: 0, 2: 0, 10: 1, 11: 0, 20: 1, 30: 0}}
+    keys = [('n_spikes', 'desc'), ('shank', 'asc')]
+    # Descending by spike count, then ascending by shank.
+    expected = [2, 0, 11, 20, 1, 30, 10]
+
+    def open_supervisor(gui):
+        supervisor = Supervisor(spike_clusters, cluster_labels=shanks, similarity=similarity)
+        supervisor.attach(gui)
+        b = Barrier()
+        connect(b('cluster_view'), event='ready', sender=supervisor.cluster_view)
+        b.wait()
+        return supervisor
+
+    supervisor = open_supervisor(gui)
+    cv = supervisor.cluster_view
+    header = cv.table_view.horizontalHeader()
+    for name in ('shank', 'n_spikes', 'n_spikes'):
+        header.sectionClicked.emit(cv.columns.index(name))
+    assert cv.sort_keys == keys
+    assert supervisor.shown_cluster_ids == expected
+
+    # A new label column rebuilds the table without losing the sort.
+    supervisor.label('quality', 'ok', cluster_ids=[0])
+    supervisor.block()
+    assert 'quality' in cv.columns
+    assert cv.sort_keys == keys
+    assert supervisor.shown_cluster_ids == expected
+
+    # Leaving Merge mode restores every key.
+    context = Supervisor._table_workflow_state(cv)
+    cv.sort_by('id', 'asc')
+    Supervisor._restore_table_workflow_state(cv, context)
+    assert cv.sort_keys == keys
+
+    gui.close()
+
+    gui = GUI(position=(200, 100), size=(500, 500), config_dir=tempdir)
+    try:
+        assert gui.state['ClusterView']['current_sort'] == ['n_spikes', 'desc']
+        assert gui.state['ClusterView']['sort_keys'] == [['n_spikes', 'desc'], ['shank', 'asc']]
+        gui.set_default_actions()
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor = open_supervisor(gui)
+        assert supervisor.cluster_view.sort_keys == keys
+        assert supervisor.shown_cluster_ids == expected
+    finally:
+        gui.close()
 
 
 def test_supervisor_filter(qtbot, supervisor):

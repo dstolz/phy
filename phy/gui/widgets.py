@@ -356,6 +356,41 @@ def _text_sort_key(value):
     return (0, number, '')
 
 
+def _compare_values(left, right):
+    """Compare two table cells for sorting: -1, 0 or 1. Empty cells sort after values."""
+    if left is None or right is None:
+        return (left is None) - (right is None)
+    if isinstance(left, str) or isinstance(right, str):
+        left, right = _text_sort_key(left), _text_sort_key(right)
+    try:
+        return bool(right < left) - bool(left < right)
+    except (TypeError, ValueError):
+        left, right = str(left), str(right)
+        return (right < left) - (left < right)
+
+
+def _normalize_sort_keys(sort):
+    """Return sort keys as a list of `(column_name, order)` tuples, primary key first.
+
+    `sort` is a single `(column_name, order)` pair or a sequence of them, where order is
+    `asc` or `desc`. Malformed and repeated entries are dropped, so that a hand-edited or
+    outdated GUI state cannot break the table.
+
+    """
+    if not sort or not isinstance(sort, (list, tuple)):
+        return []
+    if isinstance(sort[0], str):
+        sort = [sort]
+    keys = []
+    for key in sort:
+        if not isinstance(key, (list, tuple)) or len(key) != 2:
+            continue
+        name, sort_dir = key
+        if isinstance(name, str) and sort_dir in ('asc', 'desc') and name not in dict(keys):
+            keys.append((name, sort_dir))
+    return keys
+
+
 class _TableModel(QAbstractTableModel):
     """Model backing the native Qt table."""
 
@@ -373,6 +408,8 @@ class _TableModel(QAbstractTableModel):
         return 0 if parent.isValid() else len(self._table.columns)
 
     def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if role == Qt.ToolTipRole and orientation == Qt.Horizontal:
+            return self._table._sort_description()
         if role != Qt.DisplayRole:
             return None
         if orientation == Qt.Horizontal and 0 <= section < len(self._table.columns):
@@ -464,23 +501,21 @@ class _TableProxyModel(QSortFilterProxyModel):
             return True
 
     def lessThan(self, left, right):
+        rows = self.sourceModel()._rows
+        left_row = rows[left.row()]
+        right_row = rows[right.row()]
         column = self._table.columns[left.column()]
-        left_row = self.sourceModel()._rows[left.row()]
-        right_row = self.sourceModel()._rows[right.row()]
-        left_value = left_row.get(column)
-        right_value = right_row.get(column)
-        if left_value is None and right_value is None:
-            return False
-        if left_value is None:
-            return False
-        if right_value is None:
-            return True
-        if isinstance(left_value, str) or isinstance(right_value, str):
-            return _text_sort_key(left_value) < _text_sort_key(right_value)
-        try:
-            return bool(left_value < right_value)
-        except TypeError:
-            return bool(str(left_value) < str(right_value))
+        keys = self._table._sort_keys
+        if not keys or keys[0][0] != column:
+            return _compare_values(left_row.get(column), right_row.get(column)) < 0
+        # Qt sorts on the primary key only and reverses this comparison when that key is
+        # descending, so each tie-breaking key's order is applied relative to the primary's.
+        primary_dir = keys[0][1]
+        for name, sort_dir in keys:
+            result = _compare_values(left_row.get(name), right_row.get(name))
+            if result:
+                return result < 0 if sort_dir == primary_dir else result > 0
+        return False
 
 
 class _TableItemDelegate(QStyledItemDelegate):
@@ -766,8 +801,8 @@ class Table(QWidget):
         self._pending_selection_mutations = []
         self._filter_text = ''
         self._filter_is_active = False
-        self._current_sort = None
-        self._no_emit = False
+        # (column_name, order) pairs, primary key first; later keys break ties.
+        self._sort_keys = []
         self._batch_update_depth = 0
         self._fit_columns_pending = False
         self._column_widths_fitted = False
@@ -1074,8 +1109,10 @@ class Table(QWidget):
         connect(event='select', sender=self, func=lambda *args: self.update(), last=True)
         connect(event='ready', sender=self, func=lambda *args: self._set_ready())
 
-        if sort and sort[0]:
-            self.sort_by(*sort)
+        # Without a requested sort, keep the current keys that still name a column.
+        keys = _normalize_sort_keys(sort) or self._sort_keys
+        if keys:
+            self._set_sort_keys(keys)
         self._refresh_selection()
         self._schedule_callback(lambda: emit('ready', self))
 
@@ -1341,6 +1378,24 @@ class Table(QWidget):
             sort_dir = 'desc'
         self.sort_by(name, sort_dir)
 
+    @property
+    def _current_sort(self):
+        """The primary sort key as a `(column_name, order)` pair, or None."""
+        return self._sort_keys[0] if self._sort_keys else None
+
+    @property
+    def sort_keys(self):
+        """Every sort key as a `(column_name, order)` pair, primary key first."""
+        return list(self._sort_keys)
+
+    def _sort_description(self):
+        if not self._sort_keys:
+            return None
+        words = {'asc': 'ascending', 'desc': 'descending'}
+        return 'Sorted by ' + ', then '.join(
+            f'{name} ({words[sort_dir]})' for name, sort_dir in self._sort_keys
+        )
+
     def _selection_anchor_row(self):
         visible = self._visible_ids()
         selected = self._selected_visible_ids()
@@ -1435,30 +1490,86 @@ class Table(QWidget):
         return None
 
     def sort_by(self, name, sort_dir='asc'):
+        """Sort by a column, keeping the previous sort keys as tie-breakers.
+
+        Sorting by `shank` and then by `n_spikes` orders the rows by spike count, and rows
+        with the same spike count by shank.
+
+        """
         self._debouncer.flush()
         logger.log(5, 'Sort by `%s` %s.', name, sort_dir)
         if name not in self.columns:
             return
+        sort_dir = 'asc' if sort_dir == 'asc' else 'desc'
+        self._set_sort_keys(
+            [(name, sort_dir)] + [key for key in self._sort_keys if key[0] != name]
+        )
+
+    def set_sort_keys(self, keys):
+        """Replace every sort key.
+
+        Parameters
+        ----------
+
+        keys : list
+            Pairs `(column_name, order)`, primary key first, where order is `asc` or `desc`.
+            Keys naming a column that the table does not have are ignored.
+
+        """
+        self._debouncer.flush()
+        logger.log(5, 'Sort by %s.', keys)
+        self._set_sort_keys(_normalize_sort_keys(keys))
+
+    def _set_sort_keys(self, keys):
+        """Keep the keys that name a column, sort, and emit `table_sort`."""
+        sort_keys = []
+        for name, sort_dir in keys:
+            if name in self.columns:
+                sort_keys.append((name, sort_dir))
+                # Row ids are unique, so a key after `id` can never break a tie.
+                if name == 'id':
+                    break
+        changed = sort_keys != self._sort_keys
+        self._sort_keys = sort_keys
+        self._apply_sort(force=changed)
+        self._refresh_selection()
+        self._request_fit_columns()
+        self._emit_event('table_sort', self._visible_ids())
+
+    def _apply_sort(self, force=False):
+        """Order the rows by the sort keys and show the primary key in the header.
+
+        The proxy model keeps its rows sorted as they change, so `force` is needed only
+        when the keys themselves have changed.
+
+        """
+        header = self.table_view.horizontalHeader()
+        if not self._sort_keys:
+            if force:
+                header.setSortIndicator(-1, Qt.AscendingOrder)
+                self._proxy.sort(-1)
+            return
+        name, sort_dir = self._sort_keys[0]
         column = self.columns.index(name)
         order = Qt.AscendingOrder if sort_dir == 'asc' else Qt.DescendingOrder
-        self._current_sort = (name, sort_dir)
         # QHeaderView's stock arrow describes the next sort direction in the
         # active Qt style.  Invert it so the displayed arrow describes the
         # current data order: up for ascending and down for descending.
         indicator_order = Qt.DescendingOrder if sort_dir == 'asc' else Qt.AscendingOrder
-        self.table_view.horizontalHeader().setSortIndicator(column, indicator_order)
-        self._proxy.sort(column, order)
-        self._refresh_selection()
-        self._request_fit_columns()
-        if not self._no_emit:
-            self._emit_event('table_sort', self._visible_ids())
+        header.setSortIndicator(column, indicator_order)
+        if force and self._proxy.sortColumn() == column and self._proxy.sortOrder() == order:
+            # sort() does nothing when the primary key is unchanged, so re-sort explicitly
+            # when only the tie-breaking keys differ.
+            self._proxy.invalidate()
+        else:
+            self._proxy.sort(column, order)
 
     def filter(self, text=''):
         logger.log(5, 'Filter table with `%s`.', text)
         self._set_filter(text, update_text_field=True)
         self._refresh_selection()
         self._request_fit_columns()
-        if self._filter_is_active and not self._no_emit:
+        if self._filter_is_active:
             self._emit_event('table_filter', self._visible_ids())
 
     def _async_return(self, value, callback=None):
@@ -1563,12 +1674,7 @@ class Table(QWidget):
         self._debouncer.flush()
         data = self._model._rows + objects
         self._model.set_rows(data)
-        if self._current_sort:
-            name, sort_dir = self._current_sort
-            self._proxy.sort(
-                self.columns.index(name),
-                Qt.AscendingOrder if sort_dir == 'asc' else Qt.DescendingOrder,
-            )
+        self._apply_sort()
         self._refresh_selection()
         self._request_fit_columns()
 
@@ -1590,11 +1696,7 @@ class Table(QWidget):
             top_left = self._model.index(min(changed_rows), 0)
             bottom_right = self._model.index(max(changed_rows), self._model.columnCount() - 1)
             self._model.dataChanged.emit(top_left, bottom_right)
-        if self._current_sort:
-            self._proxy.sort(
-                self.columns.index(self._current_sort[0]),
-                Qt.AscendingOrder if self._current_sort[1] == 'asc' else Qt.DescendingOrder,
-            )
+        self._apply_sort()
         self._refresh_selection()
         self._request_fit_columns()
 
@@ -1610,12 +1712,7 @@ class Table(QWidget):
         data = [row for row in self._model._rows if row['id'] not in ids]
         data.extend(objects)
         self._model.set_rows(data)
-        if self._current_sort:
-            name, sort_dir = self._current_sort
-            self._proxy.sort(
-                self.columns.index(name),
-                Qt.AscendingOrder if sort_dir == 'asc' else Qt.DescendingOrder,
-            )
+        self._apply_sort()
         self._refresh_selection()
         self._request_fit_columns()
 
@@ -1649,17 +1746,7 @@ class Table(QWidget):
             return
         self._selected_ids = []
         self._model.set_rows(objects)
-        if self._current_sort:
-            if fit_columns:
-                self._no_emit = True
-                self.sort_by(*self._current_sort)
-                self._no_emit = False
-            else:
-                name, sort_dir = self._current_sort
-                self._proxy.sort(
-                    self.columns.index(name),
-                    Qt.AscendingOrder if sort_dir == 'asc' else Qt.DescendingOrder,
-                )
+        self._apply_sort()
         self._refresh_selection()
         if fit_columns:
             self._request_fit_columns()

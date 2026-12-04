@@ -119,6 +119,11 @@ behavior they verify rather than listed separately.
 - Skip clusters labeled `noise` or `mua` during wizard navigation and batch
   similarity selection. **Select > Skip Noise and MUA** controls the behavior
   and remembers the preference across sessions.
+- Cluster View remembers a sort on several columns across sessions, such as
+  descending spike count and then shank, not only the last column clicked.
+  Clicking a header sorts by that column first and keeps the earlier sort for
+  ties; hover over a header to see every sort key. The full sort also survives
+  merges, splits, and new label columns, which previously reset it.
 - Configure the total number of gray background points in the Amplitude View
   with `n_spikes_amplitudes_background` (10,000 by default).
 - Waveform, Amplitude, and Correlogram views support optional fixed total spike

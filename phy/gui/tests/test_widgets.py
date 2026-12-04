@@ -14,7 +14,15 @@ from pytest import fixture, mark, raises
 from phy.utils.selection import SelectionIntent, SelectionMutation
 
 from ..qt import QApplication, QEvent, QHeaderView, QMimeData, QMouseEvent, Qt
-from ..widgets import Barrier, IPythonView, KeyValueWidget, Table, ViewSettingsDialog
+from ..widgets import (
+    Barrier,
+    IPythonView,
+    KeyValueWidget,
+    Table,
+    ViewSettingsDialog,
+    _compare_values,
+    _normalize_sort_keys,
+)
 from . import show_and_wait
 from .test_qt import _block
 
@@ -866,6 +874,121 @@ def test_table_change_metadata_preserves_sort(qtbot):
     _assert(table.get_current_sort, ['count', 'desc'])
 
     table.close()
+
+
+def test_compare_values():
+    assert _compare_values(1, 2) == -1
+    assert _compare_values(2.0, 2) == 0
+    # NumPy comparisons return numpy booleans, which cannot be subtracted.
+    assert _compare_values(np.int64(2), np.int64(1)) == 1
+    # Numeric text compares as numbers.
+    assert _compare_values('10', '2') == 1
+    # Empty cells come after values.
+    assert _compare_values(None, 1) == 1
+    assert _compare_values(1, None) == -1
+    assert _compare_values(None, None) == 0
+    # Values without an order compare as text instead of failing.
+    assert _compare_values(np.array([1, 2]), np.array([1, 3])) == -1
+
+
+def test_normalize_sort_keys():
+    assert _normalize_sort_keys(None) == []
+    assert _normalize_sort_keys((None, None)) == []
+    assert _normalize_sort_keys('n_spikes') == []
+    assert _normalize_sort_keys(('n_spikes', 'desc')) == [('n_spikes', 'desc')]
+    # A GUI state reloaded from JSON holds lists rather than tuples.
+    assert _normalize_sort_keys([['n_spikes', 'desc'], ['shank', 'asc']]) == [
+        ('n_spikes', 'desc'),
+        ('shank', 'asc'),
+    ]
+    # Malformed and repeated entries are dropped.
+    assert _normalize_sort_keys(
+        [('n_spikes', 'desc'), ('n_spikes', 'asc'), ('shank', 'up'), 'id', (None, 'asc'), 3]
+    ) == [('n_spikes', 'desc')]
+
+
+@fixture
+def shank_table(qtbot):
+    # Rows tie on `count`, so their order within a count comes from the later sort keys.
+    rows = [(0, 3, 1), (1, 1, 0), (2, 3, 0), (3, 1, 1), (4, 2, 0), (5, 2, 1), (6, 1, 0)]
+    data = [{'id': i, 'count': count, 'shank': shank} for i, count, shank in rows]
+    columns = ['id', 'count', 'shank']
+    table = Table(columns=columns, value_names=columns, data=data)
+    _wait_until_table_ready(qtbot, table)
+
+    yield table
+
+    table.close()
+
+
+def test_table_sort_keeps_previous_keys_as_tie_breakers(qtbot, shank_table):
+    table = shank_table
+    header = table.table_view.horizontalHeader()
+    sorts = []
+
+    @connect(sender=table)
+    def on_table_sort(sender, row_ids):
+        sorts.append(row_ids)
+
+    try:
+        # Click `shank`, then `count` twice: descending by count, then ascending by shank.
+        for name in ('shank', 'count', 'count'):
+            header.sectionClicked.emit(table.columns.index(name))
+    finally:
+        unconnect(on_table_sort)
+
+    assert table.sort_keys == [('count', 'desc'), ('shank', 'asc')]
+    _assert(table.get_current_sort, ['count', 'desc'])
+    _assert(table.get_ids, [2, 0, 4, 5, 1, 6, 3])
+    assert sorts[-1] == [2, 0, 4, 5, 1, 6, 3]
+    assert header.sortIndicatorSection() == table.columns.index('count')
+    assert (
+        table._model.headerData(0, Qt.Horizontal, Qt.ToolTipRole)
+        == 'Sorted by count (descending), then shank (ascending)'
+    )
+
+    # Every key survives a model reset, added rows, and changed rows.
+    table.remove_all_and_add([dict(table._model.row_by_id(i)) for i in range(7)])
+    _assert(table.get_ids, [2, 0, 4, 5, 1, 6, 3])
+    table.add({'id': 7, 'count': 3, 'shank': 0})
+    _assert(table.get_ids, [2, 7, 0, 4, 5, 1, 6, 3])
+    table.change([{'id': 6, 'shank': 2}])
+    _assert(table.get_ids, [2, 7, 0, 4, 5, 1, 3, 6])
+    table.add_remove([{'id': 8, 'count': 2, 'shank': 0}], [7])
+    _assert(table.get_ids, [2, 0, 4, 8, 5, 1, 3, 6])
+    assert table.sort_keys == [('count', 'desc'), ('shank', 'asc')]
+
+    # Sorting by a tie-breaking key moves it to the front and keeps the others.
+    table.sort_by('shank', 'desc')
+    assert table.sort_keys == [('shank', 'desc'), ('count', 'desc')]
+    _assert(table.get_ids, [6, 0, 5, 3, 2, 4, 8, 1])
+
+
+def test_table_set_sort_keys(qtbot, shank_table):
+    table = shank_table
+    header = table.table_view.horizontalHeader()
+
+    # A descending tie-breaker under an ascending primary key.
+    table.set_sort_keys([('count', 'asc'), ('shank', 'desc')])
+    _assert(table.get_ids, [3, 1, 6, 5, 4, 0, 2])
+    assert header.sortIndicatorSection() == table.columns.index('count')
+
+    # Only the tie-breaker changes, which Qt's own sort() would ignore.
+    table.set_sort_keys([['count', 'asc'], ['shank', 'asc']])
+    assert table.sort_keys == [('count', 'asc'), ('shank', 'asc')]
+    _assert(table.get_ids, [1, 6, 3, 4, 5, 2, 0])
+
+    # Unknown columns are ignored, and ids are unique, so no key after `id` is kept.
+    table.set_sort_keys([('depth', 'asc'), ('count', 'desc'), ('id', 'desc'), ('shank', 'asc')])
+    assert table.sort_keys == [('count', 'desc'), ('id', 'desc')]
+    _assert(table.get_ids, [2, 0, 5, 4, 6, 3, 1])
+
+    # No keys restores the data order.
+    table.set_sort_keys([])
+    assert table.sort_keys == []
+    _assert(table.get_current_sort, None)
+    _assert(table.get_ids, list(range(7)))
+    assert table._model.headerData(0, Qt.Horizontal, Qt.ToolTipRole) is None
 
 
 def test_table_filter(qtbot, table):

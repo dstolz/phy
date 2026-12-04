@@ -73,8 +73,13 @@ workspace. See [Reviewing merge propositions](clustering.md#reviewing-merge-prop
 
 ## Sorting and filtering
 
-Click a Cluster View column header to sort the table. Enter a boolean expression in the filter box
-and press Enter to restrict the visible clusters:
+Click a Cluster View column header to sort the table, and click it again to reverse the order. Each
+click sorts by that column first and keeps the previous order for ties: click `shank`, then
+`n_spikes` twice, to list clusters by decreasing spike count and clusters with equal counts by
+shank. Hover over a header to see every sort key. phy remembers the Cluster View sort across
+sessions.
+
+Enter a boolean expression in the filter box and press Enter to restrict the visible clusters:
 
 ```text
 group == 'good'
