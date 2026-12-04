@@ -2340,6 +2340,8 @@ def test_supervisor_select_first_similar_config(gui, cluster_ids, similarity):
     assert (
         _get_shortcut_string(supervisor.select_actions.get('toggle_merge_mode').shortcut()) == 'v'
     )
+    reset_shortcut = supervisor.select_actions.get('reset_wizard').shortcut()
+    assert _get_shortcut_string(reset_shortcut) == 'ctrl+alt+space'
     toolbar_actions = gui._toolbar.actions()
     assert supervisor.action_creator.edit_actions.get('merge') in toolbar_actions
     assert supervisor.action_creator.select_actions.get('toggle_merge_mode') in toolbar_actions

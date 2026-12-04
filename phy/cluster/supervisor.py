@@ -611,7 +611,7 @@ class ActionCreator:
         # Wizard.
         'first': 'home',
         'last': 'end',
-        'reset': 'ctrl+alt+space',
+        'reset_wizard': 'ctrl+alt+space',
         'next': 'space',
         'previous': 'shift+space',
         # Qt maps Meta to the physical Control key on macOS.

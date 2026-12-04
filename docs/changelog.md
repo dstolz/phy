@@ -202,6 +202,8 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- `Control+Alt+Space` resets the wizard to the first cluster, as the shortcut
+  reference has long said; no action had that shortcut.
 - Merging or splitting clusters no longer reorders Cluster View rows that tie on
   every sort column, such as clusters on one channel sorted by channel. Rows
   keep the order they were shown in, and a new cluster that ties with a cluster

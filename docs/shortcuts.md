@@ -38,8 +38,8 @@ Keyboard shortcuts
 - previous_merge_proposition               alt+up
 - redo                                     ctrl+shift+z, ctrl+y
 - reject_merge_proposition                 alt+backspace
-- reset                                    ctrl+alt+space
 - reset_merge_proposition                  alt+shift+backspace
+- reset_wizard                             ctrl+alt+space
 - select_all_good                          shift+g
 - select_first_similar                     ctrl+space
 - select_previous_similar                  ctrl+shift+space
