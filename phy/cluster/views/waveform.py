@@ -16,7 +16,7 @@ from phylib.io.array import _flatten, _index_of
 from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.cluster._utils import RotatingProperty
-from phy.gui.qt import QApplication, QProgressDialog, Qt
+from phy.gui.qt import QApplication, QProgressDialog, Qt, QTimer
 from phy.plot import get_linear_x
 from phy.plot.transform import NDC, Range
 from phy.plot.visuals import (  # noqa
@@ -31,6 +31,7 @@ from phy.plot.visuals import (  # noqa
 )
 from phy.utils.color import selected_cluster_color
 
+from ._hover import _HoverEventFilter
 from .base import ManualClusteringView, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -253,13 +254,39 @@ def _overlap_transform(t, offset=0, n=1, overlap=None):
     return t
 
 
+def _inverse_overlap_transform(x, offset=0, n=1, overlap=None):
+    """Return the waveform time coordinate, and the time units per unit of `x`, of a
+    position `x` in a channel subplot (the inverse of `_overlap_transform()`)."""
+    if overlap:
+        return x, 1.0
+    k = 8
+    scale = (n * (k + 1) - 1) / k
+    return (x + 1) * scale - 2 * offset * (k + 1) / k - 1, scale
+
+
+def _evenly_spaced(values, n):
+    """Return at most `n` values evenly spaced in an array."""
+    values = np.asarray(values)
+    if len(values) <= n:
+        return values
+    return values[np.linspace(0, len(values) - 1, n).round().astype(np.int64)]
+
+
 class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     """This view shows the waveforms of the selected clusters, on relevant channels,
     following the probe geometry.
 
     With one cluster selected, voltage/time boxes drawn on the individual waveforms
     (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
-    and the split action (`K`) moves those spikes to a new cluster.
+    and the split action (`K`) moves those spikes to a new cluster. The displayed waveforms
+    that pass through every box turn orange at once. Shortly after the boxes last change, the
+    view tests every spike of the cluster in the background, shows how many pass (the
+    captured spikes) and what proportion of the cluster they are, and draws the captured
+    waveforms over the others, at most `split_preview_max_spikes` of them. The split then
+    uses this count without loading the waveforms again.
+
+    With `toggle_highlight_waveform_on_hover` checked in the view menu, the individual
+    waveform under the mouse cursor is drawn in white and its spike is shown in the status bar.
 
     The class attribute `split_box_modifier` sets the modifier key of the box gestures:
     `'Alt'` (default), `'Shift'` or `'Meta'`. Set it before the view is created, for example
@@ -301,6 +328,15 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     split_is_eligible : function
         Optional function returning whether box splitting is currently allowed, in addition
         to the view's own requirement of exactly one displayed cluster.
+    spike_waveforms : function
+        Optional function `(spike_ids, channel_ids) => array (n_spikes, n_samples,
+        n_channels)`, the waveforms of any spikes preprocessed like the displayed `waveforms`,
+        or None. The captured spikes of the split boxes are drawn only with this function.
+    split_cache_key : function
+        Optional function returning a value that changes whenever `split_waveforms` would
+        return different waveforms for the same spikes, such as the name of the raw data
+        filter. The view keeps the waveforms it has tested on the box channels while this
+        value and the cluster stay the same, up to `split_preview_cache_bytes`.
 
     """
 
@@ -330,6 +366,22 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     cluster_ids = ()
     # Seconds after which a box split still loading waveforms shows a progress dialog.
     split_progress_delay = 1.0
+    # Captured spikes of the split boxes, drawn over the displayed waveforms.
+    split_capture_color = (1.0, 0.4, 0.1, 0.5)
+    # At most this many captured waveforms are drawn, evenly spread among the captured spikes.
+    split_preview_max_spikes = 1000
+    # Seconds after the last change of the boxes before every spike of the cluster is tested.
+    split_preview_delay = 0.25
+    # Most memory used to keep the tested waveforms, so that moving the boxes on the same
+    # channels does not load them again.
+    split_preview_cache_bytes = 256 * 1024 * 1024
+    # Number of captured waveforms loaded at once, between which the GUI stays responsive.
+    split_preview_batch_size = 100
+    # Waveform under the mouse cursor.
+    highlight_waveform_on_hover = False
+    hovered_waveform_color = (1.0, 1.0, 1.0, 1.0)
+    # Distance in pixels within which a waveform is under the mouse cursor.
+    hover_distance = 4
 
     default_shortcuts = {
         'toggle_waveform_overlap': 'o',
@@ -360,6 +412,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         sample_rate=None,
         split_waveforms=None,
         split_is_eligible=None,
+        spike_waveforms=None,
+        split_cache_key=None,
         **kwargs,
     ):
         self._overlap = False
@@ -382,13 +436,29 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self._split_box_drag = None
         self._preview_key = None
         self._preview_counts = (0, 0)
+        self._spike_waveforms = spike_waveforms
+        self._split_cache_key = split_cache_key
+        # The count of the spikes captured by the boxes, and the tested waveforms it keeps.
+        self._capture = None
+        self._capture_cache = None
+        self._capture_timer = QTimer()
+        self._capture_timer.setSingleShot(True)
+        self._capture_timer.timeout.connect(self._capture_step)
+        self._capture_drawn = None
+        # `(trace set index, trace index)` of the waveform under the mouse cursor.
+        self._hovered_trace = None
         # Fail when the view is created rather than on the first mouse event.
         self._split_box_modifier_name()
         assert sample_rate > 0.0, 'The sample rate must be provided to the waveform view.'
 
         # Initialize the view.
         super().__init__(**kwargs)
-        self.state_attrs += ('waveforms_type', 'overlap', 'do_show_labels')
+        self.state_attrs += (
+            'waveforms_type',
+            'overlap',
+            'do_show_labels',
+            'highlight_waveform_on_hover',
+        )
         self.local_state_attrs += ('box_scaling', 'probe_scaling')
 
         # Box and probe scaling.
@@ -431,6 +501,16 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.canvas.add_visual(self.waveform_agg_visual)
         self.canvas.add_visual(self.waveform_visual)
 
+        # Waveforms of the spikes captured by the split boxes, over the displayed ones.
+        self.split_capture_visual = PlotVisual()
+        self.split_capture_visual.hide()
+        self.canvas.add_visual(self.split_capture_visual)
+
+        # The waveform under the mouse cursor, over all the others.
+        self.hover_visual = PlotAggVisual(line_width=2.0)
+        self.hover_visual.hide()
+        self.canvas.add_visual(self.hover_visual)
+
         # Split boxes, drawn above the waveforms, in box-local coordinates.
         self.split_box_fill_visual = PatchVisual(primitive_type='triangles')
         self.split_box_fill_visual.hide()
@@ -438,6 +518,18 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.split_box_visual = LineVisual()
         self.split_box_visual.hide()
         self.canvas.add_visual(self.split_box_visual)
+
+        # Number of captured spikes, in the top left corner, outside the channel subplots.
+        self.split_capture_text_visual = TextVisual(color=self.split_box_color)
+        self.split_capture_text_visual.hide()
+        self.canvas.add_visual(
+            self.split_capture_text_visual,
+            exclude_origins=(self.canvas.boxed, self.canvas.panzoom),
+        )
+
+        # Forget the waveform under the mouse cursor when the mouse leaves or acts.
+        self._hover_filter = _HoverEventFilter(lambda: self._set_hovered_trace(None))
+        self.canvas.installEventFilter(self._hover_filter)
 
     # Internal methods
     # -------------------------------------------------------------------------
@@ -559,10 +651,12 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
 
     def _refresh_split_preview(self):
         """Redraw the boxes, and recolor the waveforms only if the passing set changed."""
+        self._schedule_capture()
         if self._displayed_bunchs and self._update_highlight_colors():
             self._render_bunchs()
             return
         self._update_split_box_visuals()
+        self._update_capture_visuals()
         self.canvas.update()
         self.update_status()
 
@@ -598,6 +692,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             self.waveform_visual.hide()
 
         self._update_split_box_visuals()
+        self._update_capture_visuals()
         self.canvas.update()
         self.update_status()
 
@@ -764,6 +859,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         bunchs = self.get_clusters_data()
         if not bunchs:
             return
+        self._set_hovered_trace(None, redraw=False)
         self._displayed_bunchs = bunchs
         if self.waveforms_type != 'waveforms':
             self._highlighted_spike_ids = np.array([], dtype=np.int64)
@@ -792,6 +888,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.data_bounds = self.data_bounds or self._get_data_bounds(bunchs)
 
         self._update_highlight_colors()
+        # Count the captured spikes again if the waveforms have changed, after a change of the
+        # raw data filter for example.
+        self._schedule_capture()
         self._render_bunchs()
 
     def on_select(self, sender=None, cluster_ids=None, **kwargs):
@@ -802,6 +901,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             # just below, so there is nothing to redraw here. Compare with the boxes' own
             # cluster: a hidden view updates `cluster_ids` without calling this method.
             self._reset_split_boxes()
+        self._set_hovered_trace(None, redraw=False)
         self._displayed_bunchs = ()
         super().on_select(cluster_ids=cluster_ids, **kwargs)
 
@@ -814,6 +914,12 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.actions.add(self.next_waveforms_type)
         self.actions.add(self.previous_waveforms_type)
         self.actions.add(self.toggle_mean_waveforms, checkable=True)
+        self.actions.add(
+            self.toggle_highlight_waveform_on_hover,
+            checkable=True,
+            checked=self.highlight_waveform_on_hover,
+            show_shortcut=False,
+        )
         self.actions.add(self.clear_waveform_split_boxes, show_shortcut=False)
         self.actions.separator()
 
@@ -821,6 +927,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
 
         @connect(event='close_view', sender=self)
         def on_close_view(view, gui):
+            self._capture_timer.stop()
+            self._capture = None
+            self._capture_cache = None
             unconnect(self.on_request_split)
             unconnect(on_close_view)
 
@@ -845,14 +954,22 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
 
     @property
     def status(self):
-        if not self.split_boxes or not self._split_boxes_visible():
-            return self.waveforms_type
-        n_boxes = len(self.split_boxes)
-        n_pass, n_shown = self._preview_counts
-        return (
-            f'{self.waveforms_type} · {n_boxes} split box{"es" if n_boxes > 1 else ""}: '
-            f'{n_pass}/{n_shown} shown pass'
-        )
+        parts = [self.waveforms_type]
+        if self.split_boxes and self._split_boxes_visible():
+            n_boxes = len(self.split_boxes)
+            n_pass, n_shown = self._preview_counts
+            text = (
+                f'{n_boxes} split box{"es" if n_boxes > 1 else ""}: {n_pass}/{n_shown} shown pass'
+            )
+            capture = self._capture_text()
+            if capture:
+                text += f'; {capture}'
+            parts.append(text)
+        hovered = self._hovered_spike()
+        if hovered is not None:
+            spike_id, cluster_id = hovered
+            parts.append(f'spike {spike_id:,} (cluster {cluster_id})')
+        return ' · '.join(parts)
 
     # Overlap
     # -------------------------------------------------------------------------
@@ -1164,6 +1281,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.split_boxes = ()
         self._split_cluster_id = None
         self._split_box_drag = None
+        self._stop_capture()
+        # The tested waveforms belong to the cluster, which may have changed.
+        self._capture_cache = None
         self._update_split_box_visuals()
 
     def clear_waveform_split_boxes(self):
@@ -1246,8 +1366,10 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self._replace_split_box(drag.index, box)
 
     def on_mouse_move(self, e):
-        """Draw, move or resize the split box being dragged."""
+        """Draw, move or resize the split box being dragged, or highlight the waveform under
+        the mouse cursor."""
         if self._split_box_drag is None:
+            self._update_hovered_trace(e)
             return
         if e.button != 'Left' or self._split_box_modifier_name() not in (
             e.mouse_press_modifiers or ()
@@ -1268,6 +1390,439 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         if e.button == 'Left' and drag.index is not None and drag.index < len(self.split_boxes):
             self._drag_split_box(e.pos)
         self._split_box_drag = None
+
+    # Waveform under the mouse cursor
+    # -------------------------------------------------------------------------
+
+    def toggle_highlight_waveform_on_hover(self, checked):
+        """Highlight the individual waveform under the mouse cursor."""
+        self.highlight_waveform_on_hover = bool(checked)
+        if not checked:
+            self._set_hovered_trace(None)
+
+    def _hoverable_traces(self):
+        """Return the sets of individual waveforms that can be under the mouse cursor, in the
+        order in which they are drawn: the displayed clusters, then the captured spikes."""
+        if self.waveforms_type != 'waveforms':
+            return []
+        out = []
+        for bunch in self._displayed_bunchs:
+            if bunch.data is None or not len(bunch.data):
+                continue
+            out.append(
+                Bunch(
+                    data=bunch.data,
+                    channel_ids=bunch.channel_ids,
+                    spike_ids=bunch.get('spike_ids', None),
+                    cluster_id=self.cluster_ids[bunch.index],
+                    offset=bunch.offset,
+                    n_clu=bunch.n_clu,
+                )
+            )
+        c = self._shown_capture()
+        if c is not None and out:
+            out.append(
+                Bunch(
+                    data=c.data,
+                    channel_ids=c.channel_ids,
+                    spike_ids=c.shown_ids,
+                    cluster_id=c.cluster_id,
+                    offset=out[0].offset,
+                    n_clu=out[0].n_clu,
+                )
+            )
+        return out
+
+    def _trace_at(self, pos):
+        """Return `(trace set index, trace index)` of the individual waveform under a mouse
+        position, or None.
+
+        A waveform is under the cursor when it passes within `hover_distance` pixels of it.
+        Among those, the nearest one at the cursor's time is chosen, and the one drawn last
+        when they are equally near.
+
+        """
+        if self.waveforms_type != 'waveforms' or self.data_bounds is None or not self.channel_ids:
+            return None
+        ndc = self._window_to_ndc(pos)
+        channel_index = self._channel_index_at(ndc)
+        if channel_index is None:
+            return None
+        channel_id = int(self.channel_ids[channel_index])
+        x, y = self._ndc_to_data(ndc, channel_index)
+        corner = self._window_to_ndc(np.asarray(pos, dtype=np.float64) + self.hover_distance)
+        x2, y2 = self._ndc_to_data(corner, channel_index)
+        tol_x, tol_y = abs(x2 - x), abs(y2 - y)
+        best = None
+        for k, traces in enumerate(self._hoverable_traces()):
+            channels = [int(c) for c in traces.channel_ids]
+            if channel_id not in channels:
+                continue
+            data = traces.data[:, :, channels.index(channel_id)]
+            t, scale = _inverse_overlap_transform(x, traces.offset, traces.n_clu, self.overlap)
+            tol_t = tol_x * scale
+            if not -1 - tol_t <= t <= 1 + tol_t:
+                continue
+            box = WaveformSplitBox(channel_id, t - tol_t, t + tol_t, y - tol_y, y + tol_y)
+            hit = np.flatnonzero(_traces_enter_box(data, box))
+            if not len(hit):
+                continue
+            # The value of every waveform at the cursor's time.
+            n_samples = data.shape[1]
+            s = float(np.clip((t + 1) * 0.5 * (n_samples - 1), 0, n_samples - 1))
+            i0 = min(int(np.floor(s)), max(n_samples - 2, 0))
+            i1 = min(i0 + 1, n_samples - 1)
+            f = s - i0
+            values = data[hit, i0] * (1 - f) + data[hit, i1] * f
+            distance = np.abs(values - y)
+            j = len(distance) - 1 - int(np.argmin(distance[::-1]))
+            if best is None or distance[j] <= best[0]:
+                best = (distance[j], k, int(hit[j]))
+        return None if best is None else best[1:]
+
+    def _update_hovered_trace(self, e):
+        if not self.highlight_waveform_on_hover:
+            return
+        if e.get('button', None) is not None:
+            self._set_hovered_trace(None)
+            return
+        self._set_hovered_trace(self._trace_at(e.pos))
+
+    def _hovered_spike(self):
+        """Return `(spike_id, cluster_id)` of the waveform under the mouse cursor, or None."""
+        if self._hovered_trace is None:
+            return None
+        k, i = self._hovered_trace
+        sets = self._hoverable_traces()
+        if k >= len(sets) or sets[k].spike_ids is None or i >= len(sets[k].spike_ids):
+            return None
+        return int(sets[k].spike_ids[i]), sets[k].cluster_id
+
+    def _set_hovered_trace(self, hit, redraw=True):
+        """Draw the waveform `(trace set index, trace index)` over the others, or nothing."""
+        if hit == self._hovered_trace:
+            return
+        self._hovered_trace = hit
+        sets = self._hoverable_traces() if hit is not None else []
+        if hit is None or hit[0] >= len(sets) or self.data_bounds is None:
+            self._hovered_trace = None
+            self.hover_visual.hide()
+        else:
+            k, i = hit
+            traces = sets[k]
+            wave = np.asarray(traces.data[i], dtype=np.float64)
+            n_samples, n_channels = wave.shape
+            t = get_linear_x(n_channels, n_samples)
+            t = _overlap_transform(t, offset=traces.offset, n=traces.n_clu, overlap=self.overlap)
+            box_index = _index_of(traces.channel_ids, self.channel_ids)
+            self.hover_visual.reset_batch()
+            self.hover_visual.add_batch_data(
+                x=t,
+                y=wave.T,
+                color=self.hovered_waveform_color,
+                box_index=np.repeat(box_index, 2 * (n_samples + 2)),
+                data_bounds=self.data_bounds,
+            )
+            self.canvas.update_visual(self.hover_visual)
+            self.hover_visual.show()
+        if redraw:
+            self.canvas.update()
+            self.update_status()
+
+    # Spikes captured by the split boxes
+    # -------------------------------------------------------------------------
+
+    def _capture_key(self):
+        return self._split_cache_key() if self._split_cache_key is not None else None
+
+    def _capture_is_current(self, c):
+        """Whether a capture count is for the current boxes, cluster and waveforms."""
+        return (
+            c is not None
+            and bool(self.split_boxes)
+            and c.boxes == tuple(self.split_boxes)
+            and c.cluster_id == self._split_cluster_id
+            and c.key == self._capture_key()
+            and self._split_boxes_visible()
+        )
+
+    def _schedule_capture(self):
+        """Count every spike of the cluster that passes through the boxes, shortly after the
+        boxes last changed, unless this count is already done or under way."""
+        if (
+            not self.split_boxes
+            or self._split_waveforms is None
+            or not self._displayed_bunchs
+            or not self._split_boxes_visible()
+        ):
+            self._stop_capture()
+            return
+        c = self._capture
+        if self._capture_is_current(c):
+            return
+        self._capture_timer.stop()
+        self._capture = Bunch(
+            cluster_id=self._split_cluster_id,
+            boxes=tuple(self.split_boxes),
+            key=self._capture_key(),
+            state='pending',
+            message='',
+            batches=None,
+            caching=False,
+            n_tested=0,
+            n_total=None,
+            tested=[],
+            passed=[],
+            spike_ids=None,
+            n_spikes=0,
+            channel_ids=None,
+            shown_ids=None,
+            loaded=[],
+            data=None,
+        )
+        self._capture_timer.start(int(1000 * self.split_preview_delay))
+
+    def _stop_capture(self):
+        """Stop counting the captured spikes and hide them."""
+        self._capture_timer.stop()
+        if self._capture is None:
+            return
+        self._capture = None
+        self._update_capture_visuals()
+
+    def _cached_split_batches(self, cluster_id, boxes):
+        """Return the tested waveforms kept for the cluster if they cover the boxes' channels,
+        or None."""
+        cache = self._capture_cache
+        if (
+            cache is None
+            or not cache.complete
+            or cache.cluster_id != cluster_id
+            or cache.key != self._capture_key()
+            or not {int(box.channel_id) for box in boxes}.issubset(cache.channel_ids)
+        ):
+            return None
+        return [
+            Bunch(spike_ids=spike_ids, data=data, channel_ids=cache.channel_ids)
+            for spike_ids, data in zip(cache.spike_ids, cache.data)
+        ]
+
+    def _capture_step(self):
+        """Do the next step of the capture count, then schedule the following one."""
+        c = self._capture
+        if c is None or self._closed:
+            return
+        if not self._capture_is_current(c):
+            self._schedule_capture()
+            return
+        try:
+            more = self._advance_capture(c)
+        except Exception as e:  # pragma: no cover
+            logger.warning('Could not count the spikes captured by the split boxes: %s', e)
+            c.state, c.message, more = 'failed', 'Could not count the captured spikes.', False
+        if self._capture is not c:
+            return
+        self._update_capture_visuals()
+        self.canvas.update()
+        self.update_status()
+        if more:
+            self._capture_timer.start(0)
+
+    def _advance_capture(self, c):
+        """Test the next batch of waveforms, or load the next captured waveforms to draw.
+
+        Return whether there is more to do.
+
+        """
+        if c.state == 'pending':
+            cached = self._cached_split_batches(c.cluster_id, c.boxes)
+            if cached is not None:
+                for batch in cached:
+                    self._test_capture_batch(c, batch)
+                return self._finish_capture_count(c)
+            batches = self._get_split_batches(c.cluster_id, c.boxes)
+            if batches is None:
+                c.state, c.message = 'failed', 'Cannot count the captured spikes: no raw data.'
+                return False
+            c.batches = iter(batches)
+            c.state = 'scanning'
+            c.caching = True
+            self._capture_cache = Bunch(
+                cluster_id=c.cluster_id,
+                key=c.key,
+                channel_ids=tuple(sorted({int(box.channel_id) for box in c.boxes})),
+                spike_ids=[],
+                data=[],
+                nbytes=0,
+                complete=False,
+            )
+            return True
+
+        if c.state == 'scanning':
+            batch = next(c.batches, None)
+            if batch is None:
+                if c.caching and self._capture_cache is not None:
+                    self._capture_cache.complete = True
+                return self._finish_capture_count(c)
+            spike_ids = np.asarray(batch.spike_ids, dtype=np.int64)
+            if batch.data is None or len(batch.data) != len(spike_ids):
+                c.state = 'failed'
+                c.message = 'Cannot count the captured spikes: some waveforms are missing.'
+                return False
+            batch_channels = [int(ch) for ch in batch.channel_ids]
+            box_channels = sorted({int(box.channel_id) for box in c.boxes})
+            if not set(box_channels).issubset(batch_channels):
+                c.state = 'failed'
+                c.message = 'Cannot count: a box is on a channel that is not displayed.'
+                return False
+            self._test_capture_batch(c, batch)
+            n_total = getattr(batch, 'n_spikes_total', None)
+            c.n_total = int(n_total) if n_total else None
+            cache = self._capture_cache
+            if c.caching and cache is not None:
+                # Keep the box channels only.
+                index = [batch_channels.index(ch) for ch in cache.channel_ids]
+                data = np.asarray(batch.data)[..., index]
+                cache.nbytes += data.nbytes
+                if cache.nbytes > self.split_preview_cache_bytes:
+                    c.caching = False
+                    self._capture_cache = None
+                else:
+                    cache.spike_ids.append(spike_ids)
+                    cache.data.append(data)
+            return True
+
+        if c.state == 'loading':
+            n_loaded = sum(len(data) for data in c.loaded)
+            ids = c.shown_ids[n_loaded : n_loaded + self.split_preview_batch_size]
+            data = self._spike_waveforms(ids, c.channel_ids)
+            if data is None or len(data) != len(ids):
+                # The count stands; only the drawing of the captured waveforms is missing.
+                c.state = 'done'
+                return False
+            c.loaded.append(np.asarray(data, dtype=np.float32))
+            if n_loaded + len(ids) >= len(c.shown_ids):
+                c.data = np.concatenate(c.loaded)
+                c.loaded = []
+                c.state = 'done'
+                return False
+            return True
+        return False
+
+    def _finish_capture_count(self, c):
+        """Sum up a count whose every spike is tested, and choose the captured waveforms to
+        draw. Return whether there are waveforms to load."""
+        empty = np.array([], dtype=np.int64)
+        c.spike_ids = np.unique(np.concatenate(c.passed)) if c.passed else empty
+        c.n_spikes = len(np.unique(np.concatenate(c.tested))) if c.tested else 0
+        c.tested = c.passed = []
+        c.batches = None
+        bunch = self._displayed_bunchs[0] if self._displayed_bunchs else None
+        if self._spike_waveforms is None or not len(c.spike_ids) or bunch is None:
+            c.state = 'done'
+            return False
+        c.channel_ids = np.asarray(bunch.channel_ids)
+        c.shown_ids = _evenly_spaced(c.spike_ids, self.split_preview_max_spikes)
+        c.state = 'loading'
+        return True
+
+    @staticmethod
+    def _test_capture_batch(c, batch):
+        spike_ids = np.asarray(batch.spike_ids, dtype=np.int64)
+        passed = waveforms_pass_boxes(batch.data, batch.channel_ids, c.boxes)
+        c.tested.append(spike_ids)
+        c.passed.append(spike_ids[passed])
+        c.n_tested += len(spike_ids)
+
+    def _shown_capture(self):
+        """Return the capture count whose waveforms are drawn, or None."""
+        c = self._capture
+        if (
+            c is None
+            or c.state != 'done'
+            or c.data is None
+            or not len(c.data)
+            or not self._capture_is_current(c)
+            or self.data_bounds is None
+            or not {int(ch) for ch in c.channel_ids}.issubset(
+                int(ch) for ch in self.channel_ids or ()
+            )
+        ):
+            return None
+        return c
+
+    def _capture_text(self):
+        """Describe the count of the spikes captured by the boxes, in plain ASCII."""
+        c = self._capture
+        if c is None or not self._capture_is_current(c):
+            return ''
+        if c.state == 'pending':
+            return ''
+        if c.state == 'failed':
+            return c.message
+        if c.state == 'scanning':
+            n_passed = sum(len(passed) for passed in c.passed)
+            total = f' of {c.n_total:,}' if c.n_total else ''
+            return f'Counting: {n_passed:,} captured in {c.n_tested:,}{total} spikes'
+        n, total = len(c.spike_ids), c.n_spikes
+        percent = 100.0 * n / total if total else 0.0
+        text = f'{n:,} of {total:,} spikes captured ({percent:.1f}%)'
+        if c.state == 'loading':
+            text += ', loading their waveforms'
+        elif c.data is not None and len(c.data) < n:
+            text += f', {len(c.data):,} drawn'
+        return text
+
+    def _update_capture_visuals(self):
+        """Draw the captured waveforms and their count, or hide them."""
+        c = self._shown_capture()
+        if c is None:
+            self.split_capture_visual.hide()
+        else:
+            wave = c.data
+            n_spikes, n_samples, n_channels = wave.shape
+            bunch = self._displayed_bunchs[0]
+            t = get_linear_x(1, n_samples).ravel()
+            t = _overlap_transform(t, offset=bunch.offset, n=bunch.n_clu, overlap=self.overlap)
+            box_index = np.tile(_index_of(c.channel_ids, self.channel_ids), n_spikes)
+            self.split_capture_visual.reset_batch()
+            self.split_capture_visual.add_batch_data(
+                x=t,
+                y=np.transpose(wave, (0, 2, 1)).reshape((-1, n_samples)),
+                color=self.split_capture_color,
+                box_index=np.repeat(box_index, n_samples),
+                data_bounds=self.data_bounds,
+            )
+            self.canvas.update_visual(self.split_capture_visual)
+            self.split_capture_visual.show()
+        shown = c.data if c is not None else None
+        if shown is not getattr(self, '_capture_drawn', None):
+            # The captured waveforms are among those that can be under the mouse cursor.
+            self._capture_drawn = shown
+            self._set_hovered_trace(None, redraw=False)
+        text = self._capture_text()
+        if text:
+            self.canvas.update_visual(
+                self.split_capture_text_visual,
+                pos=[[-1.0, 1.0]],
+                text=[text],
+                anchor=[[1.02, -1.5]],
+            )
+            self.split_capture_text_visual.show()
+        else:
+            self.split_capture_text_visual.hide()
+
+    def _counted_capture(self, cluster_id, boxes):
+        """Return `(spike_ids, n_spikes)` of a finished capture count of these boxes, or None."""
+        c = self._capture
+        if (
+            not self._capture_is_current(c)
+            or c.spike_ids is None
+            or c.cluster_id != cluster_id
+            or c.boxes != boxes
+        ):
+            return None
+        return c.spike_ids, c.n_spikes
 
     def on_request_split(self, sender=None):
         """Return the spikes of the selected cluster whose waveforms pass through every box.
@@ -1298,16 +1853,15 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             return empty
         cluster_id = self.cluster_ids[0]
         boxes = tuple(self.split_boxes)
-        batches = self._get_split_batches(cluster_id, boxes)
-        if batches is None:
-            self._show_split_status(
-                'Waveform box split rejected: the waveforms of every spike in the cluster are '
-                'needed, and the raw data is not available.'
-            )
-            return empty
-        tested = self._select_split_spikes(cluster_id, boxes, batches)
+        # A finished capture count of these boxes has already tested every spike.
+        tested = self._counted_capture(cluster_id, boxes)
         if tested is None:
-            return empty
+            # The split tests every spike now, so the background count stops. After a
+            # cancelled split, it does not load the waveforms again until the boxes change.
+            self._stop_capture()
+            tested = self._test_split_spikes(cluster_id, boxes)
+            if tested is None:
+                return empty
         out, n_spikes = tested
         if not len(out):
             self._show_split_status(
@@ -1329,6 +1883,24 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         )
         self.clear_waveform_split_boxes()
         return out.astype(np.int64, copy=False)
+
+    def _test_split_spikes(self, cluster_id, boxes):
+        """Test every spike of the cluster against the boxes, from the waveforms kept by the
+        capture count if they cover the boxes, otherwise loading them.
+
+        Return the passing spikes and the number of tested spikes, or None.
+
+        """
+        batches = self._cached_split_batches(cluster_id, boxes)
+        if batches is None:
+            batches = self._get_split_batches(cluster_id, boxes)
+        if batches is None:
+            self._show_split_status(
+                'Waveform box split rejected: the waveforms of every spike in the cluster are '
+                'needed, and the raw data is not available.'
+            )
+            return None
+        return self._select_split_spikes(cluster_id, boxes, batches)
 
     def _get_split_batches(self, cluster_id, boxes):
         """Return the waveforms of every spike of a cluster, in batches, on the channels of the

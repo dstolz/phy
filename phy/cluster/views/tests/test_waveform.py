@@ -13,8 +13,8 @@ from phylib.utils import Bunch, connect, emit, unconnect
 from phylib.utils.geometry import staggered_positions
 from pytest import raises
 
-from phy.gui.qt import QApplication, QProgressDialog, QPushButton, Qt
-from phy.plot.tests import key_press, key_release, mouse_click, mouse_drag
+from phy.gui.qt import QApplication, QEvent, QProgressDialog, QPushButton, Qt
+from phy.plot.tests import key_press, key_release, mouse_click, mouse_drag, mouse_move
 
 from ..waveform import (
     WaveformSplitBox,
@@ -407,7 +407,7 @@ def _peak_waveforms(amplitudes, n_channels=3):
     return data
 
 
-def _box_view(qtbot, gui, split_waveforms=None, split_is_eligible=None):
+def _box_view(qtbot, gui, split_waveforms=None, split_is_eligible=None, **kwargs):
     n_channels = 3
     spike_ids = np.array([100, 101, 102, 103])
     calls = []
@@ -432,6 +432,7 @@ def _box_view(qtbot, gui, split_waveforms=None, split_is_eligible=None):
         sample_rate=10000.0,
         split_waveforms=split_waveforms,
         split_is_eligible=split_is_eligible,
+        **kwargs,
     )
     with qtbot.waitExposed(v.canvas):
         v.show()
@@ -928,3 +929,255 @@ def test_waveform_view_split_boxes_take_precedence_over_highlights(qtbot, gui):
     v.set_highlighted_spike_ids()
     np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 0])
     _stop_and_close(qtbot, v)
+
+
+def _capture_view(qtbot, gui, available=None, key=None):
+    """A box view that counts the spikes captured by the boxes as soon as they change, with
+    the waveforms of `_cluster_waveforms()` in two batches. It records the channels asked
+    for to test the spikes in `v._test_split_requests`, and the spikes whose waveforms are
+    loaded to draw them in `v._test_loads`."""
+    data = _cluster_waveforms()
+    requested, loaded = [], []
+
+    def split_waveforms(cluster_id, channel_ids=None):
+        requested.append(channel_ids)
+        if available is not None and not available[0]:
+            return None
+        channel_ids = np.asarray(channel_ids)
+        return (
+            Bunch(
+                spike_ids=CLUSTER_SPIKES[i : i + 6],
+                data=data[i : i + 6][..., channel_ids],
+                channel_ids=channel_ids,
+                n_spikes_total=10,
+            )
+            for i in (0, 6)
+        )
+
+    def spike_waveforms(spike_ids, channel_ids):
+        loaded.append([int(s) for s in spike_ids])
+        return data[np.asarray(spike_ids) - 100][..., np.asarray(channel_ids)]
+
+    v = _box_view(
+        qtbot,
+        gui,
+        split_waveforms=split_waveforms,
+        spike_waveforms=spike_waveforms,
+        split_cache_key=(lambda: key[0]) if key is not None else None,
+    )
+    v.split_preview_delay = 0
+    v.split_preview_batch_size = 2
+    v._test_split_requests = requested
+    v._test_loads = loaded
+    return v
+
+
+def _counted(qtbot, v):
+    """Wait for the capture count to finish, and return it."""
+    qtbot.waitUntil(lambda: v._capture is not None and v._capture.state in ('done', 'failed'))
+    return v._capture
+
+
+def test_waveform_view_box_split_counts_the_captured_spikes(qtbot, gui):
+    v = _capture_view(qtbot, gui)
+    try:
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        # The count starts once the boxes stop changing.
+        assert v._capture.state == 'pending'
+        assert v.split_capture_visual._hidden
+        c = _counted(qtbot, v)
+        # Every spike of the cluster is tested, not only the 4 displayed.
+        np.testing.assert_array_equal(c.spike_ids, [102, 104, 109])
+        assert c.n_spikes == 10
+        assert v._capture_text() == '3 of 10 spikes captured (30.0%)'
+        assert '1 split box: 1/4 shown pass; 3 of 10 spikes captured (30.0%)' in v.status
+        assert not v.split_capture_text_visual._hidden
+        # Testing the spikes needs the box channel only. The captured waveforms are drawn on
+        # every displayed channel, loaded in batches.
+        assert v._test_split_requests == [[0]]
+        assert v._test_loads == [[102, 104], [109]]
+        np.testing.assert_array_equal(c.shown_ids, [102, 104, 109])
+        assert c.data.shape == (3, N_SAMPLES, 3)
+        assert not v.split_capture_visual._hidden
+
+        # A second box on the same channel is counted from the waveforms already tested.
+        v.add_split_box(_box(-0.1, 0.1, 30.5, 50))
+        assert v.split_capture_visual._hidden
+        c = _counted(qtbot, v)
+        np.testing.assert_array_equal(c.spike_ids, [109])
+        assert v._capture_text() == '1 of 10 spikes captured (10.0%)'
+        assert v._test_split_requests == [[0]]
+
+        # A box on another channel needs the waveforms of that channel.
+        v.remove_split_box(1)
+        v.add_split_box(_box(-0.1, 0.1, 40, 60, channel_id=2))
+        c = _counted(qtbot, v)
+        np.testing.assert_array_equal(c.spike_ids, [102, 104])
+        assert v._test_split_requests == [[0], [0, 2]]
+
+        # The captured waveforms are hidden with the boxes, and the count is not repeated
+        # when they are shown again.
+        v.toggle_mean_waveforms(True)
+        assert v._capture is None
+        assert v.split_capture_visual._hidden
+        assert v.split_capture_text_visual._hidden
+        v.toggle_mean_waveforms(False)
+        c = _counted(qtbot, v)
+        np.testing.assert_array_equal(c.spike_ids, [102, 104])
+        assert v._test_split_requests == [[0], [0, 2]]
+
+        # The split takes the spikes of the count, without testing them again.
+        n_loads = len(v._test_loads)
+        np.testing.assert_array_equal(v.on_request_split(), [102, 104])
+        assert v._test_split_requests == [[0], [0, 2]]
+        assert len(v._test_loads) == n_loads
+        assert not v.split_boxes
+        assert v._capture is None
+        assert v.split_capture_visual._hidden
+        assert v.split_capture_text_visual._hidden
+
+        # The tested waveforms are those of the cluster before the split: they are dropped.
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        _counted(qtbot, v)
+        assert v._test_split_requests == [[0], [0, 2], [0]]
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_box_split_count_limits(qtbot, gui):
+    v = _capture_view(qtbot, gui)
+    try:
+        # At most `split_preview_max_spikes` captured waveforms are drawn, evenly spaced, but
+        # every spike is counted.
+        v.split_preview_max_spikes = 2
+        # The tested waveforms are not kept beyond `split_preview_cache_bytes`.
+        v.split_preview_cache_bytes = 0
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        c = _counted(qtbot, v)
+        assert c.state == 'done'
+        np.testing.assert_array_equal(c.spike_ids, [102, 104, 109])
+        np.testing.assert_array_equal(c.shown_ids, [102, 109])
+        assert v._capture_text() == '3 of 10 spikes captured (30.0%), 2 drawn'
+        assert v._capture_cache is None
+
+        # So another box on the same channel is tested from newly loaded waveforms.
+        v.add_split_box(_box(-0.1, 0.1, 30.5, 50))
+        c = _counted(qtbot, v)
+        np.testing.assert_array_equal(c.spike_ids, [109])
+        assert v._test_split_requests == [[0], [0]]
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_box_split_count_follows_the_waveforms(qtbot, gui):
+    available, key = [True], ['raw']
+    v = _capture_view(qtbot, gui, available=available, key=key)
+    try:
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        _counted(qtbot, v)
+        assert v._capture_text() == '3 of 10 spikes captured (30.0%)'
+
+        # The waveforms change, for example with another raw data filter: the count no longer
+        # stands, and the waveforms tested before are not used again.
+        key[0] = 'filtered'
+        assert v._capture_text() == ''
+        assert v._counted_capture(0, tuple(v.split_boxes)) is None
+        v.on_select(cluster_ids=[0])
+        assert len(v.split_boxes) == 1
+        _counted(qtbot, v)
+        assert v._capture_text() == '3 of 10 spikes captured (30.0%)'
+        assert v._test_split_requests == [[0], [0]]
+
+        # Without raw data, nothing is counted, and the split is refused.
+        available[0] = False
+        key[0] = 'other'
+        v.on_select(cluster_ids=[0])
+        c = _counted(qtbot, v)
+        assert c.state == 'failed'
+        assert v._capture_text() == 'Cannot count the captured spikes: no raw data.'
+        assert v.split_capture_visual._hidden
+        assert not len(v.on_request_split())
+        assert 'raw data is not available' in _dock_status(v)
+        assert len(v.split_boxes) == 1
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def _hover(v, point, channel_id=0):
+    """Move the mouse, without a pressed button, over a data point of a channel subplot."""
+    mouse_move(None, v.canvas, _data_to_window(v, point, channel_id))
+
+
+def test_waveform_view_highlights_the_waveform_under_the_cursor(qtbot, gui):
+    v = _box_view(qtbot, gui)
+    try:
+        # The option is off by default.
+        assert not v.highlight_waveform_on_hover
+        assert 'highlight_waveform_on_hover' in v.state_attrs
+        _hover(v, (0.0, 30))
+        assert v._hovered_trace is None
+        assert v.hover_visual._hidden
+
+        v.toggle_highlight_waveform_on_hover(True)
+        _hover(v, (0.0, 30))
+        assert v._hovered_spike() == (102, 0)
+        assert not v.hover_visual._hidden
+        assert v.status == 'waveforms · spike 102 (cluster 0)'
+        # The nearest waveform at the cursor's time.
+        _hover(v, (0.0, 20.5))
+        assert v._hovered_spike() == (101, 0)
+
+        # Away from every waveform: on channel 1, every waveform is flat at 0.
+        _hover(v, (0.0, 15), channel_id=1)
+        assert v._hovered_trace is None
+        assert v.hover_visual._hidden
+        assert v.status == 'waveforms'
+
+        # Leaving the canvas clears the highlight.
+        _hover(v, (0.0, 39.5))
+        assert v._hovered_spike() == (103, 0)
+        QApplication.sendEvent(v.canvas, QEvent(QEvent.Leave))
+        assert v._hovered_trace is None
+        assert v.hover_visual._hidden
+
+        # As does any change of the displayed waveforms.
+        _hover(v, (0.0, 39.5))
+        assert v._hovered_spike() == (103, 0)
+        v.on_select(cluster_ids=[0])
+        assert v._hovered_trace is None
+
+        # Mean waveforms are not individual waveforms.
+        v.toggle_mean_waveforms(True)
+        _hover(v, (0.0, 25))
+        assert v._hovered_trace is None
+        v.toggle_mean_waveforms(False)
+
+        _hover(v, (0.0, 39.5))
+        assert v._hovered_spike() == (103, 0)
+        v.toggle_highlight_waveform_on_hover(False)
+        assert v._hovered_trace is None
+        assert v.hover_visual._hidden
+        _hover(v, (0.0, 39.5))
+        assert v._hovered_trace is None
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_highlights_a_captured_waveform_under_the_cursor(qtbot, gui):
+    v = _capture_view(qtbot, gui)
+    try:
+        v.toggle_highlight_waveform_on_hover(True)
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        _counted(qtbot, v)
+        # Spike 109 (peak 31) is captured but not displayed: its drawn waveform is nearer the
+        # cursor than that of spike 102 (peak 30).
+        _hover(v, (0.0, 31))
+        assert v._hovered_spike() == (109, 0)
+        assert v.status.endswith(' · spike 109 (cluster 0)')
+
+        # Another count replaces the captured waveforms.
+        v.add_split_box(_box(-0.1, 0.1, 30.5, 50))
+        assert v._hovered_trace is None
+        assert v.hover_visual._hidden
+    finally:
+        _stop_and_close(qtbot, v)

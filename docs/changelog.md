@@ -95,10 +95,22 @@ behavior they verify rather than listed separately.
   standard deviation of the sampled waveforms, in a fainter shade of the
   cluster color, and the y axis is scaled to fit the bands. Set
   `WaveformView.std_band_alpha` in a plugin to change the band's opacity.
+- Waveform View split boxes show how many spikes of the cluster they capture,
+  and what proportion of the cluster that is, such as
+  `412 of 5,310 spikes captured (7.8%)`. Shortly after the boxes last change,
+  the view tests every spike in the background, as the split does, and draws
+  the captured waveforms in orange behind the displayed ones, so that captured
+  spikes that are not displayed are visible too (at most 1,000, evenly spread).
+  `K` then splits the counted spikes without testing them again, and boxes
+  moved or added on the same channels are counted from the waveforms already
+  loaded.
 - Show the waveform of the point under the mouse cursor in a popup: the spike's
   waveform in the Amplitude View, on the best channels of its cluster, and the
   cluster's templates, or else its mean waveform, in the Cluster Scatter View.
   Turn it on with **View > Toggle waveform on hover** in each view.
+- **View > Toggle highlight waveform on hover** in the Waveform View draws the
+  individual waveform under the mouse cursor in white over the others, and the
+  view's status bar names its spike and cluster.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands

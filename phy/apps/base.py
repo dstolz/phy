@@ -688,6 +688,9 @@ class WaveformMixin:
             sample_rate=self.model.sample_rate,
             split_waveforms=self._get_split_waveforms,
             split_is_eligible=split_is_eligible,
+            spike_waveforms=self._get_spike_waveforms,
+            # The raw data filter changes the waveforms that the split boxes test.
+            split_cache_key=lambda: self.raw_data_filter.current,
         )
         view.ex_status = self.raw_data_filter.current
         preview_amplitude_cache = {}

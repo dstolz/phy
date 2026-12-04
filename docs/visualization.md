@@ -223,6 +223,13 @@ median subtraction and raw data filter, and the y axis is scaled to fit the
 bands. To change the band's opacity, set `WaveformView.std_band_alpha` (default
 `0.3`) in a plugin before the view is created.
 
+**View > Toggle highlight waveform on hover** draws the individual waveform
+under the mouse cursor in white over the others, and the view's status bar
+shows its spike and cluster. A waveform is under the cursor when it passes
+within a few pixels of it; among several, the one nearest to the cursor at the
+cursor's time is chosen. The highlight is off by default, and the choice is
+remembered across sessions.
+
 #### Splitting with waveform boxes
 
 With exactly one cluster selected in Normal mode, you can split it with
@@ -263,6 +270,19 @@ thin box. Box edges count as inside. Selected waveforms are shown in orange and
 update as you edit the boxes; the view's status bar shows how many of the
 displayed waveforms pass.
 
+A quarter of a second after you stop editing the boxes, the view tests every
+spike of the cluster in the background, as the split does, and shows at the top
+left how many spikes pass through every box (the captured spikes) and what
+proportion of the cluster they are, for example
+`412 of 5,310 spikes captured (7.8%)`. The waveforms of the captured spikes are
+then drawn in orange behind the displayed ones, so that you also see the
+captured spikes that are not displayed. At most 1,000 of them are drawn, evenly
+spread among the captured spikes (`WaveformView.split_preview_max_spikes`); the
+count covers every spike. The view keeps the tested waveforms of the box
+channels, up to 256 MB, so that a box moved or added on these channels is
+counted again at once. Changing the raw data filter starts the count again, and
+showing mean or template waveforms hides it with the boxes.
+
 Press `K` to split the selected spikes into a new cluster; the remaining spikes
 go to another new cluster, as with any split. The split tests every spike in the
 cluster, not only the displayed waveforms: their waveforms are loaded with the
@@ -273,7 +293,9 @@ channels, all the displayed channels are. The split needs the raw data for
 spikes outside a stored waveform subset (`phy extract-waveforms`). Boxes that
 select no spike or every spike are left in place and cannot be committed.
 
-Splitting a large cluster can still take a while. When it lasts more than a
+Once the count of the captured spikes has finished, `K` splits these spikes at
+once, without testing them again. Before that, splitting a large cluster can
+take a while. When it lasts more than a
 second, a progress dialog shows how many spikes have been tested, and the rest
 of the window waits for it. **Cancel** stops the split: the cluster is unchanged
 and the boxes stay in place.

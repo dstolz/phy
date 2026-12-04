@@ -12249,7 +12249,15 @@ following the probe geometry.
 
 With one cluster selected, voltage/time boxes drawn on the individual waveforms
 (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
-and the split action (`K`) moves those spikes to a new cluster.
+and the split action (`K`) moves those spikes to a new cluster. The displayed waveforms
+that pass through every box turn orange at once. Shortly after the boxes last change, the
+view tests every spike of the cluster in the background, shows how many pass (the
+captured spikes) and what proportion of the cluster they are, and draws the captured
+waveforms over the others, at most `split_preview_max_spikes` of them. The split then
+uses this count without loading the waveforms again.
+
+With `toggle_highlight_waveform_on_hover` checked in the view menu, the individual
+waveform under the mouse cursor is drawn in white and its spike is shown in the status bar.
 
 The class attribute `split_box_modifier` sets the modifier key of the box gestures:
 `'Alt'` (default), `'Shift'` or `'Meta'`. Set it before the view is created, for example
@@ -12294,6 +12302,17 @@ created.
 * `split_is_eligible : function`
     Optional function returning whether box splitting is currently allowed, in addition
     to the view's own requirement of exactly one displayed cluster.
+
+* `spike_waveforms : function`
+    Optional function `(spike_ids, channel_ids) => array (n_spikes, n_samples,
+    n_channels)`, the waveforms of any spikes preprocessed like the displayed `waveforms`,
+    or None. The captured spikes of the split boxes are drawn only with this function.
+
+* `split_cache_key : function`
+    Optional function returning a value that changes whenever `split_waveforms` would
+    return different waveforms for the same spikes, such as the name of the raw data
+    filter. The view keeps the waveforms it has tested on the box channels while this
+    value and the cluster stay the same, up to `split_preview_cache_bytes`.
 
 ---
 
@@ -12452,7 +12471,8 @@ with `Alt`+right-click (the `split_box_modifier` key).
 
 **`WaveformView.on_mouse_move(self, e)`**
 
-Draw, move or resize the split box being dragged.
+Draw, move or resize the split box being dragged, or highlight the waveform under
+the mouse cursor.
 
 ---
 
@@ -12620,6 +12640,15 @@ Decrease the vertical scaling of the waveforms.
 **`WaveformView.toggle_auto_update(self, checked)`**
 
 When on, the view is automatically updated when the cluster selection changes.
+
+---
+
+#### WaveformView.toggle_highlight_waveform_on_hover
+
+
+**`WaveformView.toggle_highlight_waveform_on_hover(self, checked)`**
+
+Highlight the individual waveform under the mouse cursor.
 
 ---
 
