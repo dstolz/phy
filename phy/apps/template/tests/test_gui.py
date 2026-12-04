@@ -13,6 +13,7 @@ import numpy as np
 from phylib.io.model import get_template_params, load_model
 from phylib.io.tests.conftest import _make_dataset
 from phylib.utils.testing import captured_output
+from pytest import approx, mark
 
 from phy.apps.tests.test_base import BaseControllerTests, GlobalViewsTests, MinimalControllerTests
 
@@ -92,6 +93,84 @@ def test_template_controller_without_templates_uses_stored_waveform_channels(qtb
         assert not np.array_equal(first_positions, second_positions)
     finally:
         probe.canvas.close()
+        controller.close()
+
+
+def _write_cluster_metric(dir_path, name, values):
+    """Write a cluster metric file as Kilosort does."""
+    lines = [f'cluster_id\t{name}'] + [f'{c}\t{v:.1f}' for c, v in values.items()]
+    (dir_path / f'cluster_{name}.tsv').write_text('\n'.join(lines) + '\n')
+
+
+def _largest_cluster(controller):
+    spikes_per_cluster = controller.supervisor.clustering.spikes_per_cluster
+    return max(spikes_per_cluster, key=lambda cluster_id: len(spikes_per_cluster[cluster_id]))
+
+
+def _peak_to_peak(waveform):
+    return (waveform.max(axis=0) - waveform.min(axis=0)).max()
+
+
+@mark.parametrize('version', ['4', '2.5'])
+def test_kilosort_amplitude_of_split_and_merged_clusters(tempdir, version):
+    dataset = _make_dataset(tempdir, param='dense', has_spike_attributes=False)
+    model = load_model(dataset)
+    try:
+        clusters = model.spike_clusters
+        cluster_ids = np.unique(clusters)
+        templates = np.asarray(model.sparse_templates.data, dtype=np.float64)
+        if version == '4':
+            # The norm of the cluster's template, as saved.
+            values = {c: np.linalg.norm(templates[c]) for c in cluster_ids}
+        else:
+            # The mean spike amplitude times the template's peak-to-peak amplitude.
+            values = {
+                c: _peak_to_peak(model.get_template(c).template)
+                * model.amplitudes[clusters == c].mean()
+                for c in cluster_ids
+            }
+    finally:
+        model.close()
+    _write_cluster_metric(tempdir, 'Amplitude', values)
+
+    controller = _template_controller(tempdir, dataset.parent)
+    clustering = controller.supervisor.clustering
+
+    def amplitude(cluster_id):
+        return controller.supervisor.get_cluster_info(cluster_id)['Amplitude']
+
+    try:
+        cluster_id = _largest_cluster(controller)
+        other = next(c for c in clustering.cluster_ids if c != cluster_id)
+        assert amplitude(cluster_id) == float(f'{values[cluster_id]:.1f}')
+
+        # The split clusters follow the amplitude of their spikes.
+        spike_ids = clustering.spikes_per_cluster[cluster_id]
+        spike_amplitudes = controller.model.amplitudes[spike_ids]
+        larger = spike_amplitudes > np.median(spike_amplitudes)
+        clustering.split(spike_ids, larger.astype(np.int64))
+        for side in (larger, ~larger):
+            new = clustering.spike_clusters[spike_ids[side][0]]
+            relative = spike_amplitudes[side].mean() / spike_amplitudes.mean()
+            assert amplitude(new) == approx(values[cluster_id] * relative, abs=0.051)
+
+        # Each version defines the amplitude of a merged cluster differently.
+        n = len(spike_ids)
+        n_other = len(clustering.spikes_per_cluster[other])
+        large = clustering.spike_clusters[spike_ids[larger][0]]
+        small = clustering.spike_clusters[spike_ids[~larger][0]]
+        whole = clustering.merge([large, small]).added[0]
+        merged = clustering.merge([whole, other]).added[0]
+        if version == '4':
+            formula = '_kilosort4_amplitude'
+            template = (n * templates[cluster_id] + n_other * templates[other]) / (n + n_other)
+            expected = np.linalg.norm(template)
+        else:
+            formula = '_kilosort2_amplitude'
+            expected = (n * values[cluster_id] + n_other * values[other]) / (n + n_other)
+        assert controller._get_sorter_metric_formula('Amplitude').__name__ == formula
+        assert amplitude(merged) == approx(expected, abs=0.051)
+    finally:
         controller.close()
 
 

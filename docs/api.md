@@ -13110,7 +13110,13 @@ Return the spike amplitudes found in `amplitudes.npy`, for a given cluster.
 
 **`TemplateMixin.get_cluster_amplitude(self, cluster_id)`**
 
-Return the amplitude of the best template of a cluster.
+Return the amplitude of a cluster's templates, averaged over the cluster's spikes.
+
+Each template contributes the peak-to-peak amplitude of its waveform on its largest
+channel, scaled by the mean amplitude of the cluster's spikes from this template
+relative to all the template's spikes. A cluster that the sorter made has the
+amplitude of its template. The amplitude of a cluster created by a split or a merge
+follows the spikes it holds.
 
 ---
 
@@ -13551,7 +13557,13 @@ Return the shank of a cluster's best channel, if the channel_shanks array is ava
 
 **`TemplateController.get_cluster_amplitude(self, cluster_id)`**
 
-Return the amplitude of the best template of a cluster.
+Return the amplitude of a cluster's templates, averaged over the cluster's spikes.
+
+Each template contributes the peak-to-peak amplitude of its waveform on its largest
+channel, scaled by the mean amplitude of the cluster's spikes from this template
+relative to all the template's spikes. A cluster that the sorter made has the
+amplitude of its template. The amplitude of a cluster created by a split or a merge
+follows the spikes it holds.
 
 ---
 

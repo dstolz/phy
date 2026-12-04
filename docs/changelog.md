@@ -148,6 +148,13 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- Clusters created by splits and merges no longer show a parent's Kilosort
+  `ContamPct`, `KSLabel`, or `Amplitude`. phy computes these columns from the new
+  cluster's spikes with Kilosort's definitions, after checking that they
+  reproduce the sorter's values on the sorter's clusters. When they do not, as
+  for Kilosort 2.5's `KSLabel`, the cell is left empty. Saving writes the
+  recomputed values to the `cluster_*.tsv` files. Values copied by earlier
+  versions are replaced.
 - Use the system font when a bundled font cannot load, and readable text for
   dock buttons whose icon glyph is unavailable.
 
@@ -233,6 +240,11 @@ behavior they verify rather than listed separately.
 
 ### Changed
 
+- The `amp` column follows splits and merges. Each template's amplitude is
+  scaled by the relative amplitude of the cluster's spikes from that template,
+  then averaged over the spikes. Previously, both halves of a split showed the
+  parent's amplitude, and a merged cluster showed its largest template's.
+  Clusters the sorter made keep their value.
 - Remove `pip` and `setuptools` from runtime dependencies; the embedded console
   continues to receive `ipykernel` through `qtconsole`.
 

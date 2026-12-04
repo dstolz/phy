@@ -211,6 +211,28 @@ and `unsorted`. Additional files such as `cluster_kslabel.tsv` or
 `cluster_contamination.tsv` become columns in the Cluster View. CSV files are
 also read for compatibility, but TSV is preferred.
 
+A cluster created by a split or a merge copies most columns from its parents. When
+parent values differ, the value of the largest parent wins. Kilosort's metric
+columns are different: phy computes them from the new cluster's own spikes.
+
+- `ContamPct` is computed with Kilosort 4's definition: the rate of spike pairs
+  within a few milliseconds, relative to the rate in the shoulders of the
+  autocorrelogram, in percent.
+- `KSLabel` is `good` when that rate is below Kilosort's `acg_threshold` and the
+  refractory dip is significant, as in Kilosort 4. Set
+  `controller.kilosort_acg_threshold` in a plugin if you sorted with a value
+  other than 0.2.
+- `Amplitude` follows Kilosort 4 (the norm of the cluster's template) or
+  Kilosort 2.5 (the mean of the template's peak-to-peak amplitude times the spike
+  amplitude), whichever matches the file. For a cluster made of parts of
+  templates, phy estimates the Kilosort 4 template from the cluster's spikes.
+
+phy first checks that each formula reproduces the sorter's own values on
+clusters the sorter made. If it does not, as with Kilosort 2.5's `KSLabel`,
+clusters created by splits and merges show no value instead of a parent's value.
+Clusters the sorter made keep the sorter's values. Saving writes the values of
+all current clusters back to the `cluster_<field>.tsv` files.
+
 `cluster_info.tsv` is different: phy regenerates it as a convenient export of
 the complete Cluster View when saving, and does not reload it as authoritative
 metadata.

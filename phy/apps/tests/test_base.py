@@ -24,9 +24,10 @@ from phylib.io.mock import (
     artificial_waveforms,
 )
 from phylib.utils import Bunch, connect, emit, reset, unconnect
-from pytest import mark, raises
+from pytest import approx, mark, raises
 from pytestqt.plugin import QtBot
 
+from phy.cluster._metrics import kilosort_refractoriness
 from phy.cluster._propositions import PropositionStatus
 from phy.cluster.clustering import Clustering
 from phy.cluster.views import (
@@ -1139,6 +1140,154 @@ def test_recording_time_unit_menu(qtbot, tempdir):
     assert not minutes.isChecked()
     assert gui.view_actions.get('2 decimals') is None
     gui.close()
+
+
+def _kilosort_values(spike_times):
+    """Return the `ContamPct` and `KSLabel` that Kilosort 4 writes for a spike train."""
+    metrics = kilosort_refractoriness(spike_times)
+    if metrics is None:
+        return 0.0, 'mua'
+    contamination, probability = metrics
+    label = 'good' if contamination < 0.2 and probability < 0.2 else 'mua'
+    return float(f'{100 * contamination:.1f}'), label
+
+
+def _sorted_model():
+    """Return a mock model as a sorter delivers it, with a refractory cluster 0."""
+    model = MyModel()
+    clusters = model.spike_clusters
+    # Move every spike of cluster 0 within 3 ms of the previous one to cluster 1.
+    last = -np.inf
+    for spike_id in np.flatnonzero(clusters == 0):
+        if model.spike_times[spike_id] - last < 3e-3:
+            clusters[spike_id] = 1
+        else:
+            last = model.spike_times[spike_id]
+    model.spike_templates = clusters.copy()
+    return model
+
+
+def test_sorter_metrics_of_split_and_merged_clusters(tempdir):
+    model = _sorted_model()
+    cluster_ids = np.unique(model.spike_clusters)
+    values = {
+        c: _kilosort_values(model.spike_times[model.spike_clusters == c]) for c in cluster_ids
+    }
+    assert values[0][1] == 'good' and values[1][1] == 'mua'
+    rng = np.random.default_rng(0)
+    next_id = int(cluster_ids.max()) + 1
+    model.metadata = {
+        'group': {3: 'noise'},
+        # A stale value saved for a split cluster by a version that copied a parent's value.
+        'ContamPct': {**{c: v[0] for c, v in values.items()}, next_id: 55.5},
+        'KSLabel': {c: v[1] for c, v in values.items()},
+        # Values that phy cannot reproduce.
+        'Amplitude': {c: float(np.round(rng.uniform(10, 100), 1)) for c in cluster_ids},
+        # A label that new clusters keep copying from their parent.
+        'quality': {0: 'great'},
+    }
+    saved = {}
+    model.save_metadata = lambda name, values: saved.__setitem__(name, dict(values))
+    controller = MyControllerTmp(
+        dir_path=tempdir,
+        config_dir=tempdir / 'config',
+        model=model,
+        clear_cache=True,
+        enable_threading=False,
+    )
+    supervisor = controller.supervisor
+    clustering = supervisor.clustering
+    try:
+        assert {'ContamPct', 'KSLabel', 'Amplitude', 'quality'} <= set(supervisor.columns)
+        assert 'KSLabel' not in supervisor.cluster_meta.fields
+        # The sorter's clusters keep the sorter's values.
+        assert supervisor.get_cluster_info(5)['Amplitude'] == model.metadata['Amplitude'][5]
+        assert supervisor.get_cluster_info(0)['KSLabel'] == 'good'
+
+        def recomputed(cluster_id):
+            spike_ids = clustering.spikes_per_cluster[cluster_id]
+            return _kilosort_values(model.spike_times[spike_ids])
+
+        # Both halves of the refractory cluster are refractory.
+        spike_ids = clustering.spikes_per_cluster[0]
+        halves = (np.arange(len(spike_ids)) >= len(spike_ids) // 2).astype(np.int64)
+        first, second = clustering.split(spike_ids, halves).added
+        assert first == next_id
+        for cluster_id in (first, second):
+            info = supervisor.get_cluster_info(cluster_id)
+            assert (info['ContamPct'], info['KSLabel']) == recomputed(cluster_id)
+            assert info['KSLabel'] == 'good'
+            assert info['Amplitude'] is None
+            assert info['quality'] == 'great'
+        assert supervisor.get_cluster_info(first)['ContamPct'] != 55.5
+
+        # Merging a refractory cluster with a contaminated one gives a contaminated cluster.
+        merged = clustering.merge([first, 1]).added[0]
+        info = supervisor.get_cluster_info(merged)
+        assert (info['ContamPct'], info['KSLabel']) == recomputed(merged)
+        assert info['KSLabel'] == 'mua'
+
+        # Undoing the merge brings the sorter's clusters and values back.
+        clustering.undo()
+        clustering.undo()
+        assert supervisor.get_cluster_info(0)['KSLabel'] == 'good'
+        assert supervisor.get_cluster_info(1)['ContamPct'] == values[1][0]
+        clustering.redo()
+
+        # Saving writes the values of every current cluster, recomputed ones included.
+        controller.on_save_clustering(
+            supervisor,
+            clustering.spike_clusters,
+            {},
+            ('quality', supervisor.get_labels('quality')),
+        )
+        assert set(saved['ContamPct']) == set(clustering.cluster_ids)
+        assert saved['KSLabel'][second] == 'good'
+        assert saved['ContamPct'][second] == recomputed(second)[0]
+        assert saved['Amplitude'][5] == model.metadata['Amplitude'][5]
+        assert saved['Amplitude'][second] is None
+        assert saved['quality'][second] == 'great'
+    finally:
+        controller.close()
+
+
+def test_cluster_amplitude_follows_splits_and_merges(tempdir):
+    controller = _mock_controller(tempdir, MyControllerTmp)
+    clustering = controller.supervisor.clustering
+    amplitudes = controller.model.amplitudes
+    try:
+        # A cluster that the sorter made has the amplitude of its template.
+        template_amplitude = controller.get_template_amplitude(0)
+        assert controller.get_cluster_amplitude(0) == template_amplitude
+
+        # Split cluster 0 into its larger and smaller spikes.
+        spike_ids = clustering.spikes_per_cluster[0]
+        larger = amplitudes[spike_ids] > np.median(amplitudes[spike_ids])
+        up = clustering.split(spike_ids, larger.astype(np.int64))
+        large = clustering.spike_clusters[spike_ids[larger][0]]
+        small = clustering.spike_clusters[spike_ids[~larger][0]]
+        mean = amplitudes[spike_ids].mean()
+        assert controller.get_cluster_amplitude(large) == approx(
+            template_amplitude * amplitudes[spike_ids[larger]].mean() / mean
+        )
+        assert controller.get_cluster_amplitude(small) == approx(
+            template_amplitude * amplitudes[spike_ids[~larger]].mean() / mean
+        )
+
+        # Merging the halves gives the template's amplitude back.
+        whole = clustering.merge(up.added).added[0]
+        assert controller.get_cluster_amplitude(whole) == approx(template_amplitude)
+
+        # Merging two templates averages their amplitudes over the spikes.
+        n0 = len(clustering.spikes_per_cluster[whole])
+        n1 = len(clustering.spikes_per_cluster[1])
+        merged = clustering.merge([whole, 1]).added[0]
+        expected = (n0 * template_amplitude + n1 * controller.get_template_amplitude(1)) / (
+            n0 + n1
+        )
+        assert controller.get_cluster_amplitude(merged) == approx(expected)
+    finally:
+        controller.close()
 
 
 def test_amplitude_view_excludes_unavailable_features(qtbot, tempdir):

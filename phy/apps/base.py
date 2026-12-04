@@ -7,6 +7,7 @@
 
 import inspect
 import logging
+import math
 import os
 import shutil
 from functools import partial
@@ -21,6 +22,7 @@ from phylib.utils._misc import write_tsv
 from scipy.signal import butter, lfilter
 
 from phy._provenance import _add_log_file, _append_curation_save, _new_session
+from phy.cluster._metrics import kilosort_refractoriness
 from phy.cluster._propositions import (
     MergePropositionCatalog,
     MergePropositionController,
@@ -70,6 +72,36 @@ def _concatenate_parents_attributes(cls, name):
     """Return the concatenation of class attributes of a given name among all parents of a
     class."""
     return _flatten([getattr(_, name, ()) for _ in inspect.getmro(cls)])
+
+
+def _round_like_kilosort(value):
+    """Round a metric value to one decimal, as Kilosort writes it."""
+    return float(f'{value:.1f}')
+
+
+def _has_metric_value(value):
+    """Return whether a value read from a cluster metric file is present."""
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return False
+    return not (isinstance(value, float) and math.isnan(value))
+
+
+def _metric_values_agree(computed, expected):
+    """Return whether a recomputed metric value matches a value written by the sorter.
+
+    Numbers agree within the sorter's rounding to one decimal plus 5%, which absorbs small
+    differences between sorter versions. Labels must be equal.
+
+    """
+    if computed is None:
+        return False
+    if isinstance(computed, str) or isinstance(expected, str):
+        return str(computed) == str(expected)
+    try:
+        computed, expected = float(computed), float(expected)
+    except (TypeError, ValueError):
+        return False
+    return abs(computed - expected) <= 0.05 + 0.05 * abs(expected)
 
 
 def _allocate_spike_counts(available, per_cluster=None, total=None):
@@ -830,8 +862,17 @@ class TemplateMixin:
         'get_template_counts',
         'get_template_for_cluster',
         'get_template_amplitude',
-        'get_cluster_amplitude',
+        '_get_cluster_template_amplitude',
+        '_get_kilosort_refractoriness',
     )
+
+    # Kilosort's `acg_threshold` setting, used to label clusters created by splits and merges
+    # `good` or `mua` in the `KSLabel` column. Set it to the value used for sorting.
+    kilosort_acg_threshold = 0.2
+
+    # Number of the sorter's own clusters on which phy checks that it reproduces the sorter's
+    # metric values before computing them for new clusters.
+    _n_sorter_metric_checks = 20
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -867,15 +908,259 @@ class TemplateMixin:
         assert waveforms.ndim == 2  # shape: (n_samples, n_channels)
         return (waveforms.max(axis=0) - waveforms.min(axis=0)).max()
 
+    def _get_template_totals(self):
+        """Return the number of spikes and the mean spike amplitude of every template, over
+        all the spikes that the sorter assigned to it."""
+        totals = getattr(self, '_template_totals', None)
+        if totals is None:
+            spike_templates = np.asarray(self.model.spike_templates)
+            n_templates = self.model.n_templates
+            counts = np.bincount(spike_templates, minlength=n_templates)
+            amplitudes = getattr(self.model, 'amplitudes', None)
+            mean_amplitudes = None
+            if amplitudes is not None:
+                sums = np.bincount(spike_templates, weights=amplitudes, minlength=n_templates)
+                with np.errstate(divide='ignore', invalid='ignore'):
+                    mean_amplitudes = sums / counts
+            totals = Bunch(counts=counts, mean_amplitudes=mean_amplitudes)
+            self._template_totals = totals
+        return totals
+
+    def _get_cluster_templates(self, cluster_id):
+        """Return the templates of a cluster's spikes and the amplitude of these spikes.
+
+        Returns
+        -------
+        templates : Bunch
+            `template_ids`, `counts` (the number of the cluster's spikes from each template),
+            `mean_amplitudes` (the mean amplitude of these spikes, None without
+            `amplitudes.npy`) and `relative_amplitudes`: the mean amplitude divided by the
+            mean amplitude of all the template's spikes. It is 1 when the cluster holds all
+            the template's spikes, and follows a split that separates large and small spikes.
+
+        """
+        counts = self.get_template_counts(cluster_id)
+        template_ids = np.flatnonzero(counts)
+        counts = counts[template_ids]
+        relative_amplitudes = np.ones(len(template_ids))
+        mean_amplitudes = None
+        amplitudes = getattr(self.model, 'amplitudes', None)
+        if amplitudes is not None and len(template_ids):
+            spike_ids = self.supervisor.clustering.spikes_per_cluster[cluster_id]
+            sums = np.bincount(
+                self.model.spike_templates[spike_ids],
+                weights=amplitudes[spike_ids],
+                minlength=self.model.n_templates,
+            )
+            mean_amplitudes = sums[template_ids] / counts
+            totals = self._get_template_totals()
+            with np.errstate(divide='ignore', invalid='ignore'):
+                ratio = mean_amplitudes / totals.mean_amplitudes[template_ids]
+            partial_templates = counts < totals.counts[template_ids]
+            valid = partial_templates & np.isfinite(ratio) & (ratio > 0)
+            relative_amplitudes[valid] = ratio[valid]
+        return Bunch(
+            template_ids=template_ids,
+            counts=counts,
+            mean_amplitudes=mean_amplitudes,
+            relative_amplitudes=relative_amplitudes,
+        )
+
+    def _get_cluster_template_amplitude(self, cluster_id):
+        """Return the amplitude of a cluster's templates, averaged over its spikes."""
+        b = self._get_cluster_templates(cluster_id)
+        if not len(b.template_ids):
+            return 0
+        if len(b.template_ids) == 1 and b.relative_amplitudes[0] == 1:
+            return self.get_template_amplitude(b.template_ids[0])
+        amplitudes = np.array(
+            [self.get_template_amplitude(template_id) for template_id in b.template_ids],
+            dtype=np.float64,
+        )
+        return float(np.sum(b.counts * b.relative_amplitudes * amplitudes) / np.sum(b.counts))
+
     def get_cluster_amplitude(self, cluster_id):
-        """Return the amplitude of the best template of a cluster."""
-        template_id = self.get_template_for_cluster(cluster_id)
-        return self.get_template_amplitude(template_id)
+        """Return the amplitude of a cluster's templates, averaged over the cluster's spikes.
+
+        Each template contributes the peak-to-peak amplitude of its waveform on its largest
+        channel, scaled by the mean amplitude of the cluster's spikes from this template
+        relative to all the template's spikes. A cluster that the sorter made has the
+        amplitude of its template. The amplitude of a cluster created by a split or a merge
+        follows the spikes it holds.
+
+        """
+        return self._get_cluster_template_amplitude(cluster_id)
 
     def _set_cluster_metrics(self):
-        """Add an amplitude column in the cluster view."""
+        """Add the amplitude and the sorter metric columns in the cluster view."""
         super()._set_cluster_metrics()
         self.cluster_metrics['amp'] = self.get_cluster_amplitude
+        # Sorter metric columns become cluster metrics instead of labels, so that clusters
+        # created by splits and merges get values computed from their own spikes rather than
+        # values copied from a parent cluster.
+        metadata = getattr(self.model, 'metadata', None) or {}
+        formulas = self._sorter_metric_formulas()
+        self._sorter_metrics = {name: metadata[name] for name in metadata if name in formulas}
+        self._sorter_metric_formula = {}
+        for name in self._sorter_metrics:
+
+            def metric(cluster_id, name=name):
+                return self._get_sorter_metric(name, cluster_id)
+
+            self.cluster_metrics[name] = metric
+
+    # Sorter metrics
+    # -------------------------------------------------------------------------
+
+    def _sorter_metric_formulas(self):
+        """Return the sorter metric columns that phy can recompute.
+
+        Map the name of a `cluster_<name>.tsv` column to the functions `cluster_id => value`
+        that may reproduce the sorter's values. Kilosort 4 and Kilosort 2.5 define `Amplitude`
+        differently, so it has two candidates.
+
+        """
+        return {
+            'ContamPct': (self._kilosort_contam_pct,),
+            'KSLabel': (self._kilosort_label,),
+            'Amplitude': (self._kilosort4_amplitude, self._kilosort2_amplitude),
+        }
+
+    def _is_sorter_cluster(self, cluster_id):
+        """Return whether a cluster holds exactly the spikes that the sorter assigned to it.
+
+        These are the clusters for which the sorter computed its metrics: all the spikes of a
+        template, under the template's id.
+
+        """
+        counts = self.get_template_counts(cluster_id)
+        totals = self._get_template_totals().counts
+        if not 0 <= cluster_id < min(len(counts), len(totals)):
+            return False
+        n_spikes = counts[cluster_id]
+        return bool(n_spikes > 0 and n_spikes == counts.sum() == totals[cluster_id])
+
+    def _get_sorter_metric(self, name, cluster_id):
+        """Return the value of a sorter metric for a cluster.
+
+        A cluster that the sorter made has the sorter's value. A cluster created by a split
+        or a merge has the value computed from its spikes, provided that phy reproduces the
+        sorter's values on the sorter's own clusters, and no value otherwise.
+
+        """
+        if self._is_sorter_cluster(cluster_id):
+            return self._sorter_metrics[name].get(cluster_id)
+        formula = self._get_sorter_metric_formula(name)
+        return formula(cluster_id) if formula is not None else None
+
+    def _get_sorter_metric_formula(self, name):
+        """Return the formula that reproduces a sorter metric, or None."""
+        if name not in self._sorter_metric_formula:
+            self._sorter_metric_formula[name] = self._find_sorter_metric_formula(name)
+        return self._sorter_metric_formula[name]
+
+    def _find_sorter_metric_formula(self, name):
+        """Find the formula that reproduces a sorter metric on a sample of the sorter's
+        clusters, or return None."""
+        values = self._sorter_metrics[name]
+        spikes_per_cluster = self.supervisor.clustering.spikes_per_cluster
+        cluster_ids = sorted(
+            cluster_id
+            for cluster_id, value in values.items()
+            if cluster_id in spikes_per_cluster
+            and _has_metric_value(value)
+            and self._is_sorter_cluster(cluster_id)
+        )
+        n_checks = self._n_sorter_metric_checks
+        if len(cluster_ids) > n_checks:
+            indices = np.unique(np.linspace(0, len(cluster_ids) - 1, n_checks).round())
+            cluster_ids = [cluster_ids[int(i)] for i in indices]
+        if cluster_ids:
+            for formula in self._sorter_metric_formulas()[name]:
+                n_agree = sum(
+                    _metric_values_agree(formula(cluster_id), values[cluster_id])
+                    for cluster_id in cluster_ids
+                )
+                if n_agree >= 0.9 * len(cluster_ids):
+                    logger.debug(
+                        'Compute `%s` of new clusters with %s(), which reproduces %d of %d '
+                        "values from the sorter's clusters.",
+                        name,
+                        formula.__name__,
+                        n_agree,
+                        len(cluster_ids),
+                    )
+                    return formula
+        logger.info(
+            'Clusters created by splits and merges have no `%s` value: phy cannot reproduce '
+            "the sorter's values of this metric.",
+            name,
+        )
+        return None
+
+    def _get_kilosort_refractoriness(self, cluster_id):
+        """Return Kilosort 4's refractoriness metrics `(R12, Q12)` of a cluster, or None."""
+        spike_ids = self.supervisor.clustering.spikes_per_cluster[cluster_id]
+        return kilosort_refractoriness(self.model.spike_times[spike_ids])
+
+    def _kilosort_contam_pct(self, cluster_id):
+        """Return Kilosort 4's `ContamPct` of a cluster: the rate of refractory period
+        violations, in percent of the rate expected without a refractory period."""
+        metrics = self._get_kilosort_refractoriness(cluster_id)
+        return 0.0 if metrics is None else _round_like_kilosort(100 * metrics[0])
+
+    def _kilosort_label(self, cluster_id):
+        """Return Kilosort 4's `KSLabel` of a cluster: `good` if it is refractory, else `mua`.
+
+        `kilosort_acg_threshold` is the threshold on the contamination rate.
+
+        """
+        metrics = self._get_kilosort_refractoriness(cluster_id)
+        if metrics is None:
+            return 'mua'
+        contamination, probability = metrics
+        refractory = contamination < self.kilosort_acg_threshold and probability < 0.2
+        return 'good' if refractory else 'mua'
+
+    def _kilosort4_amplitude(self, cluster_id):
+        """Return Kilosort 4's `Amplitude` of a cluster: the norm of its template, as saved in
+        `templates.npy`.
+
+        The template of a cluster created by a split or a merge is the average of its
+        templates, weighted by the number of its spikes from each, and scaled by their
+        relative amplitude.
+
+        """
+        templates = getattr(self.model, 'sparse_templates', None)
+        if templates is None:
+            return None
+        b = self._get_cluster_templates(cluster_id)
+        if not len(b.template_ids):
+            return None
+        weights = b.counts * b.relative_amplitudes / np.sum(b.counts)
+        data = np.asarray(templates.data[b.template_ids], dtype=np.float64)
+        if templates.cols is None:
+            template = np.tensordot(weights, data, axes=1)
+        else:
+            template = np.zeros((data.shape[1], self.model.n_channels))
+            cols = np.asarray(templates.cols[b.template_ids])
+            for weight, waveform, channel_ids in zip(weights, data, cols):
+                used = channel_ids >= 0
+                template[:, channel_ids[used]] += weight * waveform[:, used]
+        return _round_like_kilosort(np.linalg.norm(template))
+
+    def _kilosort2_amplitude(self, cluster_id):
+        """Return Kilosort 2.5's `Amplitude` of a cluster: the mean, over its spikes, of the
+        peak-to-peak amplitude of the spike's template times the spike's amplitude."""
+        b = self._get_cluster_templates(cluster_id)
+        if b.mean_amplitudes is None or not len(b.template_ids):
+            return None
+        template_amplitudes = np.array(
+            [self.get_template_amplitude(template_id) for template_id in b.template_ids],
+            dtype=np.float64,
+        )
+        amplitude = np.sum(b.counts * b.mean_amplitudes * template_amplitudes) / np.sum(b.counts)
+        return _round_like_kilosort(amplitude)
 
     def get_spike_template_amplitudes(self, spike_ids, **kwargs):
         """Return the spike template amplitudes as stored in `amplitudes.npy`."""
@@ -1412,6 +1697,9 @@ class BaseController:
     def _set_cluster_metrics(self):
         """Set the cluster metrics dictionary with some default metrics."""
         self.cluster_metrics = {}  # dictionary {name: function cluster_id => value}, for plugins
+        # Metrics read from `cluster_<name>.tsv` files written by the sorter, {name: values}.
+        # The controller serves them as cluster metrics rather than labels, and saves them.
+        self._sorter_metrics = {}
         self.cluster_metrics['ch'] = self.get_best_channel_label
         if getattr(self.model, 'channel_shanks', None) is not None:
             self.cluster_metrics['sh'] = self.get_channel_shank
@@ -1437,12 +1725,19 @@ class BaseController:
 
         merge_propositions = self._load_merge_propositions()
 
+        # Sorter metrics are cluster metrics, not labels that new clusters would copy.
+        cluster_labels = {
+            name: values
+            for name, values in self.model.metadata.items()
+            if name not in self._sorter_metrics
+        }
+
         # Create the Supervisor instance.
         supervisor = Supervisor(
             spike_clusters=self.model.spike_clusters,
             cluster_groups=cluster_groups,
             cluster_metrics=self.cluster_metrics,
-            cluster_labels=self.model.metadata,
+            cluster_labels=cluster_labels,
             similarity=self.similarity_functions[self.similarity],
             new_cluster_id=new_cluster_id,
             context=self.context,
@@ -1648,6 +1943,11 @@ class BaseController:
         # Save cluster metadata.
         for name, values in labels:
             self.model.save_metadata(name, values)
+        # Save the sorter metrics of the current clusters, including recomputed values.
+        cluster_ids = self.supervisor.clustering.cluster_ids
+        for name in self._sorter_metrics:
+            metric = self.cluster_metrics[name]
+            self.model.save_metadata(name, {c: metric(c) for c in cluster_ids})
         self._save_cluster_info()
 
     def on_save_proposition_reviews(self, sender, mapping):
