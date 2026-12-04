@@ -39,9 +39,9 @@ from phy.cluster.views import (
     TraceView,
     WaveformView,
 )
-from phy.cluster.views.waveform import WaveformSplitBox
+from phy.cluster.views.waveform import WaveformSplitBox, waveforms_pass_boxes
 from phy.gui import GUI
-from phy.gui.qt import Debouncer, create_app
+from phy.gui.qt import Debouncer, QProgressDialog, QPushButton, Qt, create_app
 from phy.gui.widgets import Barrier
 from phy.plot.tests import mouse_click
 
@@ -983,17 +983,205 @@ def test_waveform_box_split_follows_the_selection(qtbot, tempdir):
         supervisor.block()
         assert not waveform._can_edit_split_boxes()
 
-        # Without raw data, the split is refused and nothing changes. (Call the Supervisor
-        # directly: a refused split never completes its TaskLogger task, so block() would
-        # time out, as for a split with an empty lasso.)
+        # Without raw data, the split is refused and nothing changes. The refused split still
+        # completes its task, as the K shortcut needs.
         supervisor.select([0])
         supervisor.block()
         waveform.add_split_box(box)
         # Like a template model without raw data or stored waveforms.
         controller.model.get_waveforms = lambda spike_ids, channel_ids: None
-        assert supervisor.split() is None
+        supervisor.actions.split()
+        supervisor.block()
+        assert supervisor.task_logger.has_finished()
         np.testing.assert_array_equal(controller.model.spike_clusters, original_clusters)
         assert len(waveform.split_boxes) == 1
+    finally:
+        gui.close()
+        controller.close()
+
+
+def _channel_waveforms(spike_ids, channel_ids):
+    """Deterministic waveforms whose peak height depends on the spike and on the channel."""
+    spike_ids = np.asarray(spike_ids)[:, np.newaxis, np.newaxis]
+    channel_ids = np.asarray(channel_ids)[np.newaxis, np.newaxis, :]
+    t = np.arange(MyModel.n_samples_waveforms)[np.newaxis, :, np.newaxis]
+    bump = np.exp(-0.5 * ((t - 50) / 1.5) ** 2)
+    return 100.0 * ((spike_ids * (channel_ids + 3)) % 17) * bump + channel_ids
+
+
+def test_split_waveforms_load_only_the_box_channels(tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    try:
+        model = controller.model
+        model.get_waveforms = _channel_waveforms
+        controller.batch_size_split_waveforms = 50
+        cluster_spikes = np.flatnonzero(model.spike_clusters == 0)
+        displayed = list(controller.get_best_channels(0))
+        assert controller.raw_data_filter.current == 'high_pass'
+
+        everywhere = list(controller._get_split_waveforms(0))
+        # Only the channels of the boxes, in the displayed order...
+        batches = list(
+            controller._get_split_waveforms(0, channel_ids=[displayed[3], displayed[1]])
+        )
+        assert [len(batch.spike_ids) for batch in batches] == [
+            len(batch.spike_ids) for batch in everywhere
+        ]
+        for batch, full in zip(batches, everywhere):
+            assert list(batch.channel_ids) == [displayed[1], displayed[3]]
+            assert batch.n_spikes_total == full.n_spikes_total == len(cluster_spikes)
+            np.testing.assert_array_equal(batch.spike_ids, full.spike_ids)
+            # ...with exactly the filtered values of the displayed channels.
+            np.testing.assert_array_equal(batch.data, full.data[..., [1, 3]])
+
+        # Both sources load the channels of the boxes only.
+        model.spike_waveforms = Bunch(spike_ids=cluster_spikes[::2])
+        loaded = []
+
+        def get_waveforms(spike_ids, channel_ids):
+            loaded.append(list(channel_ids))
+            return _channel_waveforms(spike_ids, channel_ids)
+
+        def extract(traces, spike_samples, channel_ids, n_samples_waveforms=None):
+            loaded.append(list(channel_ids))
+            return np.zeros((len(spike_samples), n_samples_waveforms, len(channel_ids)))
+
+        model.get_waveforms = get_waveforms
+        with patch('phy.apps.base.extract_waveforms', side_effect=extract):
+            list(controller._get_split_waveforms(0, channel_ids=[displayed[2]]))
+        assert len(loaded) > 2
+        assert all(channels == [displayed[2]] for channels in loaded)
+
+        def channels_of(channel_ids):
+            return list(next(controller._get_split_waveforms(0, channel_ids)).channel_ids)
+
+        # A box on a channel that is no longer displayed gets the displayed channels, and
+        # the Waveform View rejects the split.
+        not_displayed = next(c for c in range(model.n_channels) if c not in displayed)
+        assert channels_of([displayed[0], not_displayed]) == displayed
+        # A filter that may combine channels, like a common average reference, needs the
+        # displayed channels.
+        controller.raw_data_filter.add_filter(
+            lambda arr, axis=0: arr - arr.mean(axis=-1, keepdims=True), name='car'
+        )
+        controller.raw_data_filter.set('car')
+        assert not controller.raw_data_filter.is_channel_independent()
+        assert channels_of([displayed[0]]) == displayed
+        controller.raw_data_filter.set('raw')
+        assert controller.raw_data_filter.is_channel_independent()
+        assert channels_of([displayed[0]]) == [displayed[0]]
+    finally:
+        controller.close()
+
+
+def _record_split_waveforms(controller):
+    """Record the channels the box split asks for. Call before creating the GUI."""
+    requests = []
+    get_split_waveforms = controller._get_split_waveforms
+
+    def split_waveforms(cluster_id, channel_ids=None):
+        requests.append(channel_ids)
+        return get_split_waveforms(cluster_id, channel_ids=channel_ids)
+
+    controller._get_split_waveforms = split_waveforms
+    return requests
+
+
+def test_waveform_box_split_loads_only_the_box_channels(qtbot, tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    controller.n_spikes_waveforms = 8
+    controller.batch_size_split_waveforms = 50
+    controller.model.get_waveforms = _channel_waveforms
+    requests = _record_split_waveforms(controller)
+    supervisor = controller.supervisor
+    cluster_spikes = np.flatnonzero(controller.model.spike_clusters == 0)
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor.select([0])
+        supervisor.block()
+        waveform = gui.list_views(WaveformView)[0]
+        bunch = waveform._displayed_bunchs[0]
+        channel_id = bunch.channel_ids[2]
+        box = WaveformSplitBox(channel_id, -0.05, 0.05, 700.0, 5000.0)
+        waveform.add_split_box(box)
+
+        # The spikes that the boxes select on every displayed channel.
+        everywhere = list(controller._get_split_waveforms(0))
+        requests.clear()
+        expected = np.concatenate(
+            [b.spike_ids[waveforms_pass_boxes(b.data, b.channel_ids, [box])] for b in everywhere]
+        )
+        assert 0 < len(expected) < len(cluster_spikes)
+        n_channels = len(bunch.channel_ids)
+        colors = np.broadcast_to(bunch.color, (len(bunch.spike_ids) * n_channels, 4))
+        previewed = np.all(colors[::n_channels] == waveform.split_preview_color, axis=1)
+        np.testing.assert_array_equal(previewed, np.isin(bunch.spike_ids, expected))
+
+        supervisor.actions.split()
+        supervisor.block()
+        assert requests == [[channel_id]]
+        after_split = controller.model.spike_clusters
+        remaining = np.setdiff1d(cluster_spikes, expected)
+        assert len(np.unique(after_split[expected])) == 1
+        assert len(np.unique(after_split[remaining])) == 1
+        assert after_split[expected][0] != after_split[remaining][0]
+    finally:
+        gui.close()
+        controller.close()
+
+
+def test_waveform_box_split_can_be_cancelled(qtbot, tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    controller.n_spikes_waveforms = 8
+    controller.batch_size_split_waveforms = 50
+    controller.model.get_waveforms = _parity_waveforms
+    supervisor = controller.supervisor
+    original_clusters = controller.model.spike_clusters.copy()
+    cluster_spikes = np.flatnonzero(original_clusters == 0)
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor.select([0])
+        supervisor.block()
+        waveform = gui.list_views(WaveformView)[0]
+        # Show the progress from the first batch.
+        waveform.split_progress_delay = 0
+        channel_id = waveform._displayed_bunchs[0].channel_ids[0]
+        box = WaveformSplitBox(channel_id, -0.05, 0.05, 300.0, 5000.0)
+        waveform.add_split_box(box)
+
+        # The user clicks Cancel in the progress dialog while the waveforms load.
+        cancelled = []
+
+        def get_waveforms(spike_ids, channel_ids):
+            dialog = gui.findChild(QProgressDialog)
+            if dialog is not None and dialog.isVisible() and not cancelled:
+                assert dialog.windowModality() == Qt.WindowModal
+                assert dialog.maximum() == len(cluster_spikes)
+                cancelled.append(dialog.value())
+                qtbot.mouseClick(dialog.findChild(QPushButton), Qt.LeftButton)
+            return _parity_waveforms(spike_ids, channel_ids)
+
+        controller.model.get_waveforms = get_waveforms
+        assert supervisor.split() is None
+        assert cancelled == [50]
+        np.testing.assert_array_equal(controller.model.spike_clusters, original_clusters)
+        assert waveform.split_boxes == (box,)
+        assert 'cancelled' in waveform.dock.status
+        qtbot.waitUntil(lambda: not gui.findChildren(QProgressDialog))
+
+        # The boxes can still be committed.
+        controller.model.get_waveforms = _parity_waveforms
+        supervisor.actions.split()
+        supervisor.block()
+        after_split = controller.model.spike_clusters
+        expected = cluster_spikes[cluster_spikes % 2 == 0]
+        assert len(np.unique(after_split[expected])) == 1
+        assert not np.any(after_split[cluster_spikes] == 0)
+        assert not waveform.split_boxes
     finally:
         gui.close()
         controller.close()

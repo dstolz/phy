@@ -96,6 +96,7 @@ from PyQt5.QtWidgets import (  # noqa
     QMenuBar,
     QInputDialog,
     QOpenGLWidget,
+    QProgressDialog,
     QStyle,
     QTableView,
     QTableWidget,

@@ -4,13 +4,16 @@
 # Imports
 # ------------------------------------------------------------------------------
 
+from unittest.mock import patch
+
 import numpy as np
 from numpy.testing import assert_allclose as ac
 from phylib.io.mock import artificial_waveforms
 from phylib.utils import Bunch, connect, emit, unconnect
 from phylib.utils.geometry import staggered_positions
+from pytest import raises
 
-from phy.gui.qt import Qt
+from phy.gui.qt import QApplication, QProgressDialog, QPushButton, Qt
 from phy.plot.tests import key_press, key_release, mouse_click, mouse_drag
 
 from ..waveform import (
@@ -569,6 +572,187 @@ def test_waveform_view_box_split_tests_every_spike(qtbot, gui):
     assert not v.split_boxes
     assert v.split_box_visual._hidden
     _stop_and_close(qtbot, v)
+
+
+CLUSTER_SPIKES = np.arange(100, 110)
+
+
+def _cluster_waveforms():
+    """The waveforms of every spike of the cluster shown by `_box_view()`: the peaks of
+    `test_waveform_view_box_split_tests_every_spike()` on channel 0, and a peak of 50 on
+    channel 2 for even spikes."""
+    data = _peak_waveforms([10, 20, 30, 40, 30, 10, 10, 10, 10, 31])
+    data[::2, PEAK, 2] = 50
+    return data
+
+
+def _dock_status(v):
+    """The full status message of a view, which the dock shortens."""
+    return v.dock._status.toolTip()
+
+
+def test_waveform_view_box_split_asks_only_for_the_box_channels(qtbot, gui):
+    data = _cluster_waveforms()
+    requested = []
+
+    def split_waveforms(cluster_id, channel_ids=None):
+        requested.append(channel_ids)
+        channel_ids = np.asarray(channel_ids)
+        return [
+            Bunch(spike_ids=CLUSTER_SPIKES, data=data[..., channel_ids], channel_ids=channel_ids)
+        ]
+
+    def split_waveforms_on_displayed_channels(cluster_id):
+        # A function written before `channel_ids` existed returns every displayed channel.
+        return [Bunch(spike_ids=CLUSTER_SPIKES, data=data, channel_ids=np.arange(3))]
+
+    def split_waveforms_without_channel_1(cluster_id, channel_ids=None):
+        requested.append(channel_ids)
+        return [Bunch(spike_ids=CLUSTER_SPIKES, data=data[..., [0]], channel_ids=np.array([0]))]
+
+    boxes = [
+        _box(0.0, 0.0, 25, 35),
+        _box(-0.1, 0.1, 40, 60, channel_id=2),
+        _box(-0.2, 0.2, 25, 50),
+    ]
+    v = _box_view(qtbot, gui, split_waveforms=split_waveforms)
+    # The view stays connected to `request_split` until it is closed.
+    try:
+        for box in boxes:
+            v.add_split_box(box)
+        np.testing.assert_array_equal(v.on_request_split(), [102, 104])
+        assert requested == [[0, 2]]
+        assert not v.split_boxes
+
+        v._split_waveforms = split_waveforms_on_displayed_channels
+        for box in boxes:
+            v.add_split_box(box)
+        np.testing.assert_array_equal(v.on_request_split(), [102, 104])
+
+        # A box on a channel left out of the batches, no longer displayed, is rejected.
+        v._split_waveforms = split_waveforms_without_channel_1
+        v.add_split_box(boxes[0])
+        v.add_split_box(_box(-1, 1, -100, 100, channel_id=1))
+        assert not len(v.on_request_split())
+        assert requested[-1] == [0, 1]
+        assert len(v.split_boxes) == 2
+        assert 'no longer displayed' in _dock_status(v)
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_box_split_progress_dialog(qtbot, gui):
+    data = _cluster_waveforms()
+    ending = [None]
+    seen = []
+
+    def split_waveforms(cluster_id, channel_ids=None):
+        # Five batches; something happens while the third one loads.
+        for i in range(0, 10, 2):
+            batch = Bunch(
+                spike_ids=CLUSTER_SPIKES[i : i + 2],
+                data=data[i : i + 2],
+                channel_ids=np.arange(3),
+                n_spikes_total=10,
+            )
+            if i == 4:
+                dialog = gui.findChild(QProgressDialog)
+                seen.append(dialog)
+                assert dialog.isVisible()
+                assert dialog.windowModality() == Qt.WindowModal
+                assert (dialog.value(), dialog.maximum()) == (4, 10)
+                assert dialog.labelText() == 'Testing the waveforms of cluster 0: 4 of 10 spikes'
+                assert QApplication.overrideCursor().shape() == Qt.ArrowCursor
+                if ending[0] == 'cancel':
+                    qtbot.mouseClick(dialog.findChild(QPushButton), Qt.LeftButton)
+                elif ending[0] == 'error':
+                    raise RuntimeError('The raw data cannot be read.')
+                elif ending[0] == 'reject':
+                    batch.data = None
+                elif ending[0] == 'change':
+                    # Like a clustering change processed while the dialog is shown.
+                    v.on_cluster(Bunch())
+            yield batch
+
+    v = _box_view(qtbot, gui, split_waveforms=split_waveforms)
+    # Show the progress from the first batch.
+    v.split_progress_delay = 0
+    box = _box(0.0, 0.0, 25, 35)
+
+    def split(how):
+        ending[0] = how
+        if not v.split_boxes:
+            v.add_split_box(box)
+        try:
+            return v.on_request_split()
+        finally:
+            # The dialog is closed and deleted however the load ends.
+            assert not seen[-1].isVisible()
+            assert QApplication.overrideCursor() is None
+            qtbot.waitUntil(lambda: not gui.findChildren(QProgressDialog))
+
+    try:
+        # The user cancels: nothing is split, and the boxes stay in place.
+        assert not len(split('cancel'))
+        assert v.split_boxes == (box,)
+        assert _dock_status(v) == 'Waveform box split cancelled: cluster 0 is unchanged.'
+
+        assert not len(split('reject'))
+        assert v.split_boxes == (box,)
+        assert 'could not be loaded' in _dock_status(v)
+
+        with raises(RuntimeError):
+            split('error')
+        assert v.split_boxes == (box,)
+
+        assert not len(split('change'))
+        assert 'changed while the waveforms were loading' in _dock_status(v)
+
+        np.testing.assert_array_equal(split(None), [102, 104, 109])
+        assert not v.split_boxes
+        assert len(seen) == 5
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_box_split_small_loads_show_no_dialog(qtbot, gui):
+    data = _cluster_waveforms()
+
+    def split_waveforms(cluster_id, channel_ids=None):
+        return [Bunch(spike_ids=CLUSTER_SPIKES, data=data, channel_ids=np.arange(3))]
+
+    # A load shorter than `split_progress_delay` shows no dialog.
+    v = _box_view(qtbot, gui, split_waveforms=split_waveforms)
+    try:
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        with patch('phy.cluster.views.waveform.QProgressDialog') as dialog:
+            np.testing.assert_array_equal(v.on_request_split(), [102, 104, 109])
+        assert not dialog.called
+    finally:
+        _stop_and_close(qtbot, v)
+
+    # Without a GUI, there is no dialog, however long the load.
+    v = WaveformView(
+        waveforms=lambda cluster_id: Bunch(
+            data=_peak_waveforms([10, 20, 30, 40]),
+            spike_ids=CLUSTER_SPIKES[:4],
+            channel_ids=np.arange(3),
+            channel_positions=staggered_positions(3),
+        ),
+        sample_rate=10000.0,
+        split_waveforms=split_waveforms,
+    )
+    try:
+        v.split_progress_delay = 0
+        with qtbot.waitExposed(v.canvas):
+            v.show()
+        v.on_select(cluster_ids=[0])
+        v.add_split_box(_box(0.0, 0.0, 25, 35))
+        with patch('phy.cluster.views.waveform.QProgressDialog') as dialog:
+            np.testing.assert_array_equal(v.on_request_split(), [102, 104, 109])
+        assert not dialog.called
+    finally:
+        _stop_and_close(qtbot, v)
 
 
 def test_waveform_view_split_boxes_belong_to_one_cluster(qtbot, gui):

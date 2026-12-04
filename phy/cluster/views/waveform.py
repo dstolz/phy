@@ -5,15 +5,18 @@
 # Imports
 # -----------------------------------------------------------------------------
 
+import inspect
 import logging
 from collections import defaultdict
 from dataclasses import dataclass
+from timeit import default_timer
 
 import numpy as np
 from phylib.io.array import _flatten, _index_of
 from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.cluster._utils import RotatingProperty
+from phy.gui.qt import QApplication, QProgressDialog, Qt
 from phy.plot import get_linear_x
 from phy.plot.transform import NDC, Range
 from phy.plot.visuals import (  # noqa
@@ -141,6 +144,75 @@ def waveforms_pass_boxes(data, channel_ids, boxes):
     return passed
 
 
+def _accepts_channel_ids(split_waveforms):
+    """Return whether a `split_waveforms` function has a `channel_ids` parameter."""
+    try:
+        return 'channel_ids' in inspect.signature(split_waveforms).parameters
+    except (TypeError, ValueError):  # pragma: no cover
+        return False
+
+
+class _SplitProgress:
+    """Progress and cancellation of a box split that loads the waveforms of a whole cluster.
+
+    The waveforms are loaded on the GUI thread, because the split needs the selected spikes
+    as the return value of the synchronous `request_split` event. Nothing is shown for short
+    loads, nor without a parent window. Once a load has lasted `delay` seconds, a window-modal
+    progress dialog with a Cancel button appears, and Qt events are processed after every
+    batch. The dialog blocks input to the parent window meanwhile, so that no other action
+    can start during the split.
+
+    """
+
+    def __init__(self, parent, title, delay):
+        self.parent = parent
+        self.title = title
+        self.delay = delay
+        self.dialog = None
+        self._start = default_timer()
+
+    def update(self, text, n_done, n_total=None):
+        """Show the progress after a batch. Return False if the user has cancelled."""
+        if self.dialog is None:
+            if self.parent is None or default_timer() - self._start < self.delay:
+                return True
+            self.dialog = self._create_dialog()
+        # After a cancellation, setting a value would show the dialog again.
+        if self.dialog.wasCanceled():
+            return False
+        self.dialog.setLabelText(text)
+        if n_total:
+            self.dialog.setRange(0, int(n_total))
+            self.dialog.setValue(int(min(n_done, n_total)))
+        else:
+            # A busy indicator.
+            self.dialog.setRange(0, 0)
+        QApplication.processEvents()
+        return not self.dialog.wasCanceled()
+
+    def _create_dialog(self):
+        dialog = QProgressDialog(self.parent)
+        dialog.setWindowTitle(self.title)
+        dialog.setWindowModality(Qt.WindowModal)
+        # Reaching the maximum must neither hide the dialog nor clear a cancellation.
+        dialog.setAutoReset(False)
+        dialog.setAutoClose(False)
+        dialog.setMinimumDuration(0)
+        dialog.show()
+        # A curation action may have set a busy cursor: Cancel must look clickable.
+        QApplication.setOverrideCursor(Qt.ArrowCursor)
+        return dialog
+
+    def close(self):
+        """Hide and delete the dialog, if it was shown."""
+        if self.dialog is None:
+            return
+        QApplication.restoreOverrideCursor()
+        self.dialog.hide()
+        self.dialog.deleteLater()
+        self.dialog = None
+
+
 # -----------------------------------------------------------------------------
 # Waveform view
 # -----------------------------------------------------------------------------
@@ -210,7 +282,12 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         Maps a cluster id to an iterable of Bunch instances with attributes `spike_ids`,
         `data` and `channel_ids`, together covering **every** spike of the cluster and
         preprocessed exactly like the displayed `waveforms`, or to `None` when they are not
-        available. Splitting with boxes is disabled without this function.
+        available. Splitting with boxes is disabled without this function. If the function
+        has a `channel_ids` parameter, it is called with the keyword argument `channel_ids`,
+        the channels of the boxes, and the batches may then have only these channels. A
+        batch's `channel_ids` must be among the cluster's displayed channels: a box on a
+        channel missing from them rejects the split. A batch may also have `n_spikes_total`,
+        the number of spikes in all batches, to show the progress of long loads.
     split_is_eligible : function
         Optional function returning whether box splitting is currently allowed, in addition
         to the view's own requirement of exactly one displayed cluster.
@@ -234,6 +311,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     split_box_min_drag = 3
     tick_size = 5.0
     cluster_ids = ()
+    # Seconds after which a box split still loading waveforms shows a progress dialog.
+    split_progress_delay = 1.0
 
     default_shortcuts = {
         'toggle_waveform_overlap': 'o',
@@ -1099,7 +1178,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         """Return the spikes of the selected cluster whose waveforms pass through every box.
 
         Every spike of the cluster is tested, not only the displayed ones. A selection with
-        no spike or with the whole cluster is rejected and the boxes stay in place.
+        no spike or with the whole cluster is rejected and the boxes stay in place, as when
+        the user cancels a long load in its progress dialog.
 
         """
         empty = np.array([], dtype=np.int64)
@@ -1122,34 +1202,18 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             self._show_split_status('Waveform box splitting is not available in this view.')
             return empty
         cluster_id = self.cluster_ids[0]
-        batches = self._split_waveforms(cluster_id)
+        boxes = tuple(self.split_boxes)
+        batches = self._get_split_batches(cluster_id, boxes)
         if batches is None:
             self._show_split_status(
                 'Waveform box split rejected: the waveforms of every spike in the cluster are '
                 'needed, and the raw data is not available.'
             )
             return empty
-        boxes = tuple(self.split_boxes)
-        all_ids, selected = [], []
-        for batch in batches:
-            spike_ids = np.asarray(batch.spike_ids, dtype=np.int64)
-            if batch.data is None or len(batch.data) != len(spike_ids):
-                self._show_split_status(
-                    'Waveform box split rejected: the waveforms of some spikes could not be '
-                    'loaded. Is the raw data available?'
-                )
-                return empty
-            box_channels = {int(box.channel_id) for box in boxes}
-            if not box_channels.issubset(int(c) for c in batch.channel_ids):
-                self._show_split_status(
-                    'Waveform box split rejected: a box is on a channel that is no longer '
-                    'displayed for this cluster.'
-                )
-                return empty
-            all_ids.append(spike_ids)
-            selected.append(spike_ids[waveforms_pass_boxes(batch.data, batch.channel_ids, boxes)])
-        n_spikes = len(np.unique(np.concatenate(all_ids))) if all_ids else 0
-        out = np.unique(np.concatenate(selected)) if selected else empty
+        tested = self._select_split_spikes(cluster_id, boxes, batches)
+        if tested is None:
+            return empty
+        out, n_spikes = tested
         if not len(out):
             self._show_split_status(
                 'Waveform box split rejected: no spike passes through every box.'
@@ -1170,6 +1234,71 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         )
         self.clear_waveform_split_boxes()
         return out.astype(np.int64, copy=False)
+
+    def _get_split_batches(self, cluster_id, boxes):
+        """Return the waveforms of every spike of a cluster, in batches, on the channels of the
+        boxes if the `split_waveforms` function accepts them."""
+        if _accepts_channel_ids(self._split_waveforms):
+            channel_ids = sorted({int(box.channel_id) for box in boxes})
+            return self._split_waveforms(cluster_id, channel_ids=channel_ids)
+        return self._split_waveforms(cluster_id)
+
+    def _select_split_spikes(self, cluster_id, boxes, batches):
+        """Test the waveforms of every spike of a cluster against the boxes, batch by batch.
+
+        Return the passing spikes and the number of tested spikes, or None, after showing the
+        reason in the status bar, when the split is rejected or cancelled.
+
+        """
+        box_channels = {int(box.channel_id) for box in boxes}
+        progress = _SplitProgress(self.gui, 'Waveform box split', self.split_progress_delay)
+        all_ids, selected = [], []
+        n_tested = 0
+        try:
+            for batch in batches:
+                spike_ids = np.asarray(batch.spike_ids, dtype=np.int64)
+                if batch.data is None or len(batch.data) != len(spike_ids):
+                    self._show_split_status(
+                        'Waveform box split rejected: the waveforms of some spikes could not be '
+                        'loaded. Is the raw data available?'
+                    )
+                    return None
+                if not box_channels.issubset(int(c) for c in batch.channel_ids):
+                    self._show_split_status(
+                        'Waveform box split rejected: a box is on a channel that is no longer '
+                        'displayed for this cluster.'
+                    )
+                    return None
+                all_ids.append(spike_ids)
+                passed = waveforms_pass_boxes(batch.data, batch.channel_ids, boxes)
+                selected.append(spike_ids[passed])
+                n_tested += len(spike_ids)
+                n_total = getattr(batch, 'n_spikes_total', None)
+                text = f'Testing the waveforms of cluster {cluster_id}: {n_tested:,}'
+                text += f' of {n_total:,} spikes' if n_total else ' spikes'
+                if not progress.update(text, n_tested, n_total):
+                    self._show_split_status(
+                        f'Waveform box split cancelled: cluster {cluster_id} is unchanged.'
+                    )
+                    return None
+        finally:
+            progress.close()
+        if (
+            self._closed
+            or self.split_boxes != boxes
+            or list(self.cluster_ids or ()) != [cluster_id]
+        ):
+            # Qt events processed while the progress dialog was shown changed the boxes, the
+            # selection or the clustering (which clears the boxes).
+            self._show_split_status(
+                'Waveform box split cancelled: the boxes or the selection changed while the '
+                'waveforms were loading.'
+            )
+            return None
+        empty = np.array([], dtype=np.int64)
+        n_spikes = len(np.unique(np.concatenate(all_ids))) if all_ids else 0
+        out = np.unique(np.concatenate(selected)) if selected else empty
+        return out, n_spikes
 
     @property
     def waveforms_type(self):

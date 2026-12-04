@@ -303,6 +303,9 @@ class RawDataFilter(RotatingProperty):
     def __init__(self):
         super().__init__()
         self.add('raw', lambda x, axis=None: x)
+        # Filters known to filter every channel on its own, along the filtered axis. A filter
+        # added later, by a plugin, may combine channels.
+        self._channel_independent = {self.get('raw')}
 
     def add_default_filter(self, sample_rate):
         b, a = butter(3, 150.0 / sample_rate * 2.0, 'high')
@@ -315,7 +318,14 @@ class RawDataFilter(RotatingProperty):
             arr = np.flip(arr, axis=axis)
             return arr
 
+        self._channel_independent.add(self.get('high_pass'))
         self.set('high_pass')
+
+    def is_channel_independent(self, name=None):
+        """Return whether a filter, by default the current one, is known to filter every
+        channel on its own, so that filtering some channels gives the same values on them as
+        filtering more channels."""
+        return self.get(name) in self._channel_independent
 
     def add_filter(self, fun=None, name=None):
         """Add a raw data filter."""
@@ -414,20 +424,42 @@ class WaveformMixin:
         data = data - np.median(data, axis=1)[:, np.newaxis, :]
         return self.raw_data_filter.apply(data, axis=1)
 
-    def _get_split_waveforms(self, cluster_id):
+    def _get_split_channels(self, cluster_id, channel_ids=None):
+        """Return the channels on which to load the waveforms of a box split.
+
+        These are the cluster's displayed channels, or only those that the boxes are on
+        (`channel_ids`) when the current raw data filter filters every channel on its own:
+        the waveforms on these channels are then the same, and faster to load and filter.
+        With a box on a channel that is no longer displayed, these are the displayed
+        channels, and the Waveform View rejects the split.
+
+        """
+        displayed = self.get_best_channels(cluster_id)
+        if channel_ids is None or not self.raw_data_filter.is_channel_independent():
+            return displayed
+        displayed_array = np.asarray(displayed)
+        box_channels = np.unique(np.asarray(channel_ids, dtype=np.int64))
+        if not len(box_channels) or not np.isin(box_channels, displayed_array).all():
+            return displayed
+        # Keep the displayed order.
+        return displayed_array[np.isin(displayed_array, box_channels)]
+
+    def _get_split_waveforms(self, cluster_id, channel_ids=None):
         """Return the waveforms of every spike in a cluster, in batches, for a box split.
 
-        Waveforms use the cluster's displayed channels and the Waveform View preprocessing.
+        Waveforms use the Waveform View preprocessing, on the cluster's displayed channels, or
+        on the channels of the boxes only when given (see `_get_split_channels()`).
         Spikes in a stored waveform subset are loaded from it, as in the Waveform View, and
         the others from the raw data. Return None if spikes outside a stored subset have no
         waveform because the raw data is missing. A batch's `data` is None when the model
-        cannot load its waveforms.
+        cannot load its waveforms. Every batch has `n_spikes_total`, the number of spikes in
+        all batches, for the progress of long loads.
 
         """
         spike_ids = np.asarray(
             self.supervisor.clustering.spikes_per_cluster.get(cluster_id, ()), dtype=np.int64
         )
-        channel_ids = self.get_best_channels(cluster_id)
+        channel_ids = self._get_split_channels(cluster_id, channel_ids)
         stored = getattr(self.model, 'spike_waveforms', None)
         stored_mask = (
             np.isin(spike_ids, stored.spike_ids)
@@ -468,10 +500,14 @@ class WaveformMixin:
                             spike_ids=group,
                             data=self._preprocess_waveforms(load(group, from_stored)),
                             channel_ids=channel_ids,
+                            n_spikes_total=len(spike_ids),
                         )
 
         logger.debug(
-            'Load %d waveforms of cluster %s for a box split.', len(spike_ids), cluster_id
+            'Load %d waveforms of cluster %s on %d channels for a box split.',
+            len(spike_ids),
+            cluster_id,
+            len(channel_ids),
         )
         return batches()
 

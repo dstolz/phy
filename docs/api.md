@@ -12178,7 +12178,12 @@ split action (`K`) moves those spikes to a new cluster.
     Maps a cluster id to an iterable of Bunch instances with attributes `spike_ids`,
     `data` and `channel_ids`, together covering **every** spike of the cluster and
     preprocessed exactly like the displayed `waveforms`, or to `None` when they are not
-    available. Splitting with boxes is disabled without this function.
+    available. Splitting with boxes is disabled without this function. If the function
+    has a `channel_ids` parameter, it is called with the keyword argument `channel_ids`,
+    the channels of the boxes, and the batches may then have only these channels. A
+    batch's `channel_ids` must be among the cluster's displayed channels: a box on a
+    channel missing from them rejects the split. A batch may also have `n_spikes_total`,
+    the number of spikes in all batches, to show the progress of long loads.
 
 * `split_is_eligible : function`
     Optional function returning whether box splitting is currently allowed, in addition
@@ -12380,7 +12385,8 @@ Change the scaling with the wheel.
 Return the spikes of the selected cluster whose waveforms pass through every box.
 
 Every spike of the cluster is tested, not only the displayed ones. A selection with
-no spike or with the whole cluster is rejected and the boxes stay in place.
+no spike or with the whole cluster is rejected and the boxes stay in place, as when
+the user cancels a long load in its progress dialog.
 
 ---
 

@@ -225,11 +225,18 @@ displayed waveforms pass.
 
 Press `K` to split the selected spikes into a new cluster; the remaining spikes
 go to another new cluster, as with any split. The split tests every spike in the
-cluster, not only the displayed waveforms: their waveforms are loaded on the
-displayed channels with the same median subtraction and filter as the view. This
-can take a few seconds for large clusters, and it needs the raw data for spikes
-outside a stored waveform subset (`phy extract-waveforms`). Boxes that select no
-spike or every spike are left in place and cannot be committed.
+cluster, not only the displayed waveforms: their waveforms are loaded with the
+same median subtraction and filter as the view, so that the displayed waveforms
+are split exactly as previewed. Only the channels with a box are loaded and
+filtered; with a raw data filter added by a plugin, which might combine
+channels, all the displayed channels are. The split needs the raw data for
+spikes outside a stored waveform subset (`phy extract-waveforms`). Boxes that
+select no spike or every spike are left in place and cannot be committed.
+
+Splitting a large cluster can still take a while. When it lasts more than a
+second, a progress dialog shows how many spikes have been tested, and the rest
+of the window waits for it. **Cancel** stops the split: the cluster is unchanged
+and the boxes stay in place.
 
 Boxes are transient. They are cleared when you select another cluster, after a
 split or any other clustering change (including undo and redo), and when you
