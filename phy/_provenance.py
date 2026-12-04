@@ -15,8 +15,9 @@ logger = logging.getLogger(__name__)
 def _git_info(package_file):
     """Identify the checkout containing this package, never the caller's checkout."""
     root = Path(package_file).resolve().parent.parent
+    unknown = {'commit': None, 'dirty': None, 'committed_at': None}
     if not (root / '.git').exists():
-        return {'commit': None, 'dirty': None}
+        return unknown
 
     def git(*args):
         return (
@@ -30,21 +31,38 @@ def _git_info(package_file):
     try:
         # A package installed inside another repository is not that repository's source.
         if Path(git('rev-parse', '--show-toplevel')).resolve() != root:
-            return {'commit': None, 'dirty': None}
+            return unknown
         git('ls-files', '--error-unmatch', str(Path(package_file).resolve().relative_to(root)))
         return {
             'commit': git('rev-parse', 'HEAD'),
             'dirty': bool(git('status', '--porcelain', '--untracked-files=no')),
+            # Committer date, ISO 8601 with the committer's UTC offset.
+            'committed_at': git('show', '-s', '--format=%cI', 'HEAD'),
         }
     except (OSError, subprocess.SubprocessError):
-        return {'commit': None, 'dirty': None}
+        return unknown
 
 
-def _git_version(package_file):
-    info = _git_info(package_file)
+def _git_version(package_file, info=None):
+    info = info or _git_info(package_file)
     if info['commit'] is None:
         return ''
     return '+git.' + info['commit'][:8] + ('.dirty' if info['dirty'] else '')
+
+
+def _build_label(version, info):
+    """Version, commit and commit date for the window title.
+
+    Example: `phy 2.2.0.dev0 (ec961bde, 2026-12-03 14:22, uncommitted changes)`.
+    """
+    if info['commit'] is None:
+        return f'phy {version}'
+    details = [info['commit'][:8]]
+    if info.get('committed_at'):
+        details.append(datetime.fromisoformat(info['committed_at']).strftime('%Y-%m-%d %H:%M'))
+    if info['dirty']:
+        details.append('uncommitted changes')
+    return f'phy {version} ({", ".join(details)})'
 
 
 def _software_info():

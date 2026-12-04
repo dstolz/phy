@@ -88,6 +88,11 @@ def test_gui_1(tempdir, qtbot):
     qtbot.addWidget(gui)
 
     assert gui.name == 'GUI'
+    # The title names the phy build: version, and in a checkout its commit and commit date.
+    from phy import __build_label__, __version__
+
+    assert __build_label__.startswith(f'phy {__version__}')
+    assert gui.windowTitle() == f'GUI - {__build_label__}'
 
     # Increase coverage.
     @connect(sender=gui)

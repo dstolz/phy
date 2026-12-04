@@ -19,6 +19,9 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- The GUI title bar names the phy build: its version and, when phy runs from a
+  Git checkout, the commit, the commit's date and time, and whether the
+  checkout has uncommitted changes.
 - Reclustering example actions for the Template GUI, using ISO-SPLIT or a
   Gaussian mixture on existing PC features.
 - Install the legacy Kwik GUI dependencies with the optional `phy[kwik]`

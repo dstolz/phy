@@ -8,6 +8,7 @@ from datetime import datetime
 from phy._provenance import (
     _add_log_file,
     _append_curation_save,
+    _build_label,
     _git_info,
     _git_version,
     _new_session,
@@ -29,15 +30,19 @@ def test_checkout_identity_and_worktree(tmp_path, monkeypatch):
     git('commit', '-qm', 'Initial package')
     revision = git('rev-parse', 'HEAD')
     monkeypatch.chdir(tmp_path.parent)
-    assert _git_info(source) == {'commit': revision, 'dirty': False}
+    committed_at = git('show', '-s', '--format=%cI', 'HEAD')
+    assert _git_info(source) == {'commit': revision, 'dirty': False, 'committed_at': committed_at}
     assert _git_version(source) == '+git.' + revision[:8]
+    stamp = datetime.fromisoformat(committed_at).strftime('%Y-%m-%d %H:%M')
+    assert _build_label('1.0', _git_info(source)) == f'phy 1.0 ({revision[:8]}, {stamp})'
 
     # Wheels installed under somebody else's checkout must not inherit its revision.
     wheel_source = tmp_path / 'site-packages' / 'phy' / '__init__.py'
     wheel_source.parent.mkdir(parents=True)
     wheel_source.write_text('version = 1\n')
-    assert _git_info(wheel_source) == {'commit': None, 'dirty': None}
+    assert _git_info(wheel_source) == {'commit': None, 'dirty': None, 'committed_at': None}
     assert _git_version(wheel_source) == ''
+    assert _build_label('1.0', _git_info(wheel_source)) == 'phy 1.0'
 
     worktree = tmp_path / 'worktree'
     git('worktree', 'add', '--detach', str(worktree), 'HEAD')
@@ -46,6 +51,7 @@ def test_checkout_identity_and_worktree(tmp_path, monkeypatch):
 
     source.write_text('version = 2\n')
     assert _git_version(source).endswith('.dirty')
+    assert _build_label('1.0', _git_info(source)).endswith(', uncommitted changes)')
 
     # Source archives remain usable when Git is unavailable.
     monkeypatch.setenv('PATH', '')

@@ -674,7 +674,9 @@ class GUI(QMainWindow):
         """Set the GUI name."""
         if name is None:
             name = self.__class__.__name__
-        self._window_title = name if not subtitle else f'{name} - {subtitle}'
+        from phy import __build_label__
+
+        self._window_title = ' - '.join(filter(None, (name, subtitle, __build_label__)))
         self._set_dirty(False)
         self.setObjectName(name)
         # Set the name in the GUI.
