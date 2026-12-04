@@ -1125,6 +1125,33 @@ def test_table_sort_keeps_previous_keys_as_tie_breakers(qtbot, shank_table):
     _assert(table.get_ids, [6, 0, 5, 3, 2, 4, 8, 1])
 
 
+def test_table_updates_keep_the_order_of_tied_rows(qtbot, shank_table):
+    """Merges and splits must not reorder the rows that tie on every sort key."""
+    table = shank_table
+    table.set_sort_keys([('id', 'desc')])
+    table.set_sort_keys([('count', 'asc')])
+    # Rows that tie on their count keep the order of the previous sort.
+    _assert(table.get_ids, [6, 3, 1, 5, 4, 2, 0])
+
+    # A merge: the new row takes the place of the first removed row among its ties.
+    table.add_remove([{'id': 7, 'count': 1, 'shank': 0}], [3, 1])
+    _assert(table.get_ids, [6, 7, 5, 4, 2, 0])
+    # A split.
+    table.add_remove([{'id': 8, 'count': 2, 'shank': 0}, {'id': 9, 'count': 2, 'shank': 1}], [4])
+    _assert(table.get_ids, [6, 7, 5, 8, 9, 2, 0])
+    table.remove([5])
+    _assert(table.get_ids, [6, 7, 8, 9, 2, 0])
+    table.add({'id': 10, 'count': 3, 'shank': 0})
+    _assert(table.get_ids, [6, 7, 8, 9, 2, 0, 10])
+
+    # Rows hidden by a filter keep their place too.
+    table.filter('count != 2')
+    table.add_remove([{'id': 11, 'count': 3, 'shank': 0}], [2])
+    table.filter('')
+    _assert(table.get_ids, [6, 7, 8, 9, 11, 0, 10])
+    assert table.sort_keys == [('count', 'asc')]
+
+
 def test_table_set_sort_keys(qtbot, shank_table):
     table = shank_table
     header = table.table_view.horizontalHeader()

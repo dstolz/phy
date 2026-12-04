@@ -1723,12 +1723,36 @@ class Table(QWidget):
             return [objects]
         return list(objects)
 
+    def _rows_in_view_order(self):
+        """Return the model rows in the order the table shows them, followed by the rows that
+        the filter hides, in model order.
+
+        The proxy model sorts with a stable sort, so after a model reset, rows that tie on every
+        sort key are shown in model order. Resetting the model with its rows in the order they
+        were shown keeps tied rows where the user saw them, rather than in the order the rows
+        were added.
+
+        """
+        rows = self._model._rows
+        shown = [
+            self._proxy.mapToSource(self._proxy.index(row, 0)).row()
+            for row in range(self._proxy.rowCount())
+        ]
+        shown_set = set(shown)
+        return [rows[i] for i in shown] + [row for i, row in enumerate(rows) if i not in shown_set]
+
+    def _rows_tie(self, left, right):
+        """Whether two rows have the same value for every sort key."""
+        return all(
+            _compare_values(left.get(name), right.get(name)) == 0 for name, _ in self._sort_keys
+        )
+
     def add(self, objects):
         objects = self._ensure_list(objects)
         if not objects:
             return
         self._debouncer.flush()
-        data = self._model._rows + objects
+        data = self._rows_in_view_order() + objects
         self._model.set_rows(data)
         self._apply_sort()
         self._refresh_selection()
@@ -1757,7 +1781,15 @@ class Table(QWidget):
         self._request_fit_columns()
 
     def add_remove(self, objects, ids):
-        """Add and remove rows with one model reset, sort, and fit."""
+        """Add and remove rows with one model reset, sort, and fit.
+
+        The other rows keep the order in which they are shown, ties included, and the sort
+        places the new rows among them. A new row that ties on every sort key with a removed
+        row takes the place of the first such row, so that a cluster made by a merge or a
+        split appears where its parent was. The other new rows come after the rows they tie
+        with.
+
+        """
         objects = self._ensure_list(objects)
         ids = set(ids)
         if not objects and not ids:
@@ -1765,8 +1797,16 @@ class Table(QWidget):
         self._debouncer.flush()
         self._invalidate_selection_batch()
         self._selected_ids = [row_id for row_id in self._selected_ids if row_id not in ids]
-        data = [row for row in self._model._rows if row['id'] not in ids]
-        data.extend(objects)
+        pending = list(objects)
+        data = []
+        for row in self._rows_in_view_order():
+            if row['id'] not in ids:
+                data.append(row)
+                continue
+            tied = [self._rows_tie(new, row) for new in pending]
+            data.extend(new for new, tie in zip(pending, tied) if tie)
+            pending = [new for new, tie in zip(pending, tied) if not tie]
+        data.extend(pending)
         self._model.set_rows(data)
         self._apply_sort()
         self._refresh_selection()
@@ -1779,7 +1819,7 @@ class Table(QWidget):
         self._debouncer.flush()
         self._invalidate_selection_batch()
         self._selected_ids = [row_id for row_id in self._selected_ids if row_id not in ids]
-        self._model.set_rows([row for row in self._model._rows if row['id'] not in ids])
+        self._model.set_rows([row for row in self._rows_in_view_order() if row['id'] not in ids])
         self._refresh_selection()
         self._request_fit_columns()
 

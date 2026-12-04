@@ -1711,6 +1711,12 @@ Return whether a source table and payload satisfy this table's policy.
 
 Add and remove rows with one model reset, sort, and fit.
 
+The other rows keep the order in which they are shown, ties included, and the sort
+places the new rows among them. A new row that ties on every sort key with a removed
+row takes the place of the first such row, so that a cluster made by a merge or a
+split appears where its parent was. The other new rows come after the rows they tie
+with.
+
 ---
 
 #### Table.add_style
@@ -6749,6 +6755,12 @@ Return whether a source table and payload satisfy this table's policy.
 
 Add and remove rows with one model reset, sort, and fit.
 
+The other rows keep the order in which they are shown, ties included, and the sort
+places the new rows among them. A new row that ties on every sort key with a removed
+row takes the place of the first such row, so that a cluster made by a merge or a
+split appears where its parent was. The other new rows come after the rows they tie
+with.
+
 ---
 
 #### ClusterView.add_style
@@ -9732,6 +9744,12 @@ Return whether a source table and payload satisfy this table's policy.
 **`SimilarityView.add_remove(self, objects, ids)`**
 
 Add and remove rows with one model reset, sort, and fit.
+
+The other rows keep the order in which they are shown, ties included, and the sort
+places the new rows among them. A new row that ties on every sort key with a removed
+row takes the place of the first such row, so that a cluster made by a merge or a
+split appears where its parent was. The other new rows come after the rows they tie
+with.
 
 ---
 

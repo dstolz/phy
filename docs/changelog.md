@@ -186,6 +186,10 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- Merging or splitting clusters no longer reorders Cluster View rows that tie on
+  every sort column, such as clusters on one channel sorted by channel. Rows
+  keep the order they were shown in, and a new cluster that ties with a cluster
+  it replaces takes that cluster's place.
 - Clusters created by splits and merges no longer show a parent's Kilosort
   `ContamPct`, `KSLabel`, or `Amplitude`. phy computes these columns from the new
   cluster's spikes with Kilosort's definitions, after checking that they

@@ -1082,6 +1082,27 @@ def test_manual_merge_returns_to_visible_cluster_for_quality_assignment(monkeypa
     assert supervisor.cluster_meta.get('group', merged_id) == 'good'
 
 
+def test_merge_and_split_keep_the_cluster_view_order_of_tied_rows(supervisor):
+    view = supervisor.cluster_view
+    view.set_sort_keys([('id', 'desc')])
+    # Every cluster has two spikes, so the rows tie and keep the order of the id sort.
+    view.set_sort_keys([('n_spikes', 'asc')])
+    assert view.get_ids() == [30, 20, 11, 10, 2, 1, 0]
+
+    _select(supervisor, [11], [2])
+    merged = supervisor.merge().added[0]
+    supervisor.block()
+    assert view.get_ids() == [30, 20, 10, 1, 0, merged]
+
+    _select(supervisor, [30])
+    up = supervisor.split([12])
+    supervisor.block()
+    ids = view.get_ids()
+    assert sorted(ids[:2]) == sorted(up.added)
+    assert ids[2:] == [20, 10, 1, 0, merged]
+    assert view.sort_keys == [('n_spikes', 'asc')]
+
+
 def test_manual_merge_supports_explicit_chained_merge_and_direct_undo(supervisor):
     _select(supervisor, [30], [20])
     supervisor.toggle_merge_mode()

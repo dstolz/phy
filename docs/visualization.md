@@ -92,6 +92,12 @@ reselected. Choosing a new blue reference starts a new color sequence.
 
 Default columns in the cluster view include the cluster id, best channel (channel with peak waveform amplitude), depth (mostly useful for Neuropixels probes), n_spikes. Click on a column to sort by the corresponding attribute. You can add custom columns (labels, see next page). Use the `:s` snippet to quickly sort by a given column.
 
+Merges and splits keep the sort and the order of the rows. Clusters that tie on
+every sort column, such as clusters on one channel sorted by channel, stay in
+the order they were shown. A new cluster that ties with a cluster it replaces
+takes that cluster's place; the other new clusters come after the rows they tie
+with.
+
 #### Cluster group
 
 Clusters found by spike sorting algorithms have different qualities. Some are genuine single units, others are mixtures of neurons, others are essentially made of artifacts. For historical reasons, the **cluster group** is one of:
