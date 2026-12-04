@@ -10500,6 +10500,18 @@ Select a list of clusters.
 
 ---
 
+#### Supervisor.select_all_good
+
+
+**`Supervisor.select_all_good(self, callback=None)`**
+
+Select every cluster labeled good that the cluster view shows, in table order.
+
+Good clusters hidden by the cluster view filter are left out. When the cluster view
+shows no good cluster, the selection is left unchanged.
+
+---
+
 #### Supervisor.select_first_similar
 
 

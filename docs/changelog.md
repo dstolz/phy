@@ -125,6 +125,9 @@ behavior they verify rather than listed separately.
 - Skip clusters labeled `noise` or `mua` during wizard navigation and batch
   similarity selection. **Select > Skip Noise and MUA** controls the behavior
   and remembers the preference across sessions.
+- Select every cluster labeled `good` that Cluster View shows with `Shift+G`
+  (**Select > Select all good**), in table order. Good clusters hidden by the
+  Cluster View filter are left out, and the status bar reports how many.
 - Cluster View remembers a sort on several columns across sessions, such as
   descending spike count and then shank, not only the last column clicked.
   Clicking a header sorts by that column first and keeps the earlier sort for

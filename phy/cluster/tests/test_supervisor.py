@@ -1973,6 +1973,94 @@ def test_select_first_similar_settles_pending_mutations_in_merge_mode(qtbot, sup
     assert set(supervisor.selected_merge).isdisjoint(supervisor.selected_similar)
 
 
+def test_supervisor_select_all_good(qtbot, supervisor, gui):
+    # Good clusters are 1 and 11; the Cluster View is sorted by decreasing id.
+    _select(supervisor, [30], [20])
+
+    # The shortcut replaces the whole selection with the good clusters, in table order.
+    qtbot.keyClick(gui, Qt.Key_G, Qt.ShiftModifier)
+    supervisor.block()
+    assert supervisor.selected_clusters == [11, 1]
+    assert supervisor.selected_similar == []
+    # The first good cluster in the table is the blue reference of Similarity View.
+    assert supervisor.selection.state.reference_id == 11
+    assert gui.status_message == 'Selected 2 good clusters.'
+
+    supervisor.cluster_view.sort_by('id', 'asc')
+    supervisor.select_actions.select_all_good()
+    supervisor.block()
+    assert supervisor.selected_clusters == [1, 11]
+
+
+def test_supervisor_select_all_good_follows_live_groups(qtbot, supervisor):
+    supervisor.cluster_view.sort_by('id', 'asc')
+    _select(supervisor, [30])
+
+    # Groups changed in this session count, not the groups loaded with the dataset.
+    supervisor.actions.move('good', [20])
+    supervisor.block()
+    supervisor.actions.move('noise', [1])
+    supervisor.block()
+
+    supervisor.select_actions.select_all_good()
+    supervisor.block()
+    assert supervisor.selected_clusters == [11, 20]
+
+    # Undoing the relabeling restores the original good clusters.
+    supervisor.actions.undo()
+    supervisor.block()
+    supervisor.actions.undo()
+    supervisor.block()
+    supervisor.select_actions.select_all_good()
+    supervisor.block()
+    assert supervisor.selected_clusters == [1, 11]
+
+
+def test_supervisor_select_all_good_respects_filter(qtbot, supervisor, gui):
+    _select(supervisor, [30])
+
+    # Hidden rows cannot be selected, so the filter decides which good clusters are selected,
+    # and the status bar reports the good clusters left out.
+    supervisor.filter('id > 5')
+    supervisor.select_actions.select_all_good()
+    supervisor.block()
+    assert supervisor.selected_clusters == [11]
+    assert gui.status_message == (
+        'Selected 1 good cluster. Not selected, hidden by the Cluster View filter: 1.'
+    )
+
+    # With no good cluster shown, the selection stays and the action queue is not left
+    # waiting, so the next action still runs.
+    _select(supervisor, [30])
+    supervisor.filter('id > 20')
+    supervisor.select_actions.select_all_good()
+    supervisor.block()
+    assert supervisor.selected_clusters == [30]
+    assert supervisor.task_logger.has_finished()
+    assert gui.status_message == (
+        'No good cluster to select. Not selected, hidden by the Cluster View filter: 2.'
+    )
+    supervisor.clear_filter()
+    supervisor.select_actions.next_best()
+    supervisor.block()
+    assert supervisor.selected_clusters == [20]
+
+
+def test_supervisor_select_all_good_is_unavailable_in_merge_mode(qtbot, supervisor):
+    _select(supervisor, [30], [20])
+    supervisor.toggle_merge_mode()
+    state = supervisor.selection.state
+    assert not supervisor.select_actions.get('select_all_good').isEnabled()
+
+    supervisor.select_actions.select_all_good()
+    supervisor.select_all_good()
+    supervisor.block()
+    assert supervisor.selection.state is state
+
+    supervisor.toggle_merge_mode()
+    assert supervisor.select_actions.get('select_all_good').isEnabled()
+
+
 @mark.parametrize('filtered', [False, True])
 @mark.parametrize('which', ['best', 'all'])
 def test_batch_selection_after_moving_last_primary_is_empty(supervisor, filtered, which):

@@ -551,6 +551,7 @@ class ActionCreator:
             'meta+shift+space' if sys.platform == 'darwin' else 'ctrl+shift+space'
         ),
         'unselect_similar': 'backspace',
+        'select_all_good': 'shift+g',
         'toggle_merge_mode': 'v',
         'next_best': 'down',
         'previous_best': 'up',
@@ -669,6 +670,7 @@ class ActionCreator:
             docstring='Select the first N eligible clusters shown in the similarity view.',
         )
         self.add(w, 'unselect_similar')
+        self.add(w, 'select_all_good')
         self.add(w, 'toggle_merge_mode', icon='f542')
         self.add(
             w,
@@ -1814,6 +1816,7 @@ class Supervisor:
             'label',
             'move',
             'select',
+            'select_all_good',
             'sort',
             'filter',
             'clear_filter',
@@ -1934,6 +1937,36 @@ class Supervisor:
         # cluster_ids = self._keep_existing_clusters(cluster_ids)
         # Update the cluster view selection.
         self.cluster_view.select(cluster_ids, callback=callback)
+
+    def select_all_good(self, callback=None):
+        """Select every cluster labeled good that the cluster view shows, in table order.
+
+        Good clusters hidden by the cluster view filter are left out. When the cluster view
+        shows no good cluster, the selection is left unchanged.
+
+        """
+        if self._reject_cluster_action_in_merge_mode('select_all_good'):
+            return
+        # Live labels, including the unsaved changes of this session.
+        meta = self.cluster_meta
+        good = {c for c in self.clustering.cluster_ids if meta.get('group', c) == 'good'}
+        shown = [c for c in self.cluster_view.get_ids() if c in good]
+        n_hidden = len(good) - len(shown)
+        if shown:
+            message = f'Selected {len(shown)} good cluster{"s" if len(shown) > 1 else ""}.'
+        else:
+            message = 'No good cluster to select.'
+        if n_hidden:
+            message += f' Not selected, hidden by the Cluster View filter: {n_hidden}.'
+        logger.info(message)
+        if self.gui is not None:
+            self.gui.status_message = message
+        if not shown:
+            # Leave the selection as it is, but complete the task for the TaskLogger.
+            if callback:
+                callback(None)
+            return
+        self.cluster_view.select(shown, callback=callback)
 
     def _reject_cluster_action_in_merge_mode(self, name):
         if not self.selection.state.is_merge_mode:
