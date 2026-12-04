@@ -227,6 +227,15 @@ recorded in the CI workflow. Use `uv run --no-sync` and
 `make test-full UV_RUN="uv run --no-sync"` when intentionally preserving an
 editable phylib source override. After another `uv sync`, reinstall that override.
 
+On Windows, where `make` is usually missing, `tools\Run-Tests.ps1` runs the
+tests (`-Target test`, `apps` or `full`, or any pytest paths and options after
+`--`) on a hidden Windows desktop, so no test window comes over your work or
+takes the focus. It writes a log under `%LOCALAPPDATA%\phy\test_logs`, passes
+pytest's exit code through, and adds `-Visible` to watch the GUI windows. It
+exits with 3 and an `ACTION NEEDED` message when a native dialog waits for a
+person, and with 124 on timeout. Run lint and format checks separately with
+ruff.
+
 The hardened configuration/cache compatibility job also tests the merged phylib
 changes before their next package release. To reproduce that job after syncing:
 
