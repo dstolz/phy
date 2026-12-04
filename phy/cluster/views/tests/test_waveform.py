@@ -190,9 +190,11 @@ def test_waveform_view_rescale_on_waveforms_type(qtbot, gui):
     ns = 10
 
     raw = 100 * artificial_waveforms(ns, 20, nc)
-    # Mean waveforms are a thousand times smaller here, the way templates typically
-    # are next to raw traces.
-    mean = raw / 1000.0
+    # The mean of the raw waveforms is smaller than their extremes.
+    mean = raw.mean(axis=0)[np.newaxis, ...]
+    # Templates are a thousand times smaller here, the way they typically are next
+    # to raw traces.
+    templates = raw / 1000.0
 
     def _waveforms(data):
         def get_waveforms(cluster_id):
@@ -205,7 +207,11 @@ def test_waveform_view_rescale_on_waveforms_type(qtbot, gui):
         return get_waveforms
 
     v = WaveformView(
-        waveforms={'waveforms': _waveforms(raw), 'mean_waveforms': _waveforms(mean)},
+        waveforms={
+            'waveforms': _waveforms(raw),
+            'mean_waveforms': _waveforms(mean),
+            'templates': _waveforms(templates),
+        },
         sample_rate=10000.0,
     )
     with qtbot.waitExposed(v.canvas):
@@ -215,26 +221,39 @@ def test_waveform_view_rescale_on_waveforms_type(qtbot, gui):
     v.on_select(cluster_ids=[0])
     raw_max = v.data_bounds[3]
     assert raw_max > 0
+    assert np.abs(mean).max() < 0.9 * raw_max
 
-    # The y axis follows the displayed waveforms type, otherwise the smaller
-    # waveforms are drawn as flat lines.
-    v.next_waveforms_type()
-    assert v.waveforms_type == 'mean_waveforms'
-    ac(v.data_bounds[3], raw_max / 1000.0, rtol=1e-5)
-
-    v.previous_waveforms_type()
-    assert v.waveforms_type == 'waveforms'
-    ac(v.data_bounds[3], raw_max, rtol=1e-5)
-
+    # Raw and mean waveforms are in the same units: toggling between them keeps the
+    # y axis, so the mean is drawn at the scale of the raw waveforms.
     v.toggle_mean_waveforms(True)
     assert v.waveforms_type == 'mean_waveforms'
-    ac(v.data_bounds[3], raw_max / 1000.0, rtol=1e-5)
+    ac(v.data_bounds[3], raw_max, rtol=1e-5)
 
     v.toggle_mean_waveforms(False)
     assert v.waveforms_type == 'waveforms'
     ac(v.data_bounds[3], raw_max, rtol=1e-5)
 
-    v.waveforms_type = 'mean_waveforms'
+    v.next_waveforms_type()
+    assert v.waveforms_type == 'mean_waveforms'
+    ac(v.data_bounds[3], raw_max, rtol=1e-5)
+
+    # Templates have other units: the y axis follows them, otherwise they are drawn
+    # as flat lines.
+    v.next_waveforms_type()
+    assert v.waveforms_type == 'templates'
+    ac(v.data_bounds[3], raw_max / 1000.0, rtol=1e-5)
+
+    v.previous_waveforms_type()
+    assert v.waveforms_type == 'mean_waveforms'
+    mean_max = v.data_bounds[3]
+    ac(mean_max, np.abs(mean).max(), rtol=1e-5)
+
+    # The mean waveforms set the y axis here, and the raw waveforms keep it.
+    v.waveforms_type = 'waveforms'
+    v.plot()
+    ac(v.data_bounds[3], mean_max, rtol=1e-5)
+
+    v.waveforms_type = 'templates'
     v.plot()
     ac(v.data_bounds[3], raw_max / 1000.0, rtol=1e-5)
     _stop_and_close(qtbot, v)
@@ -307,10 +326,15 @@ def test_waveform_view_mean_waveforms_std_band(qtbot, gui):
     # Individual waveforms have no band.
     v.on_select(cluster_ids=[0, 1])
     assert v.std_band_visual._hidden
+    raw_bounds = list(v.data_bounds)
 
     v.toggle_mean_waveforms(True)
     assert not v.std_band_visual._hidden
-    # The y axis fits the bands, not only the mean waveforms.
+    # The mean waveforms keep the y axis of the raw waveforms.
+    assert v.data_bounds == raw_bounds
+    # When they set the y axis themselves, it fits the bands, not only the mean waveforms.
+    v.data_bounds = None
+    v.plot()
     ac(v.data_bounds[3], np.abs(np.r_[(mean - std).ravel(), (mean + std).ravel()]).max())
 
     acc = v.std_band_visual._acc

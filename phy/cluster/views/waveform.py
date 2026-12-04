@@ -1979,16 +1979,23 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             self._highlighted_spike_ids = np.array([], dtype=np.int64)
         self._rescale_if_waveforms_type_changed(previous_type)
 
-    def _rescale_if_waveforms_type_changed(self, previous_type):
-        """Discard the cached y axis bounds when the waveforms type has changed.
+    # Waveforms types drawn in the same units, which share the y axis bounds.
+    _waveforms_type_units = {'waveforms': 'raw', 'mean_waveforms': 'raw'}
 
-        Raw waveforms, mean waveforms and templates have very different amplitude
-        scales, so bounds computed for one type make the others unreadable, either as
-        flat lines or as traces overflowing their box. Dropping the bounds makes the
-        next plot recompute them for the type now displayed.
+    def _waveforms_units(self, waveforms_type):
+        return self._waveforms_type_units.get(waveforms_type, waveforms_type)
+
+    def _rescale_if_waveforms_type_changed(self, previous_type):
+        """Discard the cached y axis bounds when the new waveforms type has other units.
+
+        Raw and mean waveforms are in the same units, so switching between them keeps
+        the y axis: the mean is then drawn at the scale of the raw waveforms it averages.
+        Templates have a very different amplitude scale, so bounds computed for raw data
+        make them unreadable, either as flat lines or as traces overflowing their box.
+        Dropping the bounds makes the next plot recompute them for the type now displayed.
 
         """
-        if self.waveforms_type != previous_type:
+        if self._waveforms_units(self.waveforms_type) != self._waveforms_units(previous_type):
             self.data_bounds = None
 
     def next_waveforms_type(self):
