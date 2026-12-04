@@ -13,7 +13,7 @@ from pytest import fixture, mark, raises
 
 from phy.utils.selection import SelectionIntent, SelectionMutation
 
-from ..qt import QApplication, QEvent, QHeaderView, QMimeData, QMouseEvent, Qt
+from ..qt import QApplication, QEvent, QHeaderView, QMimeData, QMouseEvent, QPoint, Qt
 from ..widgets import (
     Barrier,
     IPythonView,
@@ -953,6 +953,134 @@ def shank_table(qtbot):
     table.close()
 
 
+def _click_header(table, name, modifier=Qt.NoModifier):
+    """Click a column header with the mouse, as a person would."""
+    header = table.table_view.horizontalHeader()
+    column = table.columns.index(name)
+    pos = QPoint(
+        header.sectionViewportPosition(column) + header.sectionSize(column) // 2,
+        header.height() // 2,
+    )
+    from PyQt5.QtTest import QTest
+
+    QTest.mouseClick(header.viewport(), Qt.LeftButton, modifier, pos)
+
+
+def _header_texts(table):
+    return [table._model.headerData(i, Qt.Horizontal) for i in range(len(table.columns))]
+
+
+def test_table_header_shows_rank_and_direction_of_several_keys(qtbot, shank_table):
+    table = shank_table
+    header = table.table_view.horizontalHeader()
+    assert _header_texts(table) == ['id', 'count', 'shank']
+
+    # One key: the bare names, and Qt's own indicator on the primary column.
+    table.set_sort_keys([('count', 'desc')])
+    assert _header_texts(table) == ['id', 'count', 'shank']
+    assert header.sortIndicatorSection() == 1
+
+    table.set_sort_keys([('count', 'desc'), ('shank', 'asc')])
+    assert _header_texts(table) == ['id', 'count 1\u25bc', 'shank 2\u25b2']
+    table.set_sort_keys([('shank', 'asc'), ('id', 'desc')])
+    assert _header_texts(table) == ['id 2\u25bc', 'count', 'shank 1\u25b2']
+    # Ids are unique, so the key after `id` is dropped and the marks disappear again.
+    table.set_sort_keys([('id', 'asc'), ('count', 'asc')])
+    assert _header_texts(table) == ['id', 'count', 'shank']
+
+    # The view is told that the headers changed, and sections are wide enough for the marks.
+    changed = []
+    table._model.headerDataChanged.connect(lambda *args: changed.append(args))
+    table.set_sort_keys([('count', 'desc'), ('shank', 'asc')])
+    assert changed
+    for name in ('count', 'shank'):
+        column = table.columns.index(name)
+        assert header.sectionSize(column) >= header.sectionSizeHint(column)
+
+    table.set_sort_keys([])
+    assert _header_texts(table) == ['id', 'count', 'shank']
+
+    # Column lookups do not depend on the header text.
+    table.set_sort_keys([('count', 'desc'), ('shank', 'asc')])
+    table.set_column_order(['shank', 'id', 'count'])
+    assert table.column_order() == ['shank', 'id', 'count']
+    assert table.sort_keys == [('count', 'desc'), ('shank', 'asc')]
+    assert _header_texts(table) == ['id', 'count 1\u25bc', 'shank 2\u25b2']
+
+
+def test_table_header_click_replaces_keys_and_reverses(qtbot, shank_table):
+    table = shank_table
+    sorts = []
+
+    @connect(sender=table)
+    def on_table_sort(sender, row_ids):
+        sorts.append(row_ids)
+
+    try:
+        _click_header(table, 'shank')
+        assert table.sort_keys == [('shank', 'asc')]
+        _click_header(table, 'count')
+        assert table.sort_keys == [('count', 'asc')]
+        # Ties on `count` are in no particular order once `shank` has been dropped.
+        counts = [table._model.row_by_id(i)['count'] for i in table._visible_ids()]
+        assert counts == [1, 1, 1, 2, 2, 3, 3]
+        _click_header(table, 'count')
+        assert table.sort_keys == [('count', 'desc')]
+        _click_header(table, 'count')
+        assert table.sort_keys == [('count', 'asc')]
+        # Reversing the primary key of several keys drops the others.
+        table.set_sort_keys([('count', 'asc'), ('shank', 'asc')])
+        _click_header(table, 'count')
+        assert table.sort_keys == [('count', 'desc')]
+    finally:
+        unconnect(on_table_sort)
+
+    assert len(sorts) == 6
+    _assert(table.get_ids, sorts[-1])
+
+
+def test_table_header_ctrl_click_adds_and_reverses_in_place(qtbot, shank_table):
+    table = shank_table
+    sorts = []
+
+    @connect(sender=table)
+    def on_table_sort(sender, row_ids):
+        sorts.append(row_ids)
+
+    try:
+        _click_header(table, 'count')
+        _click_header(table, 'count')
+        _click_header(table, 'shank', Qt.ControlModifier)
+        assert table.sort_keys == [('count', 'desc'), ('shank', 'asc')]
+        _assert(table.get_ids, [2, 0, 4, 5, 1, 6, 3])
+        assert sorts[-1] == [2, 0, 4, 5, 1, 6, 3]
+        assert _header_texts(table) == ['id', 'count 1\u25bc', 'shank 2\u25b2']
+
+        # Ctrl+click on a key reverses it where it is.
+        _click_header(table, 'shank', Qt.ControlModifier)
+        assert table.sort_keys == [('count', 'desc'), ('shank', 'desc')]
+        _assert(table.get_ids, [0, 2, 5, 4, 3, 1, 6])
+        _click_header(table, 'count', Qt.ControlModifier)
+        assert table.sort_keys == [('count', 'asc'), ('shank', 'desc')]
+        assert _header_texts(table) == ['id', 'count 1\u25b2', 'shank 2\u25bc']
+
+        # A plain click drops the tie-breakers again.
+        _click_header(table, 'id')
+        assert table.sort_keys == [('id', 'asc')]
+        _assert(table.get_ids, list(range(7)))
+    finally:
+        unconnect(on_table_sort)
+    assert len(sorts) == 6
+
+
+def test_table_sort_by_still_keeps_earlier_keys(qtbot, shank_table):
+    # Only mouse clicks replace the keys: the programmatic API keeps them as tie-breakers.
+    table = shank_table
+    table.sort_by('shank', 'asc')
+    table.sort_by('count', 'desc')
+    assert table.sort_keys == [('count', 'desc'), ('shank', 'asc')]
+
+
 def test_table_sort_keeps_previous_keys_as_tie_breakers(qtbot, shank_table):
     table = shank_table
     header = table.table_view.horizontalHeader()
@@ -963,9 +1091,10 @@ def test_table_sort_keeps_previous_keys_as_tie_breakers(qtbot, shank_table):
         sorts.append(row_ids)
 
     try:
-        # Click `shank`, then `count` twice: descending by count, then ascending by shank.
-        for name in ('shank', 'count', 'count'):
-            header.sectionClicked.emit(table.columns.index(name))
+        # Sort by `shank`, then by `count` twice: descending by count, then ascending by shank.
+        table.sort_by('shank')
+        table.sort_by('count')
+        table.sort_by('count', 'desc')
     finally:
         unconnect(on_table_sort)
 

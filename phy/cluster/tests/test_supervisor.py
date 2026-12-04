@@ -2549,7 +2549,9 @@ def test_supervisor_remembers_every_sort_key_across_sessions(qtbot, tempdir, gui
     supervisor = open_supervisor(gui)
     cv = supervisor.cluster_view
     header = cv.table_view.horizontalHeader()
-    for name in ('shank', 'n_spikes', 'n_spikes'):
+    # Click `n_spikes` twice (descending), then Ctrl+click `shank` to add it as the tie-breaker.
+    for name in ('n_spikes', 'n_spikes', 'shank'):
+        cv._header_click_modifiers = Qt.ControlModifier if name == 'shank' else Qt.NoModifier
         header.sectionClicked.emit(cv.columns.index(name))
     assert cv.sort_keys == keys
     assert supervisor.shown_cluster_ids == expected

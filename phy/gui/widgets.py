@@ -424,7 +424,7 @@ class _TableModel(QAbstractTableModel):
         if role != Qt.DisplayRole:
             return None
         if orientation == Qt.Horizontal and 0 <= section < len(self._table.columns):
-            return self._table.columns[section]
+            return self._table._header_text(self._table.columns[section])
         return section + 1
 
     def data(self, index, role=Qt.DisplayRole):
@@ -848,6 +848,9 @@ class Table(QWidget):
         self.table_view.viewport().setMouseTracking(True)
         self.table_view.clicked.connect(self._on_row_clicked)
         self.table_view.horizontalHeader().sectionClicked.connect(self._on_header_clicked)
+        # `sectionClicked` carries no modifiers: the header viewport's release event does.
+        self._header_click_modifiers = None
+        self.table_view.horizontalHeader().viewport().installEventFilter(self)
         self.table_view.verticalHeader().hide()
         self.table_view.setShowGrid(False)
         self.table_view.setAlternatingRowColors(False)
@@ -1002,6 +1005,11 @@ class Table(QWidget):
         return self._debouncer
 
     def eventFilter(self, obj, event):
+        if (
+            obj is self.table_view.horizontalHeader().viewport()
+            and event.type() == QEvent.MouseButtonRelease
+        ):
+            self._header_click_modifiers = event.modifiers()
         if obj is self.table_view.viewport() and event.type() == QEvent.Resize:
             if self._interaction_overlay is not None:
                 self._interaction_overlay.setGeometry(self.table_view.viewport().geometry())
@@ -1382,12 +1390,41 @@ class Table(QWidget):
         self._filter_is_active = valid
 
     def _on_header_clicked(self, section):
+        """Plain click: sort by this column alone. Ctrl click: add it as the last key."""
+        modifiers = self._header_click_modifiers
+        self._header_click_modifiers = None
+        if modifiers is None:
+            modifiers = QApplication.keyboardModifiers()
+        if not 0 <= section < len(self.columns):
+            return
         name = self.columns[section]
-        current = self._current_sort
-        sort_dir = 'asc'
-        if current and current[0] == name and current[1] == 'asc':
-            sort_dir = 'desc'
-        self.sort_by(name, sort_dir)
+        self._debouncer.flush()
+        keys = list(self._sort_keys)
+        flipped = {'asc': 'desc', 'desc': 'asc'}
+        if modifiers & Qt.ControlModifier:
+            if name in (key[0] for key in keys):
+                keys = [(n, flipped[d] if n == name else d) for n, d in keys]
+            else:
+                keys.append((name, 'asc'))
+        else:
+            sort_dir = 'asc'
+            if keys and keys[0][0] == name and keys[0][1] == 'asc':
+                sort_dir = 'desc'
+            keys = [(name, sort_dir)]
+        self._set_sort_keys(keys)
+
+    def _header_text(self, name):
+        """Header text of a column: its name, plus rank and direction with several sort keys.
+
+        The arrows describe the current data order, like the indicator set in `_apply_sort`.
+
+        """
+        if len(self._sort_keys) > 1:
+            for rank, (key, sort_dir) in enumerate(self._sort_keys, 1):
+                if key == name:
+                    arrow = '▲' if sort_dir == 'asc' else '▼'
+                    return f'{name} {rank}{arrow}'
+        return name
 
     @property
     def _current_sort(self):
@@ -1555,6 +1592,14 @@ class Table(QWidget):
 
         """
         header = self.table_view.horizontalHeader()
+        if force:
+            self._model.headerDataChanged.emit(Qt.Horizontal, 0, max(len(self.columns) - 1, 0))
+            if len(self._sort_keys) > 1:
+                # Columns fitted to their bare names keep that width once fitted.
+                for name, _ in self._sort_keys:
+                    column = self.columns.index(name)
+                    width = max(header.sectionSize(column), header.sectionSizeHint(column))
+                    header.resizeSection(column, width)
         if not self._sort_keys:
             if force:
                 header.setSortIndicator(-1, Qt.AscendingOrder)

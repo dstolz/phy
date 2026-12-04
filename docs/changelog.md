@@ -137,9 +137,13 @@ behavior they verify rather than listed separately.
   Cluster View filter are left out, and the status bar reports how many.
 - Cluster View remembers a sort on several columns across sessions, such as
   descending spike count and then shank, not only the last column clicked.
-  Clicking a header sorts by that column first and keeps the earlier sort for
-  ties; hover over a header to see every sort key. The full sort also survives
-  merges, splits, and new label columns, which previously reset it.
+  Click a header to sort by that column alone, and click it again to reverse
+  the order. `Ctrl`+click (`Cmd`+click on macOS) another header to add it as
+  the next tie-breaker, or to reverse it if it is already a sort key. With
+  several sort keys, each sorted header shows its rank and direction, such as
+  `n_spikes 1▼` and `sh 2▲`, and hovering over a header lists every key. The
+  full sort also survives merges, splits, and new label columns, which
+  previously reset it.
 - Configure the total number of gray background points in the Amplitude View
   with `n_spikes_amplitudes_background` (10,000 by default).
 - Waveform, Amplitude, and Correlogram views support optional fixed total spike

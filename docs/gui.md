@@ -73,11 +73,14 @@ workspace. See [Reviewing merge propositions](clustering.md#reviewing-merge-prop
 
 ## Sorting and filtering
 
-Click a Cluster View column header to sort the table, and click it again to reverse the order. Each
-click sorts by that column first and keeps the previous order for ties: click `shank`, then
-`n_spikes` twice, to list clusters by decreasing spike count and clusters with equal counts by
-shank. Hover over a header to see every sort key. phy remembers the Cluster View sort across
-sessions.
+Click a Cluster View column header to sort the table by that column alone, and click it again to
+reverse the order. Ctrl+click (Cmd+click on macOS) a header to add that column as the next sort key:
+rows that tie on the earlier keys are ordered by it. Ctrl+click a column that is already a key to
+reverse that key without changing its rank. To list clusters by decreasing spike count and clusters
+with equal counts by shank, click `n_spikes` twice, then Ctrl+click `shank`. With several keys, each
+key's header shows its rank and direction (`n_spikes 1▼`, `shank 2▲`; ▲ is ascending, ▼ is
+descending), and hovering over a header lists every key. A plain click drops the extra keys again.
+phy remembers the Cluster View sort across sessions.
 
 Enter a boolean expression in the filter box and press Enter to restrict the visible clusters:
 
