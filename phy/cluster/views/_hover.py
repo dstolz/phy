@@ -1,0 +1,367 @@
+"""Waveform popup shown next to the mouse cursor over a data point."""
+
+# -----------------------------------------------------------------------------
+# Imports
+# -----------------------------------------------------------------------------
+
+import logging
+
+import numpy as np
+from phylib.utils import connect, unconnect
+from phylib.utils.geometry import get_non_overlapping_boxes
+
+from phy.gui.qt import (
+    QApplication,
+    QColor,
+    QEvent,
+    QObject,
+    QPainter,
+    QPen,
+    QPoint,
+    QPointF,
+    QPolygonF,
+    Qt,
+    QTimer,
+    QWidget,
+)
+
+logger = logging.getLogger(__name__)
+
+
+# -----------------------------------------------------------------------------
+# Waveform popup
+# -----------------------------------------------------------------------------
+
+
+def _qcolor(color, alpha=None):
+    """Return a QColor from an RGBA tuple with values between 0 and 1."""
+    r, g, b, a = (tuple(np.asarray(color, dtype=np.float64).ravel()[:4]) + (1.0,))[:4]
+    a = a if alpha is None else alpha
+    return QColor.fromRgbF(*(float(np.clip(v, 0, 1)) for v in (r, g, b, a)))
+
+
+def _popup_layout(positions):
+    """Return the centers `(n, 2)` and half size `(w, h)` of the channel boxes, in NDC.
+
+    The boxes follow the probe geometry, like in the Waveform View. Channels that share one
+    position, or a single channel, are stacked from top to bottom instead.
+
+    """
+    positions = np.asarray(positions, dtype=np.float64).reshape((-1, 2))
+    n = len(positions)
+    if n > 1 and len(np.unique(positions, axis=0)) == n:
+        with np.errstate(all='ignore'):
+            centers, size = get_non_overlapping_boxes(positions)
+        centers = np.asarray(centers, dtype=np.float64)
+        size = np.asarray(size, dtype=np.float64)
+        if np.isfinite(centers).all() and np.isfinite(size).all() and (size > 0).all():
+            return centers, size
+    h = 1.0 / max(n, 1)
+    centers = np.c_[np.zeros(n), 1 - h - 2 * h * np.arange(n)]
+    return centers, np.array([0.95, 0.9 * h])
+
+
+class WaveformPopup(QWidget):
+    """A small window next to the mouse cursor that draws the waveforms of one data point.
+
+    The channels are laid out following the probe geometry, like in the Waveform View, and
+    share one amplitude scale. The window is a tool tip: it never takes the focus nor the mouse.
+
+    """
+
+    popup_size = (260, 240)
+    margin = 6
+    title_height = 18
+    # At most this many channels, the first ones of the waveforms, which are the best ones.
+    max_channels = 16
+    # Distance in pixels between the mouse cursor and the popup.
+    cursor_offset = 18
+    background_color = (0.07, 0.07, 0.09, 0.94)
+    axis_color = (0.4, 0.4, 0.4, 1.0)
+    text_color = (1.0, 1.0, 1.0, 1.0)
+    default_color = (1.0, 1.0, 1.0, 1.0)
+
+    def __init__(self, parent=None):
+        super().__init__(parent, Qt.ToolTip | Qt.FramelessWindowHint)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.resize(*self.popup_size)
+        self.title = ''
+        self.data = None
+        self.color = self.default_color
+        self._alphas = ()
+        self._centers = self._size = None
+        self._scale = 1.0
+
+    def set_waveforms(self, bunch, title='', color=None):
+        """Set the waveforms to draw.
+
+        `bunch` has `data`, an array `(n_samples, n_channels)` or `(n_traces, n_samples,
+        n_channels)`, and `channel_positions`. Its optional `masks` `(n_traces, n_channels)`
+        make the traces of the less important templates fainter.
+
+        """
+        data = np.asarray(bunch.data, dtype=np.float64)
+        if data.ndim == 2:
+            data = data[np.newaxis, ...]
+        n_channels = min(data.shape[2], self.max_channels)
+        data = data[..., :n_channels]
+        positions = np.asarray(bunch.get('channel_positions', np.zeros((n_channels, 2))))
+        self._centers, self._size = _popup_layout(positions[:n_channels])
+        finite = data[np.isfinite(data)]
+        self._scale = float(np.abs(finite).max()) if finite.size else 0.0
+        self._scale = self._scale or 1.0
+        masks = bunch.get('masks', None)
+        if masks is not None and len(masks) == len(data):
+            self._alphas = np.clip(np.asarray(masks, dtype=np.float64).max(axis=1), 0.25, 1)
+        else:
+            self._alphas = np.ones(len(data))
+        self.data = data
+        self.title = title
+        self.color = self.default_color if color is None else color
+        self.update()
+
+    def show_at(self, global_pos):
+        """Show the popup below and to the right of a global position, inside the screen."""
+        x, y = global_pos.x() + self.cursor_offset, global_pos.y() + self.cursor_offset
+        screen = QApplication.screenAt(global_pos) or QApplication.primaryScreen()
+        if screen is not None:
+            area = screen.availableGeometry()
+            if x + self.width() > area.right():
+                x = global_pos.x() - self.cursor_offset - self.width()
+            if y + self.height() > area.bottom():
+                y = global_pos.y() - self.cursor_offset - self.height()
+            x = max(x, area.left())
+            y = max(y, area.top())
+        self.move(QPoint(int(x), int(y)))
+        if not self.isVisible():
+            self.show()
+        self.raise_()
+
+    def _box_rect(self, index):
+        """Return the pixel rectangle `(x0, y0, x1, y1)` of a channel box, y going down."""
+        m = self.margin
+        left, top = m, m + self.title_height
+        width, height = self.width() - 2 * m, self.height() - top - m
+        (cx, cy), (hw, hh) = self._centers[index], self._size
+        x0 = left + (cx - hw + 1) * 0.5 * width
+        x1 = left + (cx + hw + 1) * 0.5 * width
+        y0 = top + (1 - (cy + hh)) * 0.5 * height
+        y1 = top + (1 - (cy - hh)) * 0.5 * height
+        return x0, y0, x1, y1
+
+    def paintEvent(self, e):
+        painter = QPainter(self)
+        try:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.fillRect(self.rect(), _qcolor(self.background_color))
+            painter.setPen(_qcolor(self.text_color))
+            painter.drawText(
+                self.margin,
+                self.margin,
+                self.width() - 2 * self.margin,
+                self.title_height,
+                Qt.AlignLeft | Qt.AlignVCenter,
+                self.title,
+            )
+            if self.data is None or not self.data.size:
+                return
+            n_traces, n_samples, n_channels = self.data.shape
+            t = np.linspace(0, 1, n_samples)
+            axis_pen = QPen(_qcolor(self.axis_color))
+            axis_pen.setWidthF(0.5)
+            for c in range(n_channels):
+                x0, y0, x1, y1 = self._box_rect(c)
+                ym, hh = 0.5 * (y0 + y1), 0.5 * (y1 - y0)
+                painter.setPen(axis_pen)
+                painter.drawLine(QPointF(x0, ym), QPointF(x1, ym))
+                xs = x0 + t * (x1 - x0)
+                # Draw the first trace, the main template, last so that it is on top.
+                for i in reversed(range(n_traces)):
+                    ys = ym - self.data[i, :, c] / self._scale * hh
+                    ok = np.isfinite(ys)
+                    if ok.sum() < 2:
+                        continue
+                    pen = QPen(_qcolor(self.color, alpha=float(self._alphas[i])))
+                    pen.setWidthF(1.5 if i == 0 else 1.0)
+                    painter.setPen(pen)
+                    painter.drawPolyline(
+                        QPolygonF([QPointF(x, y) for x, y in zip(xs[ok], ys[ok])])
+                    )
+        finally:
+            painter.end()
+
+
+# -----------------------------------------------------------------------------
+# Hover mixin
+# -----------------------------------------------------------------------------
+
+
+class _HoverEventFilter(QObject):
+    """Call a function when the mouse leaves a canvas or acts on it."""
+
+    _event_types = (
+        QEvent.Leave,
+        QEvent.MouseButtonPress,
+        QEvent.MouseButtonDblClick,
+        QEvent.Wheel,
+        QEvent.KeyPress,
+        QEvent.Hide,
+    )
+
+    def __init__(self, callback):
+        super().__init__()
+        self._callback = callback
+
+    def eventFilter(self, obj, event):
+        if event.type() in self._event_types:
+            self._callback()
+        return False
+
+
+class HoverWaveformMixin:
+    """Show the waveform of the data point under the mouse cursor in a popup.
+
+    The view implements `_hover_target(pos)`, and the GUI sets `hover_waveform`, a function
+    mapping the id that `_hover_target()` returns (a spike or a cluster) to a Bunch with the
+    attributes `data`, `channel_ids`, `channel_positions` and optionally `channel_labels`,
+    `cluster_id`, `label` and `masks`, or to None. The popup is off by default; the
+    `toggle_waveform_on_hover` action of the view menu switches it on.
+
+    """
+
+    # Function mapping an id to the waveform shown in the popup, set by the GUI.
+    hover_waveform = None
+    show_waveform_on_hover = False
+    # Distance in pixels beyond the edge of a marker within which the marker is hovered.
+    hover_distance = 4
+    # Seconds the mouse rests on a point before its waveform is loaded.
+    hover_delay = 0.08
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.state_attrs += ('show_waveform_on_hover',)
+        self._hover_popup = None
+        self._hover_key = None
+        self._hover_pending = None
+        self._hover_timer = None
+        self._hover_filter = _HoverEventFilter(self.hide_hover_waveform)
+        self.canvas.installEventFilter(self._hover_filter)
+
+    def attach(self, gui):
+        super().attach(gui)
+        if self.hover_waveform is None:
+            return
+        self.actions.add(
+            self.toggle_waveform_on_hover,
+            checkable=True,
+            checked=self.show_waveform_on_hover,
+            show_shortcut=False,
+        )
+
+        @connect(event='close_view', sender=self)
+        def on_close_view(view, gui):
+            self.hide_hover_waveform()
+            if self._hover_popup is not None:
+                self._hover_popup.close()
+                self._hover_popup.deleteLater()
+                self._hover_popup = None
+            unconnect(on_close_view)
+
+    def toggle_waveform_on_hover(self, checked):
+        """Show the waveform of the data point under the mouse cursor in a popup."""
+        self.show_waveform_on_hover = bool(checked)
+        if not checked:
+            self.hide_hover_waveform()
+
+    def on_select(self, *args, **kwargs):
+        self.hide_hover_waveform()
+        return super().on_select(*args, **kwargs)
+
+    def _hover_target(self, pos):
+        """Return `(id, label, color)` for the data point at a mouse position, or None.
+
+        To override.
+
+        """
+        return None
+
+    def _hover_pixel_scale(self):
+        """Return the number of pixels per NDC unit along x and y, with the current zoom."""
+        w, h = self.canvas.get_size()
+        panzoom = getattr(self.canvas, 'panzoom', None)
+        zoom = np.asarray(panzoom._zoom_aspect(), dtype=np.float64) if panzoom else np.ones(2)
+        return zoom * (0.5 * w, 0.5 * h)
+
+    def _update_hover(self, e):
+        """Show or hide the popup after a mouse move. Views call this from `on_mouse_move()`."""
+        if not self.show_waveform_on_hover or self.hover_waveform is None or self._closed:
+            return
+        if e.get('button', None) is not None:
+            # A drag: pan, lasso, or a split gesture.
+            self.hide_hover_waveform()
+            return
+        target = self._hover_target(e.pos)
+        if target is None:
+            self.hide_hover_waveform()
+            return
+        key, label, color = target
+        x, y = e.pos
+        global_pos = self.canvas.mapToGlobal(QPoint(int(x), int(y)))
+        popup = self._hover_popup
+        if key == self._hover_key:
+            if self._hover_pending is not None:
+                self._hover_pending = (key, label, color, global_pos)
+            elif popup is not None and popup.isVisible():
+                popup.show_at(global_pos)
+            return
+        self.hide_hover_waveform()
+        self._hover_key = key
+        self._hover_pending = (key, label, color, global_pos)
+        if self.hover_delay <= 0:
+            self._show_pending_hover()
+            return
+        if self._hover_timer is None:
+            self._hover_timer = QTimer()
+            self._hover_timer.setSingleShot(True)
+            self._hover_timer.timeout.connect(self._show_pending_hover)
+        self._hover_timer.start(int(1000 * self.hover_delay))
+
+    def _show_pending_hover(self):
+        """Load the waveform of the hovered point and show it in the popup."""
+        if self._hover_pending is None or self._closed:
+            return
+        key, label, color, global_pos = self._hover_pending
+        self._hover_pending = None
+        try:
+            bunch = self.hover_waveform(key)
+        except Exception as e:  # pragma: no cover
+            logger.warning('Could not load the waveform of %s: %s', label, e)
+            bunch = None
+        if bunch is None or bunch.get('data', None) is None or not np.size(bunch.data):
+            return
+        title = [label]
+        cluster_id = bunch.get('cluster_id', None)
+        if cluster_id is not None and 'cluster' not in label:
+            title.append(f'cluster {cluster_id}')
+        if bunch.get('label', None):
+            title.append(bunch.label)
+        labels = bunch.get('channel_labels', None)
+        channel_ids = bunch.get('channel_ids', None)
+        if labels is not None and len(labels):
+            title.append(f'ch {labels[0]}')
+        elif channel_ids is not None and len(channel_ids):
+            title.append(f'ch {channel_ids[0]}')
+        if self._hover_popup is None:
+            self._hover_popup = WaveformPopup(self.gui)
+        self._hover_popup.set_waveforms(bunch, title=' · '.join(title), color=color)
+        self._hover_popup.show_at(global_pos)
+
+    def hide_hover_waveform(self):
+        """Hide the waveform popup."""
+        self._hover_key = None
+        self._hover_pending = None
+        if self._hover_timer is not None:
+            self._hover_timer.stop()
+        if self._hover_popup is not None and self._hover_popup.isVisible():
+            self._hover_popup.hide()

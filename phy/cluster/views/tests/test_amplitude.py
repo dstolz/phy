@@ -9,12 +9,13 @@ import pytest
 from phylib.io.mock import artificial_spike_samples
 from phylib.utils import Bunch, connect
 
+from phy.gui.qt import QApplication, QEvent
 from phy.plot import NDC
-from phy.plot.tests import mouse_click, mouse_drag
+from phy.plot.tests import mouse_click, mouse_drag, mouse_move
 from phy.plot.transform import Range
 
 from ..amplitude import AmplitudeView
-from . import _stop_and_close
+from . import _point_to_window, _stop_and_close
 
 # ------------------------------------------------------------------------------
 # Test amplitude view
@@ -360,3 +361,121 @@ def test_amplitude_plot_fits_sample_without_loading_all(qtbot, gui):
         assert requests and not any(requests)
     finally:
         _stop_and_close(qtbot, view)
+
+
+def test_amplitude_view_shows_the_waveform_under_the_cursor(qtbot, gui):
+    def amplitudes(cluster_ids, load_all=False):
+        out = []
+        for cluster_id in cluster_ids:
+            if cluster_id is None:
+                # Background spike 1 is under the selected spike 10.
+                out.append(Bunch(amplitudes=[5.0, 12.0], spike_ids=[1, 2], spike_times=[0.5, 0.2]))
+            else:
+                out.append(
+                    Bunch(
+                        amplitudes=[5.0, 10.0, 15.0],
+                        spike_ids=[10, 11, 12],
+                        spike_times=[0.5, 0.7, 0.9],
+                    )
+                )
+        return out
+
+    requested = []
+    t = np.linspace(0, 2 * np.pi, 30)
+
+    def hover_waveform(spike_id):
+        requested.append(spike_id)
+        if spike_id == 2:
+            # For example, without raw data.
+            return None
+        return Bunch(
+            data=np.c_[np.sin(t), np.cos(t)],
+            channel_ids=np.array([3, 4]),
+            channel_labels=['3', '4'],
+            channel_positions=np.array([[0.0, 0.0], [0.0, 20.0]]),
+            cluster_id=7,
+        )
+
+    v = AmplitudeView(amplitudes=amplitudes, duration=1.0)
+    v.hover_waveform = hover_waveform
+    v.hover_delay = 0
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    v.on_select(cluster_ids=[7])
+    # The GUI lays out its docks, which hides and shows the canvas once, and so hides the
+    # popup.
+    qtbot.wait(50)
+
+    def hover(point, offset=(0, 0)):
+        x, y = _point_to_window(v, point)
+        mouse_move(qtbot, v.canvas, (x + offset[0], y + offset[1]))
+
+    def shown():
+        return v._hover_popup is not None and v._hover_popup.isVisible()
+
+    try:
+        # The popup is off by default.
+        assert not v.show_waveform_on_hover
+        assert 'show_waveform_on_hover' in v.state_attrs
+        assert v.actions.get('toggle_waveform_on_hover') is not None
+        hover((0.7, 10.0))
+        assert not requested
+        assert not shown()
+
+        v.toggle_waveform_on_hover(True)
+        hover((0.7, 10.0))
+        assert requested == [11]
+        assert shown()
+        popup = v._hover_popup
+        assert popup.title == 'spike 11 · cluster 7 · ch 3'
+        assert popup.data.shape == (1, 30, 2)
+        selected = v._displayed_bunchs[1]
+        assert popup.color == tuple(np.asarray(selected.color)[:3]) + (1.0,)
+
+        # Moving within the marker moves the popup without loading the waveform again.
+        hover((0.7, 10.0), offset=(2, 1))
+        assert requested == [11]
+        assert shown()
+
+        # The spikes of the selected clusters are found over the background spikes.
+        hover((0.5, 5.0))
+        assert requested == [11, 10]
+        hover((0.2, 12.0))
+        assert requested == [11, 10, 2]
+        assert not shown()
+
+        # Away from every spike.
+        hover((0.9, 15.0))
+        assert shown()
+        hover((0.05, 0.0))
+        assert not shown()
+
+        # Leaving the canvas, pressing a button and selecting other clusters hide it.
+        hover((0.9, 15.0))
+        assert shown()
+        QApplication.sendEvent(v.canvas, QEvent(QEvent.Leave))
+        assert not shown()
+        hover((0.9, 15.0))
+        mouse_click(qtbot, v.canvas, _point_to_window(v, (0.9, 15.0)), button='right')
+        assert not shown()
+        hover((0.9, 15.0))
+        assert shown()
+        v.on_select(cluster_ids=[7])
+        assert not shown()
+
+        # With a delay, the waveform is loaded once the mouse rests on the spike.
+        v.hover_delay = 0.01
+        n = len(requested)
+        hover((0.9, 15.0))
+        assert len(requested) == n
+        qtbot.waitUntil(shown)
+        assert requested[-1] == 12
+
+        v.toggle_waveform_on_hover(False)
+        assert not shown()
+        hover((0.7, 10.0))
+        assert requested[-1] == 12
+    finally:
+        _stop_and_close(qtbot, v)
+    assert v._hover_popup is None

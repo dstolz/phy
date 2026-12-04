@@ -14,6 +14,7 @@ from phy.plot.transform import NDC, range_transform
 from phy.plot.visuals import ScatterVisual, TextVisual
 from phy.utils.color import _add_selected_clusters_colors
 
+from ._hover import HoverWaveformMixin
 from .base import BaseColorView, BaseGlobalView, ManualClusteringView, MarkerSizeMixin
 
 logger = logging.getLogger(__name__)
@@ -24,8 +25,14 @@ logger = logging.getLogger(__name__)
 # -----------------------------------------------------------------------------
 
 
-class ClusterScatterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusteringView):
+class ClusterScatterView(
+    HoverWaveformMixin, MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusteringView
+):
     """This view shows all clusters in a customizable scatter plot.
+
+    With `toggle_waveform_on_hover` checked in the view menu, a popup shows the waveform of the
+    cluster under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a cluster
+    id to its waveform (see `HoverWaveformMixin`).
 
     Constructor
     -----------
@@ -378,6 +385,33 @@ class ClusterScatterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualC
 
     # Interactivity
     # -------------------------------------------------------------------------
+
+    def _hover_target(self, pos):
+        """Return the cluster whose marker is under a mouse position, or None."""
+        if self.marker_positions is None or self.all_cluster_ids is None:
+            return None
+        if not len(self.all_cluster_ids) or self.marker_sizes is None:
+            return None
+        mouse = np.asarray(self.canvas.window_to_ndc(pos), dtype=np.float64).ravel()[:2]
+        with np.errstate(all='ignore'):
+            marker_pos = range_transform([self.data_bounds], [NDC], self.marker_positions)
+            distance = np.sqrt(
+                (((marker_pos - mouse) * self._hover_pixel_scale()) ** 2).sum(axis=1)
+            )
+        radius = 0.5 * np.asarray(self.marker_sizes) * self._marker_size + self.hover_distance
+        inside = np.flatnonzero(np.isfinite(distance) & (distance <= radius))
+        if not len(inside):
+            return None
+        i = int(inside[np.argmin(distance[inside])])
+        cluster_id = int(self.all_cluster_ids[i])
+        color = (1.0, 1.0, 1.0, 1.0)
+        if self.marker_colors is not None:
+            color = tuple(np.asarray(self.marker_colors[i], dtype=np.float64)[:3]) + (1.0,)
+        return cluster_id, f'cluster {cluster_id}', color
+
+    def on_mouse_move(self, e):
+        """Show the waveform of the hovered cluster, if enabled."""
+        self._update_hover(e)
 
     def on_mouse_click(self, e):
         """Select a cluster by clicking on its template waveform."""

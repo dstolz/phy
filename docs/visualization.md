@@ -163,6 +163,12 @@ This view shows all clusters in a scatter plot. The x axis, y axis, marker size,
 
 You can select a cluster by clicking on it, and add a cluster to the selection by shift+clicking on it. You can change the color scheme mapping with `shift+wheel`. You can select multiple clusters by drawing a lasso with ctrl+click.
 
+**View > Toggle waveform on hover** shows the waveform of the cluster under the
+mouse cursor in a popup next to it: its templates in the Template GUI (fainter
+for the less important templates of a merged cluster), or else its mean
+waveform. The channels are laid out following the probe geometry. The popup is
+off by default, and the choice is remembered across sessions.
+
 ![screenshot_2020-01-22-13-44-40](https://user-images.githubusercontent.com/1942359/73083549-aeca5400-3ecb-11ea-93de-0351731a727d.png)
 
 #### Keyboard shortcuts
@@ -579,6 +585,16 @@ The threshold remains active after the drag so you can adjust it. Use
 **Control+right-click** or **View > Clear amplitude split threshold** to clear
 it; either action also clears the Amplitude View lasso. Threshold previews only
 color individual waveform traces: mean and template waveforms are unchanged.
+
+#### Waveform of a spike
+
+**View > Toggle waveform on hover** shows the waveform of the spike under the
+mouse cursor in a popup next to it, on the best channels of its cluster, with
+the same median subtraction and raw data filter as the Waveform View. The
+spikes of the selected clusters are found before the gray background spikes.
+The waveform comes from the stored waveform subset or the raw data; without
+either, no popup is shown. The popup is off by default, and the choice is
+remembered across sessions.
 
 #### Background spikes
 

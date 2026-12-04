@@ -5845,6 +5845,10 @@ Load traces in an interval (in seconds).
 
 This view displays an amplitude plot for all selected clusters.
 
+With `toggle_waveform_on_hover` checked in the view menu, a popup shows the waveform of the
+spike under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a spike id
+to its waveform (see `HoverWaveformMixin`).
+
 **Constructor**
 
 
@@ -5929,6 +5933,15 @@ Decrease the scaling parameter.
 **`AmplitudeView.get_clusters_data(self, load_all=None, for_split=False)`**
 
 Return a list of Bunch instances, with attributes pos and spike_ids.
+
+---
+
+#### AmplitudeView.hide_hover_waveform
+
+
+**`AmplitudeView.hide_hover_waveform(self)`**
+
+Hide the waveform popup.
 
 ---
 
@@ -6114,6 +6127,15 @@ When on, the view is automatically updated when the cluster selection changes.
 
 ---
 
+#### AmplitudeView.toggle_waveform_on_hover
+
+
+**`AmplitudeView.toggle_waveform_on_hover(self, checked)`**
+
+Show the waveform of the data point under the mouse cursor in a popup.
+
+---
+
 #### AmplitudeView.update_status
 
 
@@ -6290,6 +6312,10 @@ List of fields.
 
 This view shows all clusters in a customizable scatter plot.
 
+With `toggle_waveform_on_hover` checked in the view menu, a popup shows the waveform of the
+cluster under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a cluster
+id to its waveform (see `HoverWaveformMixin`).
+
 **Constructor**
 
 
@@ -6388,6 +6414,15 @@ Return the data of a set of clusters, as a dictionary {cluster_id: Bunch}.
 
 ---
 
+#### ClusterScatterView.hide_hover_waveform
+
+
+**`ClusterScatterView.hide_hover_waveform(self)`**
+
+Hide the waveform popup.
+
+---
+
 #### ClusterScatterView.increase_marker_size
 
 
@@ -6427,6 +6462,15 @@ selected clusters (template view, raster view).
 **`ClusterScatterView.on_mouse_click(self, e)`**
 
 Select a cluster by clicking on its template waveform.
+
+---
+
+#### ClusterScatterView.on_mouse_move
+
+
+**`ClusterScatterView.on_mouse_move(self, e)`**
+
+Show the waveform of the hovered cluster, if enabled.
 
 ---
 
@@ -6621,6 +6665,15 @@ When on, the view is automatically updated when the cluster selection changes.
 **`ClusterScatterView.toggle_log_scale(self, dim, checked)`**
 
 Toggle logarithmic scaling for one of the dimensions.
+
+---
+
+#### ClusterScatterView.toggle_waveform_on_hover
+
+
+**`ClusterScatterView.toggle_waveform_on_hover(self, checked)`**
+
+Show the waveform of the data point under the mouse cursor in a popup.
 
 ---
 

@@ -1,7 +1,22 @@
 import os
 
+import numpy as np
+
+from phy.plot import NDC
+from phy.plot.transform import Range
+
 
 def _stop_and_close(qtbot, v):
     if os.environ.get('PHY_TEST_STOP', None):  # pragma: no cover
         qtbot.stop()
     v.close()
+
+
+def _point_to_window(v, point):
+    """Pixel position of a data point of a view whose canvas shows `v.data_bounds`, through
+    pan and zoom."""
+    ndc = Range(v.data_bounds, NDC).apply(np.atleast_2d(point).astype(np.float64))[0]
+    panzoom = v.canvas.panzoom
+    position = (ndc + np.asarray(panzoom.pan)) * np.asarray(panzoom._zoom_aspect())
+    w, h = v.canvas.get_size()
+    return ((position[0] + 1) * w / 2.0, (1 - position[1]) * h / 2.0)

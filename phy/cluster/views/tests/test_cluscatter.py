@@ -8,10 +8,10 @@ import numpy as np
 from numpy.random import RandomState
 from phylib.utils import Bunch, connect, emit
 
-from phy.plot.tests import mouse_click
+from phy.plot.tests import mouse_click, mouse_move
 
 from ..cluscatter import ClusterScatterView
-from . import _stop_and_close
+from . import _point_to_window, _stop_and_close
 
 # ------------------------------------------------------------------------------
 # Test cluster scatter view
@@ -106,3 +106,76 @@ def test_cluster_scatter_view_1(qtbot, tempdir, gui):
     assert len(v.cluster_ids) >= 1
 
     _stop_and_close(qtbot, v)
+
+
+def test_cluster_scatter_view_shows_the_waveform_under_the_cursor(qtbot, gui):
+    # Clusters 0 and 4 set the bounds; 1, 2 and 3 are inside, well apart.
+    positions = {0: (0, 0), 1: (1, 1), 2: (2, 3), 3: (3, 2), 4: (4, 4)}
+    cluster_ids = np.arange(5)
+    info = {c: Bunch(x=float(x), y=float(y), size=1.0) for c, (x, y) in positions.items()}
+    requested = []
+
+    def hover_waveform(cluster_id):
+        requested.append(cluster_id)
+        return Bunch(
+            data=np.sin(np.linspace(0, 2 * np.pi, 30))[np.newaxis, :, np.newaxis],
+            channel_ids=np.array([5]),
+            channel_positions=np.zeros((1, 2)),
+            cluster_id=cluster_id,
+            label='template',
+        )
+
+    v = ClusterScatterView(
+        cluster_info=lambda c: info[c],
+        cluster_ids=cluster_ids,
+        bindings=Bunch({'x_axis': 'x', 'y_axis': 'y', 'size': 'size'}),
+    )
+    v.hover_waveform = hover_waveform
+    v.hover_delay = 0
+    v.show()
+    with qtbot.waitExposed(v.canvas):
+        v.plot()
+    v.attach(gui)
+
+    def hover(cluster_id, offset=(0, 0)):
+        x, y = _point_to_window(v, positions[cluster_id])
+        mouse_move(qtbot, v.canvas, (x + offset[0], y + offset[1]))
+
+    def shown():
+        return v._hover_popup is not None and v._hover_popup.isVisible()
+
+    try:
+        assert not v.show_waveform_on_hover
+        hover(2)
+        assert not requested
+
+        v.toggle_waveform_on_hover(True)
+        hover(2)
+        assert requested == [2]
+        assert shown()
+        # The cluster is not repeated in the title.
+        assert v._hover_popup.title == 'cluster 2 · template · ch 5'
+        i = list(v.all_cluster_ids).index(2)
+        assert v._hover_popup.color == tuple(v.marker_colors[i][:3]) + (1.0,)
+
+        hover(2, offset=(1, -1))
+        assert requested == [2]
+        hover(3)
+        assert requested == [2, 3]
+        assert shown()
+
+        # Between the markers.
+        x1, y1 = _point_to_window(v, positions[1])
+        x2, y2 = _point_to_window(v, positions[2])
+        mouse_move(qtbot, v.canvas, (0.5 * (x1 + x2), 0.5 * (y1 + y2)))
+        assert not shown()
+
+        # The markers grow with the marker size, and so does the hovered area.
+        far = (v.marker_sizes[i] * v.marker_size / 2) + v.hover_distance + 2
+        hover(2, offset=(far, 0))
+        assert not shown()
+        v.marker_size = 3 * v.marker_size
+        hover(2, offset=(far, 0))
+        assert shown()
+    finally:
+        _stop_and_close(qtbot, v)

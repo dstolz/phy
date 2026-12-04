@@ -37,6 +37,7 @@ from phy.cluster._propositions import PropositionStatus
 from phy.cluster.clustering import Clustering
 from phy.cluster.views import (
     AmplitudeView,
+    ClusterScatterView,
     CorrelogramView,
     FeatureView,
     FiringRateView,
@@ -906,6 +907,110 @@ def test_split_waveforms_use_stored_subset_then_raw_data(tempdir):
         model.spike_waveforms = None
         assert controller._get_split_waveforms(0) is not None
     finally:
+        controller.close()
+
+
+def test_spike_waveforms_are_preprocessed_like_the_display(tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    try:
+        model = controller.model
+        model.get_waveforms = _parity_waveforms
+        channel_ids = controller.get_best_channels(0)
+        spike_ids = np.flatnonzero(model.spike_clusters == 0)[:6]
+
+        # Without a stored subset, the model loads every waveform.
+        data = controller._get_spike_waveforms(spike_ids, channel_ids)
+        assert data.dtype == np.float32
+        assert data.shape == (6, MyModel.n_samples_waveforms, len(channel_ids))
+        expected = controller._preprocess_waveforms(_parity_waveforms(spike_ids, channel_ids))
+        np.testing.assert_allclose(data, expected, rtol=1e-5)
+
+        # Spikes in a stored subset come from it, the others from the raw data, in the order
+        # asked for.
+        model.spike_waveforms = Bunch(spike_ids=spike_ids[::2])
+
+        def extract(traces, spike_samples, channel_ids, n_samples_waveforms=None):
+            assert traces is model.traces
+            return np.zeros((len(spike_samples), n_samples_waveforms, len(channel_ids)))
+
+        with patch('phy.apps.base.extract_waveforms', side_effect=extract):
+            data = controller._get_spike_waveforms(spike_ids[::-1], channel_ids)
+        stored = np.isin(spike_ids[::-1], spike_ids[::2])
+        assert np.all(np.abs(data[stored]).max(axis=(1, 2)) > 0)
+        assert np.all(data[~stored] == 0)
+
+        # Without raw data, only the stored waveforms can be loaded.
+        model.traces = None
+        assert controller._get_spike_waveforms(spike_ids, channel_ids) is None
+        assert controller._get_spike_waveforms(spike_ids[::2], channel_ids) is not None
+    finally:
+        controller.close()
+
+
+def test_hover_spike_waveform_follows_the_clustering(tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    try:
+        model = controller.model
+        spike_id = int(np.flatnonzero(model.spike_clusters == 3)[0])
+        bunch = controller._get_hover_spike_waveform(spike_id)
+        channel_ids = controller.get_best_channels(3)
+        assert bunch.cluster_id == 3
+        assert list(bunch.channel_ids) == list(channel_ids)
+        assert bunch.data.shape == (1, MyModel.n_samples_waveforms, len(channel_ids))
+        np.testing.assert_array_equal(
+            bunch.channel_positions, model.channel_positions[channel_ids]
+        )
+        assert len(bunch.channel_labels) == len(channel_ids)
+
+        # The live clustering, not the one on disk, gives the spike's cluster.
+        controller.supervisor.clustering.split([spike_id])
+        new_cluster = int(controller.supervisor.clustering.spike_clusters[spike_id])
+        assert new_cluster != 3
+        assert controller._get_hover_spike_waveform(spike_id).cluster_id == new_cluster
+
+        # Without waveforms, there is no popup.
+        model.get_waveforms = lambda spike_ids, channel_ids: None
+        assert controller._get_hover_spike_waveform(spike_id) is None
+    finally:
+        controller.close()
+
+
+@mark.parametrize(
+    'cls, label',
+    [
+        (MyControllerTmp, 'template'),
+        (MyControllerW, 'mean waveform'),
+        (MyControllerFull, 'template'),
+        (MyController, None),
+    ],
+)
+def test_hover_waveforms_of_the_views(qtbot, tempdir, cls, label):
+    controller = _mock_controller(tempdir, cls)
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        scatter = gui.list_views(ClusterScatterView) or [
+            gui.create_and_add_view('ClusterScatterView')
+        ]
+        amplitude = gui.list_views(AmplitudeView) or [gui.create_and_add_view('AmplitudeView')]
+        scatter, amplitude = scatter[0], amplitude[0]
+        bunch = controller._get_hover_cluster_waveform(2)
+        if label is None:
+            # Without templates nor waveforms, there is no popup, and no amplitude to show.
+            assert bunch is None
+            assert scatter.hover_waveform is None
+            assert scatter.actions.get('toggle_waveform_on_hover') is None
+            assert amplitude is None
+            return
+        # The spike popup needs the individual waveforms.
+        has_waveforms = issubclass(cls, WaveformMixin)
+        assert (amplitude.hover_waveform is not None) == has_waveforms
+        assert (amplitude.actions.get('toggle_waveform_on_hover') is not None) == has_waveforms
+        assert bunch.label == label
+        assert bunch.data.shape[-1] == len(bunch.channel_ids)
+        assert scatter.hover_waveform == controller._get_hover_cluster_waveform
+        assert scatter.actions.get('toggle_waveform_on_hover') is not None
+    finally:
+        gui.close()
         controller.close()
 
 

@@ -16,6 +16,7 @@ from phy.plot.transform import NDC, Range, Rotate, Scale, Translate
 from phy.plot.visuals import HistogramVisual, LineVisual, PatchVisual, ScatterVisual
 from phy.utils.color import add_alpha, selected_cluster_color
 
+from ._hover import HoverWaveformMixin
 from .base import LassoMixin, ManualClusteringView, MarkerSizeMixin, RecordingTimeAxisMixin
 from .histogram import _compute_histogram
 
@@ -27,8 +28,14 @@ logger = logging.getLogger(__name__)
 # -----------------------------------------------------------------------------
 
 
-class AmplitudeView(RecordingTimeAxisMixin, MarkerSizeMixin, LassoMixin, ManualClusteringView):
+class AmplitudeView(
+    HoverWaveformMixin, RecordingTimeAxisMixin, MarkerSizeMixin, LassoMixin, ManualClusteringView
+):
     """This view displays an amplitude plot for all selected clusters.
+
+    With `toggle_waveform_on_hover` checked in the view menu, a popup shows the waveform of the
+    spike under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a spike id
+    to its waveform (see `HoverWaveformMixin`).
 
     Constructor
     -----------
@@ -450,10 +457,46 @@ class AmplitudeView(RecordingTimeAxisMixin, MarkerSizeMixin, LassoMixin, ManualC
 
     def on_mouse_move(self, e):
         if not self._split_threshold_dragging:
+            self._update_hover(e)
             return
         if e.button != 'Right' or 'Alt' not in (e.mouse_press_modifiers or ()):
             return
         self._set_split_threshold_from_pos(e.pos)
+
+    def _hover_target(self, pos):
+        """Return the spike nearest to a mouse position, within its marker, or None.
+
+        The spikes of the selected clusters are drawn over the background spikes, so they are
+        found first.
+
+        """
+        bunchs = self._displayed_bunchs
+        if not bunchs or getattr(self, 'data_bounds', None) is None:
+            return None
+        mouse = np.asarray(self.canvas.panzoom.window_to_ndc(pos), dtype=np.float64).ravel()[:2]
+        scale = self._hover_pixel_scale()
+        radius = 0.5 * self._marker_size + self.hover_distance
+        to_ndc = Range(self.data_bounds, NDC)
+        background = [bunch for bunch in bunchs if bunch.cluster_id is None]
+        selected = [bunch for bunch in bunchs if bunch.cluster_id is not None]
+        for group in (selected, background):
+            best = None
+            for bunch in group:
+                points = np.asarray(bunch.pos, dtype=np.float64)
+                if not len(points):
+                    continue
+                with np.errstate(invalid='ignore'):
+                    d2 = (((to_ndc.apply(points) - mouse) * scale) ** 2).sum(axis=1)
+                d2[~np.isfinite(d2)] = np.inf
+                i = int(np.argmin(d2))
+                if d2[i] <= radius**2 and (best is None or d2[i] < best[0]):
+                    best = (d2[i], bunch, i)
+            if best is not None:
+                _, bunch, i = best
+                spike_id = int(bunch.spike_ids[i])
+                color = np.asarray(bunch.color, dtype=np.float64).ravel()[:4]
+                return spike_id, f'spike {spike_id:,}', tuple(color[:3]) + (1.0,)
+        return None
 
     def on_mouse_release(self, e):
         if not self._split_threshold_dragging:

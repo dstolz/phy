@@ -42,6 +42,15 @@ def mouse_drag(qtbot, c, p0, p1, button='left', modifiers=()):
         _wait(1)
 
 
+def mouse_move(qtbot, c, pos, modifiers=()):
+    """Move the mouse over a canvas without a pressed button."""
+    p = _point(pos)
+    move = QMouseEvent(
+        QEvent.MouseMove, p, p, p, Qt.NoButton, Qt.NoButton, _modifiers_flag(modifiers)
+    )
+    QApplication.sendEvent(c, move)
+
+
 def _modifiers_flag(modifiers):
     out = Qt.NoModifier
     for m in modifiers:

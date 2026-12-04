@@ -35,6 +35,7 @@ from PyQt5.QtCore import (
     QVariant,
     QEventLoop,
     QPoint,
+    QPointF,
     QTimer,
     QThreadPool,
     QRunnable,
@@ -57,6 +58,8 @@ from PyQt5.QtGui import (  # noqa
     QPalette,
     QMouseEvent,
     QPainter,
+    QPen,
+    QPolygonF,
     QGuiApplication,
     QFontDatabase,
     QDrag,
@@ -113,6 +116,11 @@ if os.environ.get('QT_QPA_PLATFORM') == 'offscreen':
         or use a context on macOS. Headless tests only need widget/event semantics, so the
         compatibility canvas intentionally avoids calling `initializeGL()` and `paintGL()`.
         """
+
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            # Like a window, receive the mouse moves without a pressed button.
+            self.setMouseTracking(True)
 
         def grabFramebuffer(self):
             return self.grab()

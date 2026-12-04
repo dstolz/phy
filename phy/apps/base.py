@@ -446,6 +446,64 @@ class WaveformMixin:
         data = data - np.median(data, axis=1)[:, np.newaxis, :]
         return self.raw_data_filter.apply(data, axis=1)
 
+    def _get_spike_waveforms(self, spike_ids, channel_ids):
+        """Return the waveforms of some spikes, preprocessed like in the Waveform View.
+
+        Spikes in a stored waveform subset are loaded from it, and the others from the raw
+        data. Return a float32 array `(n_spikes, n_samples, n_channels)`, in the order of
+        `spike_ids`, or None if some waveforms cannot be loaded.
+
+        """
+        spike_ids = np.asarray(spike_ids, dtype=np.int64)
+        stored = getattr(self.model, 'spike_waveforms', None)
+        in_stored = (
+            np.isin(spike_ids, stored.spike_ids)
+            if stored is not None
+            else np.zeros(len(spike_ids), dtype=bool)
+        )
+        out = None
+        for mask, from_stored in ((in_stored, True), (~in_stored, False)):
+            ids = spike_ids[mask]
+            if not len(ids):
+                continue
+            if stored is None or from_stored:
+                raw = self.model.get_waveforms(ids, channel_ids)
+            elif getattr(self.model, 'traces', None) is None:
+                return None
+            else:
+                # The model would try the stored subset first and warn before falling back to
+                # the raw data, as in `_get_split_waveforms()`.
+                raw = extract_waveforms(
+                    self.model.traces,
+                    self.model.spike_samples[ids],
+                    channel_ids,
+                    n_samples_waveforms=self.model.n_samples_waveforms,
+                )
+            # Preprocess each source separately, as the Waveform View does.
+            data = self._preprocess_waveforms(raw)
+            if data is None:
+                return None
+            if out is None:
+                out = np.empty((len(spike_ids),) + data.shape[1:], dtype=np.float32)
+            out[mask] = data
+        return out
+
+    def _get_hover_spike_waveform(self, spike_id):
+        """Return the waveform of a spike on the best channels of its cluster, for the
+        Amplitude View popup."""
+        cluster_id = int(self.supervisor.clustering.spike_clusters[spike_id])
+        channel_ids = self.get_best_channels(cluster_id)
+        data = self._get_spike_waveforms([spike_id], channel_ids)
+        if data is None:
+            return None
+        return Bunch(
+            data=data,
+            channel_ids=channel_ids,
+            channel_labels=self._get_channel_labels(channel_ids),
+            channel_positions=self.model.channel_positions[channel_ids],
+            cluster_id=cluster_id,
+        )
+
     def _get_split_channels(self, cluster_id, channel_ids=None):
         """Return the channels on which to load the waveforms of a box split.
 
@@ -2855,6 +2913,8 @@ class BaseController:
             split_spike_ids_unique=True,
         )
         view._controller = self
+        # Only GUIs that load spike waveforms (WaveformMixin) show them in a popup.
+        view.hover_waveform = getattr(self, '_get_hover_spike_waveform', None)
 
         @connect
         def on_toggle_spike_reorder(sender, do_reorder):
@@ -2936,6 +2996,19 @@ class BaseController:
     # Cluster scatter view
     # -------------------------------------------------------------------------
 
+    def _get_hover_cluster_waveform(self, cluster_id):
+        """Return the templates of a cluster, or else its mean waveform, for the Cluster
+        Scatter View popup. Return None when the GUI has neither."""
+        functions = dict(_concatenate_parents_attributes(self.__class__, '_waveform_functions'))
+        for name, label in (('templates', 'template'), ('mean_waveforms', 'mean waveform')):
+            if name in functions:
+                bunch = getattr(self, functions[name])(cluster_id)
+                if bunch is None or bunch.get('data', None) is None:
+                    return None
+                bunch.label = label
+                return bunch
+        return None
+
     def create_cluster_scatter_view(self):
         """Create a cluster scatter view."""
         view = ClusterScatterView(
@@ -2943,6 +3016,9 @@ class BaseController:
             cluster_info=self.supervisor.get_cluster_info,
             # bindings={'x_axis': 'amp', 'y_axis': 'depth', 'size': 'fr'},
         )
+        functions = dict(_concatenate_parents_attributes(self.__class__, '_waveform_functions'))
+        if 'templates' in functions or 'mean_waveforms' in functions:
+            view.hover_waveform = self._get_hover_cluster_waveform
 
         def _update():
             view.set_cluster_ids(self.supervisor.clustering.cluster_ids)

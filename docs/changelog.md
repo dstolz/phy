@@ -95,6 +95,10 @@ behavior they verify rather than listed separately.
   standard deviation of the sampled waveforms, in a fainter shade of the
   cluster color, and the y axis is scaled to fit the bands. Set
   `WaveformView.std_band_alpha` in a plugin to change the band's opacity.
+- Show the waveform of the point under the mouse cursor in a popup: the spike's
+  waveform in the Amplitude View, on the best channels of its cluster, and the
+  cluster's templates, or else its mean waveform, in the Cluster Scatter View.
+  Turn it on with **View > Toggle waveform on hover** in each view.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands
