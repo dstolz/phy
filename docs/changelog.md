@@ -167,8 +167,15 @@ behavior they verify rather than listed separately.
   reused the cached list.
 - `Space` selects the next similar cluster again after an action that changed
   nothing: a split without selected spikes or with a rejected selection, an
-  undo or redo with nothing left to undo or redo, or the `:s` and `:f`
-  snippets. Previously `Space` did nothing until another action completed.
+  undo or redo with nothing left to undo or redo, the `:s` and `:f` snippets,
+  `Home`, `End`, or `V` pressed with no cluster selected. Previously `Space`
+  did nothing until another action completed.
+- An action started while a merge, split, undo or redo is still updating the
+  views, such as `Ctrl+Z` pressed right after `G` with the Raster or Template
+  View open, no longer makes the first action complete twice. Previously the
+  first action's follow-up also ran with the second action's change, which
+  could select the wrong clusters or stop the second action halfway with an
+  error.
 - A split request when no open view can select spikes reports that no spikes
   are selected instead of raising an error.
 - Labeling a computed Cluster View column, such as `:l KSLabel good` or

@@ -191,6 +191,38 @@ def test_task_logger_cleans_temporary_callback_and_queue_after_failure(tl):
     assert tl._history == history
 
 
+def test_task_logger_completes_callback_task_once(tl):
+    """A second call of the completion callback is ignored."""
+
+    def merge(cluster_ids, to, callback=None):
+        callback(Bunch(deleted=cluster_ids, added=[to]))
+        callback(Bunch(deleted=cluster_ids, added=[to + 1]))
+
+    tl.supervisor.merge = merge
+    tl.enqueue(tl.supervisor, 'merge', [0, 100], 1000)
+    tl.process()
+
+    assert [task[1] for task in tl._history] == ['merge']
+    assert tl.supervisor.post_actions[1].added == [1000]
+    assert tl.has_finished()
+
+
+def test_task_logger_completes_on_first_cluster_event_once(tl):
+    """An action without callback completes on its first `cluster` event, and only once."""
+
+    def move(which, group):
+        emit('cluster', tl.supervisor, Bunch(metadata_changed=which, metadata_value=group))
+        emit('cluster', tl.supervisor, Bunch(metadata_changed=[1], metadata_value=group))
+
+    tl.supervisor.move = move
+    tl.enqueue(tl.supervisor, 'move', [0], 'good')
+    tl.process()
+
+    assert [task[1] for task in tl._history] == ['move']
+    assert tl.supervisor.post_actions == ('move', None, [0])
+    assert tl.has_finished()
+
+
 # ------------------------------------------------------------------------------
 # Test cluster and similarity views
 # ------------------------------------------------------------------------------
@@ -2664,11 +2696,39 @@ def test_supervisor_merge_move(qtbot, supervisor):
     _assert_selected(supervisor, [2])
 
 
-@mark.parametrize('action', ['split', 'undo', 'redo', 'label', 'sort'])
-def test_supervisor_action_without_cluster_change_completes(qtbot, supervisor, action):
+def _record_completions(monkeypatch, task_logger):
+    """Record the name and output of each task completion, which enqueues its follow-ups."""
+    completions = []
+    enqueue_after = task_logger.enqueue_after
+
+    def recording_enqueue_after(task, output):
+        completions.append((task.name, output))
+        enqueue_after(task, output)
+
+    monkeypatch.setattr(task_logger, 'enqueue_after', recording_enqueue_after)
+    return completions
+
+
+def _logged(supervisor, name):
+    """The tasks of a given name in the task log."""
+    return [task for task in supervisor.task_logger._history if task[1] == name]
+
+
+@mark.parametrize(
+    'action',
+    ['split', 'undo', 'redo', 'label', 'sort', 'merge', 'move', 'filter', 'clear_filter'],
+)
+def test_supervisor_action_without_cluster_change_completes(
+    qtbot, monkeypatch, supervisor, action
+):
     """An action that changes no cluster must complete its task: while the task queue is
-    marked as processing, the `next` action is ignored."""
+    marked as processing, the `next` action is ignored. It completes without output: no undo
+    history entry, no task log entry, no follow-up."""
     _select(supervisor, [30], [20])
+    history = supervisor._global_history
+    n_entries, position = len(history), history.current_position
+    n_logged = len(_logged(supervisor, action))
+    completions = _record_completions(monkeypatch, supervisor.task_logger)
 
     if action == 'split':
         # No view has selected spikes.
@@ -2678,16 +2738,185 @@ def test_supervisor_action_without_cluster_change_completes(qtbot, supervisor, a
         supervisor.actions.label('n_spikes', 5)
     elif action == 'sort':
         supervisor.select_actions.sort('id', 'desc')
+    elif action == 'merge':
+        # A single cluster cannot be merged.
+        supervisor.actions.merge([30])
+    elif action == 'move':
+        # No cluster to move.
+        supervisor.actions.move('good', [])
+    elif action == 'filter':
+        supervisor.select_actions.filter('id >= 0')
+    elif action == 'clear_filter':
+        supervisor.select_actions.clear_filter()
     else:
         # Nothing to undo or redo.
         getattr(supervisor.actions, action)()
     supervisor.block()
     assert supervisor.task_logger.has_finished()
     _assert_selected(supervisor, [30, 20])
+    assert (len(history), history.current_position) == (n_entries, position)
+    assert len(_logged(supervisor, action)) == n_logged
+    assert completions == []
 
     supervisor.select_actions.next()
     supervisor.block()
     _assert_selected(supervisor, [30, 11])
+
+
+@mark.parametrize(
+    'action, description',
+    [
+        ('merge', 'merge'),
+        ('split', 'assign'),
+        ('move', 'metadata_group'),
+        ('label', 'metadata_test_label'),
+        ('undo', 'assign'),
+        ('redo', 'merge'),
+    ],
+)
+def test_supervisor_action_completes_once(monkeypatch, supervisor, action, description):
+    """An action that changes clusters completes its task once, with the UpdateInfo of its
+    change as output: one task log entry, one run of its follow-ups, one undo history step."""
+    _select(supervisor, [30], [20])
+    if action in ('undo', 'redo'):
+        supervisor.actions.merge()
+        supervisor.block()
+    if action == 'redo':
+        supervisor.actions.undo()
+        supervisor.block()
+    history = supervisor._global_history
+    n_entries, position = len(history), history.current_position
+    n_logged = len(_logged(supervisor, action))
+    completions = _record_completions(monkeypatch, supervisor.task_logger)
+
+    if action == 'split':
+        supervisor.actions.split([1, 2])
+    elif action == 'move':
+        supervisor.actions.move('good', 'similar')
+    elif action == 'label':
+        supervisor.actions.label('test_label', 'checked')
+    else:
+        getattr(supervisor.actions, action)()
+    supervisor.block()
+
+    assert supervisor.task_logger.has_finished()
+    assert [name for name, _ in completions] == [action]
+    assert completions[0][1].description == description
+    assert len(_logged(supervisor, action)) == n_logged + 1
+    if action == 'undo':
+        assert (len(history), history.current_position) == (n_entries, position - 1)
+    elif action == 'redo':
+        assert (len(history), history.current_position) == (n_entries, position + 1)
+    else:
+        assert (len(history), history.current_position) == (n_entries + 1, position + 1)
+
+
+@mark.parametrize('nested', ['label', 'undo'])
+def test_supervisor_action_started_during_cluster_event_completes_once(
+    monkeypatch, supervisor, nested
+):
+    """An action can start while the `cluster` event of another one is delivered: with the
+    Raster or Template View open, the replot after a merge processes pending shortcuts. Each
+    action completes once, with its own change. The merge used to complete a second time, with
+    the change of the nested action, and fail."""
+    _select(supervisor, [30], [20])
+    supervisor.actions.label('test_label', 'before', [10])
+    supervisor.block()
+    completions = _record_completions(monkeypatch, supervisor.task_logger)
+    started = []
+
+    @connect(sender=supervisor)
+    def on_cluster(sender, up):
+        if started:
+            return
+        started.append(up)
+        if nested == 'label':
+            supervisor.actions.label('test_label', 'nested', [10])
+        else:
+            # The merge is not in the undo history yet: this undoes the label.
+            supervisor.actions.undo()
+
+    try:
+        supervisor.actions.merge()
+        supervisor.block()
+    finally:
+        unconnect(on_cluster)
+
+    assert sorted(name for name, _ in completions) == sorted(['merge', nested])
+    outputs = dict(completions)
+    assert outputs['merge'].description == 'merge'
+    assert outputs['merge'].added == [31]
+    assert outputs[nested].description == 'metadata_test_label'
+    assert supervisor.task_logger.has_finished()
+    assert supervisor.selected == [31]
+    label = 'nested' if nested == 'label' else 123
+    assert supervisor.cluster_meta.get('test_label', 10) == label
+
+    # The undo history matches the changes.
+    supervisor.actions.undo()
+    supervisor.block()
+    assert {30, 20} <= set(supervisor.clustering.cluster_ids)
+    assert 31 not in supervisor.clustering.cluster_ids
+    assert supervisor.selected == [30, 20]
+    assert supervisor.cluster_meta.get('test_label', 10) == label
+
+
+@mark.parametrize('action', ['first', 'last', 'toggle_merge_mode'])
+def test_supervisor_selection_action_completes(supervisor, action):
+    """Home and End, and V without a selected cluster, complete their task. They used to leave
+    the task queue marked as processing, so that Space did nothing afterwards."""
+    selected = {'first': [30], 'last': [1], 'toggle_merge_mode': []}[action]
+
+    getattr(supervisor.select_actions, action)()
+    supervisor.block()
+    assert supervisor.task_logger.has_finished()
+    assert not supervisor.selection.state.is_merge_mode
+    _assert_selected(supervisor, selected)
+
+    supervisor.select_actions.next()
+    supervisor.block()
+    if selected:
+        # The first similar cluster.
+        assert supervisor.selected_clusters == selected
+        assert len(supervisor.selected_similar) == 1
+    else:
+        # The first cluster.
+        _assert_selected(supervisor, [30])
+
+
+@mark.parametrize('fails', ['before_event', 'after_event'])
+def test_supervisor_failing_action_leaves_queue_idle(monkeypatch, supervisor, fails):
+    """An action that raises leaves the task queue idle and its completion listener
+    unconnected: the event of a later action does not complete the failed task."""
+    _select(supervisor, [30], [20])
+    completions = _record_completions(monkeypatch, supervisor.task_logger)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError('action failed')
+
+    with monkeypatch.context() as m:
+        if fails == 'before_event':
+            m.setattr(supervisor.clustering, 'merge', fail)
+        else:
+            # The merge has changed the clusters and completed when its history is recorded.
+            m.setattr(supervisor._global_history, 'action', fail)
+        with raises(RuntimeError, match='action failed'):
+            supervisor.actions.merge()
+
+    task_logger = supervisor.task_logger
+    assert task_logger.has_finished()
+    assert task_logger._queue == []
+    assert not any(
+        getattr(callback, '__name__', None) == '_cluster_callback'
+        for _, _, callback, _ in _EVENT._callbacks
+    )
+    merges = [] if fails == 'before_event' else ['merge']
+    assert [name for name, _ in completions] == merges
+
+    supervisor.actions.label('test_label', 'after', [10])
+    supervisor.block()
+    assert [name for name, _ in completions] == merges + ['label']
+    assert task_logger.has_finished()
 
 
 def test_supervisor_split_0(qtbot, supervisor):

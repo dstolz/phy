@@ -92,8 +92,30 @@ class QueuedTask:
 
 
 class TaskLogger:
-    """Internal object that gandles all clustering actions and the automatic actions that
-    should follow as part of the "wizard"."""
+    """Internal object that handles all clustering actions and the automatic actions that
+    should follow as part of the "wizard".
+
+    `process()` runs the oldest queued task. Each task completes exactly once: its completion
+    logs the task with its output, runs its follow-ups (`_after_<name>`, which choose the
+    selection after a merge, split or move) and processes the queue again.
+
+    * An action with a `callback` argument completes when it calls the callback, with the
+      callback argument as output. A second call is ignored.
+    * Any other action (merge, split, label, move, undo, redo, sort, filter, clear_filter)
+      completes on the first `cluster` event that the supervisor emits while it is the
+      innermost running action, with the `UpdateInfo` of that event as output. It completes
+      during the emission, before the action method returns: `merge()` and `split()` record
+      the selection set by the follow-ups in their undo history entry, for redo to restore.
+      The events of an action started meanwhile, from an event handler or a follow-up,
+      complete that action instead.
+    * Such an action that emits no `cluster` event changed nothing (a split without spikes,
+      an undo with nothing to undo, a rejected label, a sort). It completes when it returns,
+      without output: it is neither logged nor followed up, and the queue is processed again.
+
+    An action that raises before it completes never completes. Its exception clears the
+    queue.
+
+    """
 
     # Whether to auto select next clusters after a merge.
     auto_select_after_action = False
@@ -107,6 +129,8 @@ class TaskLogger:
         self._history = []
         # Tasks that have yet to be performed.
         self._queue = []
+        # Running tasks that complete on a `cluster` event, innermost last.
+        self._running = []
 
     def enqueue(self, sender, name, *args, output=None, **kwargs):
         """Enqueue an action, which has a sender, a function name, a list of arguments,
@@ -157,23 +181,34 @@ class TaskLogger:
         self.process()
 
     def _eval(self, task):
-        """Evaluate a task and call a callback function."""
+        """Run a task. The class docstring describes when it completes."""
         sender, name, args, kwargs = task
         logger.log(5, 'Calling %s.%s(%s)', sender.__class__.__name__, name, args, kwargs)
         f = getattr(sender, name)
-        callback = partial(self._callback, task)
+        completed = []
+
+        def callback(output):
+            # Completing twice would log the task twice and run its follow-ups twice.
+            if completed:
+                logger.log(5, 'Task %s has already completed.', name)
+                return
+            completed.append(True)
+            self._callback(task, output)
+
         argspec = inspect.getfullargspec(f)
         argspec = argspec.args + argspec.kwonlyargs
         if 'callback' in argspec:
             f(*args, **kwargs, callback=callback)
         else:
-            # HACK: use on_cluster event instead of callback.
-            completed = []
+            # Without a callback, the action completes on its own `cluster` event.
 
             def _cluster_callback(tsender, up):
-                completed.append(True)
-                self._callback(task, up)
+                # Leave the event of an action started while this one runs to that action:
+                # this listener is still connected, and its output is not this action's.
+                if self._running and self._running[-1] is task:
+                    callback(up)
 
+            self._running.append(task)
             connect(_cluster_callback, event='cluster', sender=self.supervisor)
             try:
                 f(*args, **kwargs)
@@ -182,11 +217,14 @@ class TaskLogger:
                 # completion callback attached. Otherwise an unrelated later metadata
                 # action is replayed as completion of the failed task.
                 unconnect(_cluster_callback)
+                self._running.pop()
             if not completed:
                 # The action changed no cluster: a split without selected spikes, an undo
                 # without history, a rejected label, a sort or a filter. No `cluster` event
-                # will complete this task, so move on. Otherwise the queue would stay marked
-                # as processing, and the `next` action would be ignored.
+                # will complete this task, so it completes now, without output: there is
+                # nothing to log or follow up. Otherwise the queue would stay marked as
+                # processing, and the `next` action would be ignored.
+                completed.append(True)
                 self.process()
 
     def process(self):
@@ -2437,6 +2475,9 @@ class Supervisor:
         self._settle_selection()
         if not self.selection.state.cluster_ids:
             logger.warning('Select at least one Cluster View row before entering Merge mode.')
+            # Nothing changes, but complete the task for the TaskLogger.
+            if callback:
+                callback(None)
             return
         change = self.selection.enter_merge_mode(self._workflow_context())
         self._show_merge_view()
@@ -2774,13 +2815,14 @@ class Supervisor:
         """Select the first cluster in the cluster view."""
         if self._reject_cluster_action_in_merge_mode('first'):
             return
-        self.cluster_view.first()
+        # The TaskLogger passes a callback that completes the task.
+        self.cluster_view.first(callback=callback)
 
     def last(self, callback=None):
         """Select the last cluster in the cluster view."""
         if self._reject_cluster_action_in_merge_mode('last'):
             return
-        self.cluster_view.last()
+        self.cluster_view.last(callback=callback)
 
     # Other actions
     # -------------------------------------------------------------------------
