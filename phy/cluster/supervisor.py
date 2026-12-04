@@ -168,7 +168,10 @@ class TaskLogger:
             f(*args, **kwargs, callback=callback)
         else:
             # HACK: use on_cluster event instead of callback.
+            completed = []
+
             def _cluster_callback(tsender, up):
+                completed.append(True)
                 self._callback(task, up)
 
             connect(_cluster_callback, event='cluster', sender=self.supervisor)
@@ -179,6 +182,12 @@ class TaskLogger:
                 # completion callback attached. Otherwise an unrelated later metadata
                 # action is replayed as completion of the failed task.
                 unconnect(_cluster_callback)
+            if not completed:
+                # The action changed no cluster: a split without selected spikes, an undo
+                # without history, a rejected label, a sort or a filter. No `cluster` event
+                # will complete this task, so move on. Otherwise the queue would stay marked
+                # as processing, and the `next` action would be ignored.
+                self.process()
 
     def process(self):
         """Process all tasks in queue."""
@@ -2286,8 +2295,10 @@ class Supervisor:
             return
         if spike_ids is None:
             # Concatenate all spike_ids returned by views who respond to request_split.
-            spike_ids = emit('request_split', self)
-            spike_ids = np.concatenate(spike_ids).astype(np.int64)
+            # A view may return None, and no view may respond at all.
+            responses = emit('request_split', self) or ()
+            spike_ids = [ids for ids in responses if ids is not None]
+            spike_ids = np.concatenate(spike_ids or [[]]).astype(np.int64)
             assert spike_ids.dtype == np.int64
             assert spike_ids.ndim == 1
         if len(spike_ids) == 0:

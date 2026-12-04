@@ -2664,6 +2664,32 @@ def test_supervisor_merge_move(qtbot, supervisor):
     _assert_selected(supervisor, [2])
 
 
+@mark.parametrize('action', ['split', 'undo', 'redo', 'label', 'sort'])
+def test_supervisor_action_without_cluster_change_completes(qtbot, supervisor, action):
+    """An action that changes no cluster must complete its task: while the task queue is
+    marked as processing, the `next` action is ignored."""
+    _select(supervisor, [30], [20])
+
+    if action == 'split':
+        # No view has selected spikes.
+        supervisor.actions.split()
+    elif action == 'label':
+        # A computed column cannot be labeled.
+        supervisor.actions.label('n_spikes', 5)
+    elif action == 'sort':
+        supervisor.select_actions.sort('id', 'desc')
+    else:
+        # Nothing to undo or redo.
+        getattr(supervisor.actions, action)()
+    supervisor.block()
+    assert supervisor.task_logger.has_finished()
+    _assert_selected(supervisor, [30, 20])
+
+    supervisor.select_actions.next()
+    supervisor.block()
+    _assert_selected(supervisor, [30, 11])
+
+
 def test_supervisor_split_0(qtbot, supervisor):
     _select(supervisor, [1, 2])
     _assert_selected(supervisor, [1, 2])

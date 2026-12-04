@@ -165,6 +165,12 @@ behavior they verify rather than listed separately.
 - Peak channel similarity, and the example mean-waveform similarity plugin,
   list clusters created after a cluster was first compared. Previously they
   reused the cached list.
+- `Space` selects the next similar cluster again after an action that changed
+  nothing: a split without selected spikes or with a rejected selection, an
+  undo or redo with nothing left to undo or redo, or the `:s` and `:f`
+  snippets. Previously `Space` did nothing until another action completed.
+- A split request when no open view can select spikes reports that no spikes
+  are selected instead of raising an error.
 - Labeling a computed Cluster View column, such as `:l KSLabel good` or
   `:l amp 10`, is rejected with a status bar message. Previously the label
   emptied that column for every other cluster, and a label on a Kilosort
