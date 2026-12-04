@@ -351,6 +351,18 @@ def _saved_sort_keys(state):
     return current
 
 
+def _merge_column_order(remembered, shown):
+    """Return the shown column order, with each remembered column that is not shown placed
+    right after the column that precedes it in the remembered order."""
+    order = list(shown)
+    previous = None
+    for name in remembered:
+        if name not in order:
+            order.insert(order.index(previous) + 1 if previous is not None else 0, name)
+        previous = name
+    return order
+
+
 class ClusterView(Table):
     """Display a table of all clusters with metrics and labels as columns. Derive from Table.
 
@@ -481,7 +493,8 @@ class SimilarityView(ClusterView):
     similarity column.
 
     This view displays clusters similar to the clusters currently selected
-    in the cluster view.
+    in the cluster view. The similarity function can add columns, given after `similarity`
+    in `columns` (see `Supervisor.similarity_columns`).
 
     Events
     ------
@@ -496,6 +509,15 @@ class SimilarityView(ClusterView):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self._similarity_columns_fitted = False
+
+    def _reset_table(self, data=None, columns=(), sort=None):
+        """Recreate the table with specified columns, data, and sort."""
+        super()._reset_table(data=data, columns=columns, sort=sort)
+        # Fit the column widths again on the next rows, so that new columns fit their values.
+        self._similarity_columns_fitted = False
+        # Check the filter again: it may name a column that has just come or gone.
+        if self._filter_text:
+            self._set_filter(self._filter_text, update_text_field=False)
 
     def set_selected_index_offset(self, n):
         """Set the index of the selected cluster, used for correct coloring in the similarity
@@ -839,7 +861,9 @@ class Supervisor:
     cluster_metrics : dict
         Maps a metric name to a function `cluster_id => value`
     similarity : function
-        Maps a cluster id to a list of pairs `[(similar_cluster_id, similarity), ...]`
+        Maps a cluster id to a list of candidates `[(similar_cluster_id, similarity), ...]`.
+        A candidate can also be a triple `(similar_cluster_id, similarity, info)`, where
+        `info` is a dictionary `{column_name: value}` filling the `similarity_columns`.
     new_cluster_id : function
         Function that takes no argument and returns a brand new cluster id (smallest cluster id
         not used in the cache).
@@ -854,6 +878,11 @@ class Supervisor:
     skip_masked_clusters : bool
         Whether automatic navigation and similar-cluster selection skip noise and MUA
         clusters. The default is True.
+    similarity_columns : list
+        Names of extra similarity view columns, shown right after `similarity` and filled
+        from the `info` of each candidate. A candidate without a value shows an empty cell.
+        Names already used by the similarity view (`id`, `similarity`, a metric, a label,
+        `group`, `is_masked`) are left out with a warning.
 
     Events
     ------
@@ -889,6 +918,7 @@ class Supervisor:
         n_similar_clusters_to_select=None,
         skip_masked_clusters=True,
         merge_propositions=None,
+        similarity_columns=None,
     ):
         super().__init__()
         self.context = context
@@ -944,6 +974,9 @@ class Supervisor:
         # Create the ClusterMeta instance.
         self.cluster_meta = create_cluster_meta(cluster_groups or {}, self.cluster_labels)
 
+        # Checked against the metric and label names, so after the cluster metadata.
+        self.similarity_columns = similarity_columns
+
         # Create the GlobalHistory instance.
         self._global_history = GlobalHistory(
             process_ups=_process_ups,
@@ -995,6 +1028,39 @@ class Supervisor:
         if not isinstance(value, bool):
             raise ValueError('skip_masked_clusters must be a boolean.')
         return value
+
+    def _validate_similarity_columns(self, columns):
+        """Return the extra similarity view columns as a tuple of names, without the names
+        that the similarity view already uses."""
+        if columns is None:
+            return ()
+        if isinstance(columns, str):
+            raise ValueError('similarity_columns must be a list of column names.')
+        columns = tuple(columns)
+        for name in columns:
+            if not isinstance(name, str) or not name:
+                raise ValueError(f'A similarity column name must be a string, not {name!r}.')
+        # An extra value of one of these names would replace the cluster's own value: a
+        # column, the group that colors the row, or the mask that navigation skips.
+        taken = {
+            'id',
+            'similarity',
+            'is_masked',
+            *self.columns,
+            *self.cluster_metrics,
+            *self.cluster_meta.fields,
+        }
+        out = []
+        for name in dict.fromkeys(columns):
+            if name in taken:
+                logger.warning(
+                    'The similarity column `%s` is not shown: the similarity view already '
+                    'has a column or value of that name.',
+                    name,
+                )
+            else:
+                out.append(name)
+        return tuple(out)
 
     def _save_spikes_per_cluster(self):
         """Cache on the disk the dictionary with the spikes belonging to each cluster."""
@@ -1069,11 +1135,19 @@ class Supervisor:
         sim = self.similarity(cluster_id) or []
         # Only keep existing clusters.
         clusters_set = set(self.clustering.cluster_ids)
-        data = [
-            dict(similarity=f'{s:.3f}', **self.get_cluster_info(c))
-            for c, s in sim
-            if c in clusters_set
-        ]
+        columns = self.similarity_columns
+        data = []
+        for candidate in sim:
+            # `(cluster_id, similarity)`, or `(cluster_id, similarity, info)` with the values
+            # of the extra similarity columns.
+            c, s, info = candidate if len(candidate) == 3 else (*candidate, None)
+            if c not in clusters_set:
+                continue
+            info = info or {}
+            row = {name: info.get(name) for name in columns}
+            # The cluster's own values come last, so an extra value never replaces them.
+            row.update(self.get_cluster_info(c), similarity=f'{s:.3f}')
+            data.append(row)
         return data
 
     @staticmethod
@@ -1095,7 +1169,9 @@ class Supervisor:
     def _restore_table_workflow_state(view, state):
         if not state:
             return
-        sort = state.get('sort')
+        # A sort only on columns that have gone since, such as extra similarity columns,
+        # leaves the current sort in place rather than unsorting the table.
+        sort = [key for key in _normalize_sort_keys(state.get('sort')) if key[0] in view.columns]
         if sort:
             view.set_sort_keys(sort)
         view.filter(state.get('filter', ''))
@@ -1150,7 +1226,7 @@ class Supervisor:
         # Create the similarity view.
         self.similarity_view = SimilarityView(
             gui,
-            columns=self.columns + ['similarity'],
+            columns=self.columns + ['similarity'] + list(self.similarity_columns),
             sort=('similarity', 'desc'),
             skip_masked=self.skip_masked_clusters,
         )
@@ -2064,6 +2140,21 @@ class Supervisor:
         ss = self.similarity_view.state
         return Bunch({'cluster_view': Bunch(sc), 'similarity_view': Bunch(ss)})
 
+    @property
+    def similarity_columns(self):
+        """Names of the extra similarity view columns, shown right after `similarity`.
+
+        They are filled from the `info` dictionary of the candidates returned by the
+        similarity function. Assign them before `attach()`, like `similarity`; afterwards,
+        change them with `set_similarity()`.
+
+        """
+        return self._similarity_columns
+
+    @similarity_columns.setter
+    def similarity_columns(self, columns):
+        self._similarity_columns = self._validate_similarity_columns(columns)
+
     def attach(self, gui):
         """Attach to the GUI."""
 
@@ -2781,20 +2872,49 @@ class Supervisor:
                 start = cluster_ids.index(selected[-1]) + 1
         self.similarity_view.select(cluster_ids[start : start + n], callback=callback)
 
-    def set_similarity(self, similarity, callback=None):
+    def set_similarity(self, similarity, columns=None, callback=None):
         """Rank the clusters in the similarity view with another similarity function.
 
-        `similarity` maps a cluster id to a list of pairs `(cluster_id, similarity)`. The
-        similarity view is recomputed for the current reference cluster, and its selection,
-        which belonged to the previous ranking, is cleared.
+        `similarity` maps a cluster id to a list of candidates `(cluster_id, similarity)` or
+        `(cluster_id, similarity, info)`, where `info` is a dictionary `{column_name: value}`.
+        `columns` replaces the extra columns shown right after `similarity` and filled from
+        `info` (see `similarity_columns`); `None` means no extra column. The similarity view
+        is recomputed for the current reference cluster, and its selection, which belonged to
+        the previous ranking, is cleared.
 
         """
+        # Invalid column names raise before anything changes.
+        self.similarity_columns = columns
         self.similarity = similarity
         if getattr(self, 'similarity_view', None) is None:
             return
         self._settle_selection()
+        self._update_similarity_view_columns()
         change = self.selection.clear_similarity_selection()
         self._apply_selection_change(change, callback=callback)
+
+    def _update_similarity_view_columns(self):
+        """Show the current `similarity_columns` in the similarity view, keeping the sort and
+        the column order of the columns that remain."""
+        view = self.similarity_view
+        base = view.columns[: view.columns.index('similarity') + 1]
+        columns = base + list(self.similarity_columns)
+        if columns == view.columns:
+            return
+        # Remember where the columns that go were, to put them back there if they come back.
+        order = _merge_column_order(
+            self._table_column_orders.get('similarity', ()), view.column_order()
+        )
+        self._table_column_orders['similarity'] = order
+        # A sort on columns that go falls back to the default sort of the similarity view.
+        sort = [key for key in view.sort_keys if key[0] in columns] or [('similarity', 'desc')]
+        # The table is empty until the similarity view is reset for the reference cluster.
+        self._suspend_presentation_order_sync = True
+        try:
+            view._reset_table(columns=columns, sort=sort)
+            view.set_column_order(order)
+        finally:
+            self._suspend_presentation_order_sync = False
 
     def set_skip_masked_clusters(self, skip_masked, callback=None):
         """Set whether automatic navigation and selection skip noise and MUA clusters."""

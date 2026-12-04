@@ -2382,6 +2382,304 @@ def test_supervisor_restores_independent_table_column_orders(gui, cluster_ids, s
     assert supervisor.merge_view.column_order()[:2] == ['n_spikes', 'id']
 
 
+def _with_info(similarity, info):
+    """Return a similarity function whose candidates carry `info(cluster_id)` as a third
+    element, or are pairs when it is None."""
+
+    def f(cluster_id):
+        out = []
+        for c, s in similarity(cluster_id):
+            i = info(c)
+            out.append((c, s) if i is None else (c, s, i))
+        return out
+
+    return f
+
+
+def _cells(view, name):
+    """Return the displayed values of a table column, by cluster id."""
+    column = view.columns.index(name)
+    return {
+        view._model._rows[row]['id']: view._model.index(row, column).data(Qt.DisplayRole)
+        for row in range(view._model.rowCount())
+    }
+
+
+def test_similarity_view_without_similarity_columns(supervisor):
+    assert supervisor.similarity_columns == ()
+    sv = supervisor.similarity_view
+    _select(supervisor, [30])
+
+    assert sv.columns == ['id', 'n_spikes', 'test_label', 'similarity']
+    assert sv.get(20) == {
+        'id': 20,
+        'n_spikes': 2,
+        'test_label': None,
+        'group': None,
+        'is_masked': False,
+        'similarity': '50.300',
+    }
+
+
+def test_similarity_columns_show_candidate_info(gui, cluster_ids, cluster_groups, similarity):
+    info = {
+        20: {'shape': 0.95, 'ccg': 3, 'other': 'not a column'},
+        11: {'shape': 0.5},
+        10: {'shape': 0.25, 'ccg': None},
+        # The other candidates are pairs.
+    }
+    supervisor = Supervisor(
+        np.repeat(cluster_ids, 2),
+        cluster_groups=cluster_groups,
+        similarity=_with_info(similarity, info.get),
+        similarity_columns=['shape', 'ccg'],
+    )
+    assert supervisor.similarity_columns == ('shape', 'ccg')
+    supervisor.attach(gui)
+    sv = supervisor.similarity_view
+    _select(supervisor, [30])
+
+    assert sv.columns == ['id', 'n_spikes', 'similarity', 'shape', 'ccg']
+    assert sv.column_order() == sv.columns
+    assert sv.sort_keys == [('similarity', 'desc')]
+    assert sv.get_ids() == [20, 11, 10, 2, 1, 0]
+    assert _cells(sv, 'similarity')[20] == '50.300'
+    assert _cells(sv, 'shape') == {20: 0.95, 11: 0.5, 10: 0.25, 2: '', 1: '', 0: ''}
+    assert _cells(sv, 'ccg') == {20: 3, 11: '', 10: '', 2: '', 1: '', 0: ''}
+    assert 'other' not in sv.get(20)
+    header = sv.table_view.horizontalHeader()
+    assert [header.sectionResizeMode(i) for i in range(5)] == [QHeaderView.Interactive] * 5
+
+
+def test_set_similarity_adds_and_removes_similarity_columns(supervisor, similarity):
+    sv = supervisor.similarity_view
+    header = sv.table_view.horizontalHeader()
+    _select(supervisor, [30], [20])
+    ids = sv.get_ids()
+    base = ['id', 'n_spikes', 'test_label', 'similarity']
+    assert sv.columns == base
+
+    with_info = _with_info(similarity, lambda c: {'shape': c / 100, 'ccg': c})
+    supervisor.set_similarity(with_info, columns=('shape', 'ccg'))
+    supervisor.block()
+
+    assert supervisor.similarity is with_info
+    assert supervisor.similarity_columns == ('shape', 'ccg')
+    assert sv.columns == sv.column_order() == base + ['shape', 'ccg']
+    assert [sv._model.headerData(i, Qt.Horizontal) for i in range(header.count())] == sv.columns
+    assert sv.sort_keys == [('similarity', 'desc')]
+    assert sv.get_ids() == ids
+    assert supervisor.selected_similar == []
+    assert _cells(sv, 'shape')[20] == 0.2
+    assert _cells(sv, 'ccg')[20] == 20
+    # The new columns are fitted to their values, and then keep their widths.
+    assert [header.sectionResizeMode(i) for i in range(6)] == [QHeaderView.Interactive] * 6
+    for i in (4, 5):
+        assert header.sectionSize(i) >= sv.table_view.sizeHintForColumn(i)
+
+    # Back to a similarity function that returns pairs, with the old two-argument call.
+    supervisor.set_similarity(similarity)
+    supervisor.block()
+
+    assert supervisor.similarity_columns == ()
+    assert sv.columns == sv.column_order() == base
+    assert header.count() == 4
+    assert sv.sort_keys == [('similarity', 'desc')]
+    assert sv.get_ids() == ids
+    assert 'shape' not in sv.get(20)
+
+
+def test_similarity_columns_never_replace_cluster_values(
+    monkeypatch, gui, cluster_ids, cluster_groups, cluster_labels, similarity
+):
+    warnings = []
+    monkeypatch.setattr(
+        _supervisor.logger, 'warning', lambda msg, *args: warnings.append(msg % args)
+    )
+    names = ('id', 'similarity', 'n_spikes', 'test_label', 'group', 'is_masked', 'shape')
+    with_info = _with_info(similarity, lambda c: dict.fromkeys(names, 'extra'))
+    supervisor = Supervisor(
+        np.repeat(cluster_ids, 2),
+        cluster_groups=cluster_groups,
+        cluster_labels=cluster_labels,
+    )
+    # Assigned before `attach()`, like `similarity`.
+    supervisor.similarity = with_info
+    supervisor.similarity_columns = list(names)
+    assert supervisor.similarity_columns == ('shape',)
+    assert len(warnings) == 6
+    assert all('is not shown' in warning for warning in warnings)
+    supervisor.attach(gui)
+    sv = supervisor.similarity_view
+    _select(supervisor, [30])
+
+    assert sv.columns == ['id', 'n_spikes', 'test_label', 'similarity', 'shape']
+    assert sv.get(10) == {
+        'id': 10,
+        'n_spikes': 2,
+        'test_label': 123,
+        'group': 'mua',
+        'is_masked': True,
+        'similarity': '40.300',
+        'shape': 'extra',
+    }
+
+    # A label created later keeps its own values.
+    supervisor.label('shape', 'label', cluster_ids=[20])
+    supervisor.block()
+    supervisor.similarity_view.reset([30])
+    assert sv.get(20)['shape'] == 'label'
+    assert sv.get(10)['shape'] is None
+
+    # Invalid names change nothing.
+    for columns in ('shape', ['shape', 1], ['']):
+        with raises(ValueError):
+            supervisor.set_similarity(similarity, columns=columns)
+    assert supervisor.similarity is with_info
+    assert supervisor.similarity_columns == ('shape',)
+
+
+def test_similarity_columns_sort_and_filter(supervisor, similarity):
+    sv = supervisor.similarity_view
+    ccg = {20: 100, 11: 9, 10: 10.5, 2: None, 1: 50}
+    with_info = _with_info(similarity, lambda c: {'ccg': ccg[c]} if c in ccg else None)
+    supervisor.set_similarity(with_info, columns=['ccg'])
+    _select(supervisor, [30])
+    by_similarity = sv.get_ids()
+    assert by_similarity == [20, 11, 10, 2, 1, 0]
+
+    # Numbers sort as numbers, and candidates without a value with the empty cells.
+    sv.set_sort_keys([('ccg', 'asc')])
+    assert sv.get_ids() == [11, 10, 1, 20, 2, 0]
+    sv.filter('ccg != null && ccg < 50')
+    assert sv._filter_is_active
+    assert sv.get_ids() == [11, 10]
+    context = Supervisor._table_workflow_state(sv)
+
+    # Without the column, the sort falls back to the similarity, and the filter is ignored.
+    supervisor.set_similarity(similarity)
+    supervisor.block()
+    assert sv.sort_keys == [('similarity', 'desc')]
+    assert not sv._filter_is_active
+    assert sv.filter_edit.text() == 'ccg != null && ccg < 50'
+    assert sv.get_ids() == by_similarity
+    # Restoring a table context sorted on the column that has gone keeps the current sort.
+    Supervisor._restore_table_workflow_state(sv, context)
+    assert sv.sort_keys == [('similarity', 'desc')]
+    assert sv.get_ids() == by_similarity
+
+    # The filter applies again when the column comes back.
+    supervisor.set_similarity(with_info, columns=['ccg'])
+    supervisor.block()
+    assert sv._filter_is_active
+    assert sv.get_ids() == [11, 10]
+
+
+def test_similarity_columns_survive_curation(supervisor, similarity):
+    sv = supervisor.similarity_view
+    supervisor.set_similarity(_with_info(similarity, lambda c: {'shape': c / 100}), ['shape'])
+    columns = sv.columns
+    assert columns[-2:] == ['similarity', 'shape']
+
+    def assert_shape_shown():
+        assert sv.columns == columns
+        assert sv.get_ids()
+        assert _cells(sv, 'shape') == {c: c / 100 for c in sv.get_ids()}
+
+    _select(supervisor, [30], [20])
+    assert_shape_shown()
+
+    supervisor.actions.merge()
+    supervisor.block()
+    _assert_selected(supervisor, [31])
+    assert_shape_shown()
+
+    supervisor.actions.undo()
+    supervisor.block()
+    _assert_selected(supervisor, [30, 20])
+    assert_shape_shown()
+
+    supervisor.actions.redo()
+    supervisor.block()
+    _assert_selected(supervisor, [31])
+    assert_shape_shown()
+
+    supervisor.actions.split([1, 2])
+    supervisor.block()
+    _assert_selected(supervisor, [32, 34, 33])
+    assert_shape_shown()
+
+    supervisor.label('test_label', 7, cluster_ids=[11])
+    supervisor.block()
+    assert sv.get(11)['test_label'] == 7
+    assert_shape_shown()
+
+    # Merge mode keeps the columns in Similarity View, not in Merge View.
+    supervisor.toggle_merge_mode()
+    assert 'shape' not in supervisor.merge_view.columns
+    assert_shape_shown()
+    supervisor.toggle_merge_mode()
+    assert_shape_shown()
+
+
+def test_similarity_column_order_across_sessions(qtbot, tempdir, gui, cluster_ids, similarity):
+    with_info = _with_info(similarity, lambda c: {'shape': 1, 'ccg': 2})
+    columns = ('shape', 'ccg')
+    order = ['ccg', 'id', 'n_spikes', 'similarity', 'shape']
+
+    supervisor = Supervisor(
+        np.repeat(cluster_ids, 2), similarity=with_info, similarity_columns=columns
+    )
+    supervisor.attach(gui)
+    sv = supervisor.similarity_view
+    header = sv.table_view.horizontalHeader()
+    header.moveSection(header.visualIndex(sv.columns.index('ccg')), 0)
+    assert sv.column_order() == order
+
+    # The extra columns go, and come back where they were.
+    supervisor.set_similarity(similarity)
+    assert sv.column_order() == ['id', 'n_spikes', 'similarity']
+    supervisor.set_similarity(with_info, columns=columns)
+    assert sv.column_order() == order
+
+    gui.close()
+    # No handler is left for the similarity view, which was rebuilt twice.
+    assert not any(
+        sender is sv or getattr(callback, '__self__', None) in (sv, supervisor)
+        for _, sender, callback, _ in _EVENT._callbacks
+    )
+
+    gui = GUI(position=(200, 100), size=(500, 500), config_dir=tempdir)
+    try:
+        gui.set_default_actions()
+        with qtbot.waitExposed(gui):
+            gui.show()
+        # This session starts without the extra columns: the saved order places them.
+        supervisor = Supervisor(np.repeat(cluster_ids, 2), similarity=similarity)
+        supervisor.attach(gui)
+        sv = supervisor.similarity_view
+        assert sv.column_order() == ['id', 'n_spikes', 'similarity']
+        supervisor.set_similarity(with_info, columns=columns)
+        assert sv.column_order() == order
+    finally:
+        gui.close()
+
+
+def test_merge_column_order_keeps_hidden_columns_in_place():
+    merge = _supervisor._merge_column_order
+    remembered = ['ccg', 'id', 'n_spikes', 'similarity', 'shape']
+    # Shown columns keep their order; hidden ones follow the column that preceded them.
+    assert merge(remembered, ['n_spikes', 'id', 'similarity']) == [
+        'ccg',
+        'n_spikes',
+        'id',
+        'similarity',
+        'shape',
+    ]
+    assert merge((), ['id', 'similarity']) == ['id', 'similarity']
+    assert merge(remembered, ['label', *remembered]) == ['label', *remembered]
+
+
 def test_supervisor_skip_masked_config_menu_and_state(gui, cluster_ids, similarity):
     gui.state['skip_masked_clusters'] = False
     supervisor = Supervisor(
