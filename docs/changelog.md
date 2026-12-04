@@ -165,6 +165,9 @@ behavior they verify rather than listed separately.
 - Peak channel similarity, and the example mean-waveform similarity plugin,
   list clusters created after a cluster was first compared. Previously they
   reused the cached list.
+- Sorting a Cluster View or Similarity View column that contains NaN values
+  orders the other rows correctly. NaN cells sort with the empty cells;
+  previously rows on either side of a NaN could stay out of order.
 - Use the system font when a bundled font cannot load, and readable text for
   dock buttons whose icon glyph is unavailable.
 

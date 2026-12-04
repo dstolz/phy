@@ -887,8 +887,40 @@ def test_compare_values():
     assert _compare_values(None, 1) == 1
     assert _compare_values(1, None) == -1
     assert _compare_values(None, None) == 0
+    # NaN has no order, so it counts as an empty cell.
+    assert _compare_values(float('nan'), 1) == 1
+    assert _compare_values(1, np.float32('nan')) == -1
+    assert _compare_values(np.float64('nan'), None) == 0
     # Values without an order compare as text instead of failing.
     assert _compare_values(np.array([1, 2]), np.array([1, 3])) == -1
+
+
+def test_table_sort_with_nan(qtbot):
+    # A NaN that compared as a value would tie with every row, leaving the rows on either
+    # side of it unsorted.
+    nan = float('nan')
+    values = [3.0, nan, 1.0, 5.0, nan, 2.0, None, 4.0, 0.0]
+    shanks = [0, 1, 0, 1, 0, 1, 0, 1, 0]
+    data = [{'id': i, 'metric': v, 'shank': s} for i, (v, s) in enumerate(zip(values, shanks))]
+    columns = ['id', 'metric', 'shank']
+    table = Table(columns=columns, value_names=columns, data=data)
+    _wait_until_table_ready(qtbot, table)
+    try:
+        table.sort_by('metric', 'asc')
+        ids = table.get_ids()
+        assert ids[:6] == [8, 2, 5, 0, 7, 3]
+        assert set(ids[6:]) == {1, 4, 6}
+
+        table.sort_by('metric', 'desc')
+        ids = table.get_ids()
+        assert set(ids[:3]) == {1, 4, 6}
+        assert ids[3:] == [3, 7, 0, 5, 2, 8]
+
+        # NaN and empty cells tie, so the next key orders them.
+        table.set_sort_keys([('metric', 'asc'), ('shank', 'desc'), ('id', 'asc')])
+        assert table.get_ids() == [8, 2, 5, 0, 7, 3, 1, 4, 6]
+    finally:
+        table.close()
 
 
 def test_normalize_sort_keys():

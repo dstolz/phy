@@ -356,10 +356,21 @@ def _text_sort_key(value):
     return (0, number, '')
 
 
+def _is_empty_cell(value):
+    """Return whether a table cell has no value to sort by: None, or a NaN number."""
+    return value is None or (isinstance(value, (float, np.floating)) and math.isnan(value))
+
+
 def _compare_values(left, right):
-    """Compare two table cells for sorting: -1, 0 or 1. Empty cells sort after values."""
-    if left is None or right is None:
-        return (left is None) - (right is None)
+    """Compare two table cells for sorting: -1, 0 or 1. Empty cells sort after values.
+
+    NaN counts as empty. It is neither smaller nor larger than any number, so comparing it as
+    a value would tie it with every row, and rows on either side of it would not be sorted.
+
+    """
+    left_empty, right_empty = _is_empty_cell(left), _is_empty_cell(right)
+    if left_empty or right_empty:
+        return left_empty - right_empty
     if isinstance(left, str) or isinstance(right, str):
         left, right = _text_sort_key(left), _text_sort_key(right)
     try:
