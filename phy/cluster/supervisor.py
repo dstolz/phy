@@ -24,8 +24,10 @@ from phy.gui.qt import (
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMenu,
     QPlainTextEdit,
     Qt,
+    QToolButton,
     _block,
     _wait,
     set_busy,
@@ -586,6 +588,48 @@ class MergeView(Table):
 # ActionCreator
 # -----------------------------------------------------------------------------
 
+# Cluster groups in the order of their toolbar buttons, as tooltips name them.
+_GROUP_TITLES = {'good': 'good', 'mua': 'MUA', 'noise': 'noise', 'unsorted': 'unsorted'}
+_GROUP_ICONS = {'good': 'f00c', 'mua': 'f0c0', 'noise': 'f05e', 'unsorted': 'f12d'}
+# Tooltips of the move actions, by the clusters they move.
+_MOVED_CLUSTERS = {
+    'best': 'Move the Cluster View selection to',
+    'similar': 'Move the Similarity View selection to',
+    'all': 'Move every selected cluster to',
+}
+
+# Toolbar buttons, in groups that separators divide. The main toolbar moves through
+# clusters, with icons only and a caption naming the table each group moves through; the
+# curation toolbar changes clusters, with text beside the icons.
+_NAVIGATION_TOOLBAR = (
+    ('Clusters', ('reset_wizard', 'previous_best', 'next_best')),
+    (
+        'Similar',
+        (
+            'previous',
+            'next',
+            'select_previous_similar',
+            'select_first_similar',
+            'unselect_similar',
+        ),
+    ),
+    (None, ('select_all_good',)),
+)
+_CURATION_TOOLBAR = (
+    ('toggle_merge_mode', 'merge', 'split'),
+    (*(f'move_best_to_{group}' for group in _GROUP_TITLES), 'label'),
+    ('undo', 'redo'),
+)
+# Button texts that differ from the action names.
+_TOOLBAR_LABELS = {
+    'toggle_merge_mode': 'Merge mode',
+    'label': 'Label…',
+    'move_best_to_good': 'Good',
+    'move_best_to_mua': 'MUA',
+    'move_best_to_noise': 'Noise',
+    'move_best_to_unsorted': 'Unsorted',
+}
+
 
 class ActionCreator:
     """Companion class to the Supervisor that manages the related GUI actions."""
@@ -689,19 +733,25 @@ class ActionCreator:
 
         @connect(sender=gui)
         def on_default_actions_created(sender):
-            self._place_merge_actions_before_save(gui)
+            self._place_file_actions(gui)
 
-        self._place_merge_actions_before_save(gui)
+        self._place_file_actions(gui)
 
     def _create_edit_actions(self):
         w = 'edit'
-        self.add(w, 'undo', set_busy=True, icon='f0e2')
-        self.add(w, 'redo', set_busy=True, icon='f01e')
+        self.add(w, 'undo', set_busy=True, icon='f0e2', tooltip='Undo the last change')
+        self.add(w, 'redo', set_busy=True, icon='f01e', tooltip='Redo the last undone change')
         self.edit_actions.separator()
 
         # Clustering.
-        self.add(w, 'merge', set_busy=True, icon='f0c1')
-        self.add(w, 'split', set_busy=True)
+        self.add(w, 'merge', set_busy=True, icon='f0c1', tooltip='Merge the selected clusters')
+        self.add(
+            w,
+            'split',
+            set_busy=True,
+            icon='f0c4',
+            tooltip='Split the spikes selected in a view into a new cluster',
+        )
         self.edit_actions.separator()
 
         # Move.
@@ -715,11 +765,20 @@ class ActionCreator:
                     method_args=(group, which),
                     submenu=f'Move {which} to',
                     docstring=f'Move {which} to {group}.',
+                    icon=_GROUP_ICONS[group],
+                    tooltip=f'{_MOVED_CLUSTERS[which]} {_GROUP_TITLES[group]}',
                 )
         self.edit_actions.separator()
 
         # Label.
-        self.add(w, 'label', prompt=True, n_args=2)
+        self.add(
+            w,
+            'label',
+            prompt=True,
+            n_args=2,
+            icon='f02b',
+            tooltip='Set a label on the selected clusters',
+        )
         self.edit_actions.separator()
 
     def _create_select_actions(self):
@@ -727,8 +786,18 @@ class ActionCreator:
 
         # Selection.
         self.add(w, 'select', prompt=True, n_args=1)
-        self.add(w, 'select_first_similar')
-        self.add(w, 'select_previous_similar')
+        self.add(
+            w,
+            'select_first_similar',
+            icon='f101',
+            tooltip='Select the next batch of similar clusters',
+        )
+        self.add(
+            w,
+            'select_previous_similar',
+            icon='f100',
+            tooltip='Select the previous batch of similar clusters',
+        )
         self.add(
             w,
             'select_n_similar',
@@ -738,9 +807,9 @@ class ActionCreator:
             prompt_default=lambda: self.supervisor.n_similar_clusters_to_select,
             docstring='Select the first N eligible clusters shown in the similarity view.',
         )
-        self.add(w, 'unselect_similar')
-        self.add(w, 'select_all_good')
-        self.add(w, 'toggle_merge_mode', icon='f542')
+        self.add(w, 'unselect_similar', icon='f00d', tooltip='Deselect the similar clusters')
+        self.add(w, 'select_all_good', icon='f560', tooltip='Select every good cluster')
+        self.add(w, 'toggle_merge_mode', icon='f542', tooltip='Enter or leave Merge mode')
         self.add(
             w,
             'skip_noise_and_mua',
@@ -777,13 +846,20 @@ class ActionCreator:
         self.add(w, 'first', submenu=submenu)
         self.add(w, 'last', submenu=submenu)
         self.select_actions.separator(submenu=submenu)
-        self.add(w, 'reset_wizard', icon='f015', submenu=submenu)
+        self.add(
+            w,
+            'reset_wizard',
+            icon='f015',
+            submenu=submenu,
+            tooltip='Go back to the first cluster',
+        )
         self.select_actions.separator(submenu=submenu)
-        self.add(w, 'next', icon='f061', submenu=submenu)
-        self.add(w, 'previous', icon='f060', submenu=submenu)
+        self.add(w, 'next', icon='f061', submenu=submenu, tooltip='Next similar cluster')
+        self.add(w, 'previous', icon='f060', submenu=submenu, tooltip='Previous similar cluster')
         self.select_actions.separator(submenu=submenu)
-        self.add(w, 'next_best', icon='f0a9', submenu=submenu)
-        self.add(w, 'previous_best', icon='f0a8', submenu=submenu)
+        # Up and down arrows, like the keys that move through the Cluster View.
+        self.add(w, 'next_best', icon='f0ab', submenu=submenu, tooltip='Next cluster')
+        self.add(w, 'previous_best', icon='f0aa', submenu=submenu, tooltip='Previous cluster')
 
         proposition_submenu = 'Merge propositions'
         self.add(w, 'next_merge_proposition', submenu=proposition_submenu)
@@ -792,45 +868,60 @@ class ActionCreator:
         self.add(w, 'reset_merge_proposition', submenu=proposition_submenu)
 
     def _create_toolbar(self, gui):
-        gui._toolbar.addAction(self.select_actions.get('reset_wizard'))
-        gui._toolbar.addAction(self.select_actions.get('previous_best'))
-        gui._toolbar.addAction(self.select_actions.get('next_best'))
-        gui._toolbar.addSeparator()
-        gui._toolbar.addAction(self.select_actions.get('previous'))
-        gui._toolbar.addAction(self.select_actions.get('next'))
-        gui._toolbar.addSeparator()
-        gui._toolbar.show()
+        """Lay out the toolbars: moving through clusters in the main toolbar, and changing
+        them in a second row below it, with text beside the icons."""
+        select, edit = self.select_actions, self.edit_actions
 
-    def _place_merge_actions_before_save(self, gui):
-        """Place merge controls beside Save once the default actions exist."""
-        save_action = gui.file_actions.get('save')
-        if save_action is None:
-            return
-        toolbar = gui._toolbar
-        merge_mode = self.select_actions.get('toggle_merge_mode')
-        merge = self.edit_actions.get('merge')
-        undo = self.edit_actions.get('undo')
-        redo = self.edit_actions.get('redo')
-        for action in (
-            merge_mode,
-            merge,
-            undo,
-            redo,
-            getattr(self, '_merge_history_separator', None),
-            getattr(self, '_save_separator', None),
-            getattr(self, '_help_separator', None),
-        ):
-            if action is not None:
-                toolbar.removeAction(action)
-        toolbar.insertAction(save_action, merge_mode)
-        toolbar.insertAction(save_action, merge)
-        self._merge_history_separator = toolbar.insertSeparator(save_action)
-        toolbar.insertAction(save_action, undo)
-        toolbar.insertAction(save_action, redo)
-        self._save_separator = toolbar.insertSeparator(save_action)
+        # The object name identifies the main toolbar in saved window states: keep it.
+        navigation = gui._toolbar
+        navigation.setWindowTitle('Navigation')
+        for caption, names in _NAVIGATION_TOOLBAR:
+            if caption:
+                label = QLabel(caption, navigation)
+                label.setContentsMargins(4, 0, 2, 0)
+                navigation.addWidget(label)
+            for name in names:
+                navigation.addAction(select.get(name))
+            navigation.addSeparator()
+        navigation.show()
+
+        self.curation_toolbar = curation = gui.add_toolbar('CurationToolbar', 'Curation')
+        curation.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        for names in _CURATION_TOOLBAR:
+            if curation.actions():
+                curation.addSeparator()
+            for name in names:
+                action = select.get(name) or edit.get(name)
+                if name in _TOOLBAR_LABELS:
+                    action.setIconText(_TOOLBAR_LABELS[name])
+                curation.addAction(action)
+        # Each group button moves the Cluster View selection; its arrow lists the
+        # Similarity View and whole-selection variants, with their shortcuts.
+        for group in _GROUP_TITLES:
+            button = curation.widgetForAction(edit.get(f'move_best_to_{group}'))
+            menu = QMenu(button)
+            for which in ('best', 'similar', 'all'):
+                menu.addAction(edit.get(f'move_{which}_to_{group}'))
+            button.setMenu(menu)
+            button.setPopupMode(QToolButton.MenuButtonPopup)
+        curation.show()
+
+    def _place_file_actions(self, gui):
+        """Move Save to the end of the curation toolbar, and keep Help last in the main one.
+
+        The GUI adds both to its main toolbar when it creates its default actions, which can
+        happen before or after the supervisor is attached.
+
+        """
+        save = gui.file_actions.get('save')
+        if save is not None and save not in self.curation_toolbar.actions():
+            gui._toolbar.removeAction(save)
+            self.curation_toolbar.addSeparator()
+            self.curation_toolbar.addAction(save)
         help_action = gui.help_actions.get('show_all_shortcuts')
-        if help_action is not None:
-            self._help_separator = toolbar.insertSeparator(help_action)
+        if help_action is not None and gui._toolbar.actions()[-1] is not help_action:
+            gui._toolbar.removeAction(help_action)
+            gui._toolbar.addAction(help_action)
 
 
 # -----------------------------------------------------------------------------

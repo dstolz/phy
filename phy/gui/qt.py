@@ -77,6 +77,7 @@ from PyQt5.QtWidgets import (  # noqa
     QDialog,
     QDialogButtonBox,
     QToolBar,
+    QToolButton,
     QWidget,
     QHBoxLayout,
     QVBoxLayout,

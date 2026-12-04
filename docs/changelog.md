@@ -19,6 +19,16 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- A second toolbar row holds the curation commands: Merge mode, Merge, Split,
+  the Good, MUA, Noise and Unsorted groups, Label, Undo, Redo and Save. A group
+  button moves the Cluster View selection; its arrow moves the Similarity View
+  selection or every selected cluster instead. The first row gains buttons for
+  the previous and next batch of similar clusters, deselecting similar
+  clusters and selecting every good cluster, and captions naming the table its
+  arrows move through; Cluster View navigation shows up and down arrows, like
+  its keys. Every toolbar tooltip names the button's keyboard shortcuts, and
+  follows a shortcut that a plugin rebinds. A window layout saved by an earlier
+  phy keeps the new row below the first.
 - The GUI title bar names the phy build: its version and, when phy runs from a
   Git checkout, the commit, the commit's date and time, and whether the
   checkout has uncommitted changes.

@@ -1177,6 +1177,27 @@ close_view(view, gui)
 
 ---
 
+#### GUI.add_toolbar
+
+
+**`GUI.add_toolbar(self, name, title=None)`**
+
+Add a toolbar in a new row below the existing toolbars, and return it.
+
+Like the main toolbar, the new toolbar stays hidden until it is shown.
+
+**Parameters**
+
+
+* `name : str`
+    Object name of the toolbar, which identifies it in the saved window state.
+
+* `title : str`
+    Title of the toolbar, shown in the menu that shows or hides toolbars and docks.
+    The name by default.
+
+---
+
 #### GUI.add_view
 
 

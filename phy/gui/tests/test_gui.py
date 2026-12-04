@@ -373,6 +373,36 @@ def test_gui_status_message(gui):
     assert gui.status_message == ''
 
 
+def test_gui_toolbar_row_survives_older_states(tempdir, qtbot):
+    gui = GUI(size=(800, 600), config_dir=tempdir)
+    qtbot.addWidget(gui)
+    gui.set_default_actions()
+    show_and_wait(qtbot, gui)
+    # A state saved before the second toolbar existed, by a phy that listed no toolbars.
+    old_state = gui.save_geometry_state()
+    assert old_state.pop('toolbars') == ['Toolbar']
+
+    toolbar = gui.add_toolbar('SecondToolbar', 'Second')
+    assert toolbar.windowTitle() == 'Second'
+    assert toolbar.isHidden()
+    toolbar.addAction('Hello')
+    toolbar.show()
+    assert gui.toolBarBreak(toolbar)
+
+    # Restoring it would append the toolbar to the main toolbar's row.
+    gui.restore_geometry_state(old_state)
+    assert gui.toolBarBreak(toolbar)
+
+    # A state that knows the toolbar keeps the row the user moved it to.
+    gui.removeToolBarBreak(toolbar)
+    state = gui.save_geometry_state()
+    assert state['toolbars'] == ['Toolbar', 'SecondToolbar']
+    gui.insertToolBarBreak(toolbar)
+    gui.restore_geometry_state(state)
+    assert not gui.toolBarBreak(toolbar)
+    gui.close()
+
+
 def test_gui_geometry_state(tempdir, qtbot):
     _gs = []
     gui = GUI(size=(800, 600), config_dir=tempdir)

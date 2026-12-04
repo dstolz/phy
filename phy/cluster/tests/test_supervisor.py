@@ -17,7 +17,14 @@ from pytest import fixture, mark, raises
 
 from phy.gui import GUI
 from phy.gui.actions import _get_shortcut_string
-from phy.gui.qt import QAbstractItemView, QHeaderView, Qt, QWidget, qInstallMessageHandler
+from phy.gui.qt import (
+    QAbstractItemView,
+    QHeaderView,
+    QLabel,
+    Qt,
+    QWidget,
+    qInstallMessageHandler,
+)
 from phy.gui.tests.test_widgets import _assert, _wait_until_table_ready
 from phy.gui.widgets import Barrier
 from phy.utils.color import selected_cluster_color
@@ -594,6 +601,9 @@ def test_supervisor_merge_view_does_not_widen_its_column(qtbot, supervisor):
     # Cluster View column would shrink Similarity View. The column is narrower than the
     # full Cancel Merge Mode button.
     gui = supervisor.gui
+    # Tall enough for both toolbar rows above Cluster View and Merge View, so that the
+    # window keeps its size when Merge View opens.
+    gui.resize(gui.width(), 600)
     cluster_dock, similarity_dock = supervisor.cluster_view.dock, supervisor.similarity_view.dock
     gui.resizeDocks((cluster_dock, similarity_dock), (200, gui.width() - 206), Qt.Horizontal)
     _select(supervisor, [30], [20])
@@ -2342,26 +2352,6 @@ def test_supervisor_select_first_similar_config(gui, cluster_ids, similarity):
     )
     reset_shortcut = supervisor.select_actions.get('reset_wizard').shortcut()
     assert _get_shortcut_string(reset_shortcut) == 'ctrl+alt+space'
-    toolbar_actions = gui._toolbar.actions()
-    assert supervisor.action_creator.edit_actions.get('merge') in toolbar_actions
-    assert supervisor.action_creator.select_actions.get('toggle_merge_mode') in toolbar_actions
-    assert gui.help_actions.get('show_all_shortcuts') in toolbar_actions
-    save_index = toolbar_actions.index(gui.file_actions.get('save'))
-    assert toolbar_actions[save_index - 6 : save_index] == [
-        supervisor.action_creator.select_actions.get('toggle_merge_mode'),
-        supervisor.action_creator.edit_actions.get('merge'),
-        toolbar_actions[save_index - 4],
-        supervisor.action_creator.edit_actions.get('undo'),
-        supervisor.action_creator.edit_actions.get('redo'),
-        toolbar_actions[save_index - 1],
-    ]
-    assert toolbar_actions[save_index - 4].isSeparator()
-    assert toolbar_actions[save_index - 1].isSeparator()
-    assert toolbar_actions[save_index + 1].isSeparator()
-    assert not supervisor.action_creator.select_actions.get('toggle_merge_mode').icon().isNull()
-    assert not supervisor.action_creator.edit_actions.get('merge').icon().isNull()
-    assert not gui.help_actions.get('show_all_shortcuts').icon().isNull()
-
     select_menu = gui.get_menu('Sele&ct')
     navigation_menu = next(
         action.menu() for action in select_menu.actions() if action.text() == 'Navigation'
@@ -2386,6 +2376,104 @@ def test_supervisor_select_first_similar_config(gui, cluster_ids, similarity):
         supervisor.select_first_similar(0)
     with raises(ValueError, match='positive integer'):
         supervisor.select_first_similar(1.5)
+
+
+def _toolbar_items(toolbar):
+    """Name the toolbar's buttons, captions and separators, in order."""
+    items = []
+    for action in toolbar.actions():
+        widget = toolbar.widgetForAction(action)
+        if action.isSeparator():
+            items.append('|')
+        elif isinstance(widget, QLabel):
+            items.append(f'[{widget.text()}]')
+        else:
+            items.append(action.iconText())
+    return items
+
+
+@mark.parametrize('default_actions_first', [True, False])
+def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_actions_first):
+    # The GUI fixture creates its default actions before the supervisor attaches; the
+    # controller creates them after.
+    gui = GUI(position=(200, 100), size=(500, 500), config_dir=tempdir)
+    qtbot.addWidget(gui)
+    if default_actions_first:
+        gui.set_default_actions()
+    supervisor = Supervisor(np.repeat(cluster_ids, 2), similarity=similarity)
+    supervisor.attach(gui)
+    if not default_actions_first:
+        gui.set_default_actions()
+    with qtbot.waitExposed(gui):
+        gui.show()
+    creator = supervisor.action_creator
+    navigation, curation = gui._toolbar, creator.curation_toolbar
+
+    # Moving through clusters on the first row, changing them on a second row.
+    assert gui.toolBarBreak(curation)
+    assert navigation.windowTitle() == 'Navigation'
+    assert curation.windowTitle() == 'Curation'
+    assert _toolbar_items(navigation) == [
+        '[Clusters]',
+        'Reset wizard',
+        'Previous best',
+        'Next best',
+        '|',
+        '[Similar]',
+        'Previous',
+        'Next',
+        'Select previous similar',
+        'Select first similar',
+        'Unselect similar',
+        '|',
+        'Select all good',
+        '|',
+        'Show shortcuts and commands',
+    ]
+    assert _toolbar_items(curation) == [
+        'Merge mode',
+        'Merge',
+        'Split',
+        '|',
+        'Good',
+        'MUA',
+        'Noise',
+        'Unsorted',
+        'Label…',
+        '|',
+        'Undo',
+        'Redo',
+        '|',
+        'Save',
+    ]
+    for toolbar in (navigation, curation):
+        for action in toolbar.actions():
+            if not action.isSeparator() and action.icon().isNull():
+                assert isinstance(toolbar.widgetForAction(action), QLabel), action.text()
+
+    # Tooltips say what a button does and which keys do the same.
+    assert creator.select_actions.get('next_best').toolTip() == 'Next cluster (Down)'
+    reset = creator.select_actions.get('reset_wizard')
+    assert reset.toolTip().startswith('Go back to the first cluster (')
+    assert creator.edit_actions.get('merge').toolTip() == 'Merge the selected clusters (G)'
+    good = creator.edit_actions.get('move_best_to_good')
+    assert good.toolTip().startswith('Move the Cluster View selection to good (')
+    assert curation.widgetForAction(good).toolTip() == good.toolTip()
+
+    # A group button moves the Cluster View selection; its arrow offers the other selections.
+    for group in ('good', 'mua', 'noise', 'unsorted'):
+        button = curation.widgetForAction(creator.edit_actions.get(f'move_best_to_{group}'))
+        assert button.popupMode() == button.MenuButtonPopup
+        assert button.menu().actions() == [
+            creator.edit_actions.get(f'move_{which}_to_{group}')
+            for which in ('best', 'similar', 'all')
+        ]
+    supervisor.select([30])
+    supervisor.block()
+    curation.widgetForAction(good).click()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 30) == 'good'
+    gui.close()
 
 
 def test_supervisor_restores_independent_table_column_orders(gui, cluster_ids, similarity):

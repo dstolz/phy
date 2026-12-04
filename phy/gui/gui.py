@@ -660,6 +660,8 @@ class GUI(QMainWindow):
         self._toolbar.setIconSize(QSize(24, 24))
         self._toolbar.hide()
         self.addToolBar(self._toolbar)
+        # The main toolbar, then the toolbars added in rows below it.
+        self._toolbars = [self._toolbar]
 
         # Create and attach snippets.
         self.snippets = Snippets(self)
@@ -739,6 +741,30 @@ class GUI(QMainWindow):
             QMessageBox.about(self, 'About', msg)
 
         emit('default_actions_created', self)
+
+    def add_toolbar(self, name, title=None):
+        """Add a toolbar in a new row below the existing toolbars, and return it.
+
+        Like the main toolbar, the new toolbar stays hidden until it is shown.
+
+        Parameters
+        ----------
+
+        name : str
+            Object name of the toolbar, which identifies it in the saved window state.
+        title : str
+            Title of the toolbar, shown in the menu that shows or hides toolbars and docks.
+            The name by default.
+
+        """
+        self.addToolBarBreak()
+        toolbar = QToolBar(title or name, self)
+        toolbar.setObjectName(name)
+        toolbar.setIconSize(self._toolbar.iconSize())
+        toolbar.hide()
+        self.addToolBar(toolbar)
+        self._toolbars.append(toolbar)
+        return toolbar
 
     # Events
     # -------------------------------------------------------------------------
@@ -1014,6 +1040,7 @@ class GUI(QMainWindow):
         return {
             'geometry': self.saveGeometry(),
             'state': self.saveState(),
+            'toolbars': [toolbar.objectName() for toolbar in self._toolbars],
         }
 
     def restore_geometry_state(self, gs):
@@ -1030,3 +1057,9 @@ class GUI(QMainWindow):
             self.restoreGeometry(gs['geometry'])
         if gs.get('state', None):
             self.restoreState(gs['state'])
+            # Qt appends a toolbar that the state does not know to an existing row. A toolbar
+            # added since the state was saved goes back to a row of its own.
+            saved = gs.get('toolbars', ())
+            for toolbar in self._toolbars[1:]:
+                if toolbar.objectName() not in saved:
+                    self.insertToolBarBreak(toolbar)
