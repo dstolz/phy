@@ -14,10 +14,67 @@ clusters that manual splits and merges create.
 import math
 
 import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
 
 # ------------------------------------------------------------------------------
 # Kilosort refractoriness
 # ------------------------------------------------------------------------------
+
+
+def _count_pair_bins(st, start, n_pairs, tbin, block_size=1 << 16):
+    """Count the time differences between pairs of spikes, by bins of `tbin`.
+
+    Each spike `i` is paired with the `n_pairs[i]` spikes from `start[i]` on. The difference
+    `st[j] - st[i]` falls in the bin `np.round((st[j] - st[i]) / tbin)`.
+
+    Parameters
+    ----------
+    st : ndarray
+        Sorted spike times.
+    start : ndarray
+        Index of each spike's first partner.
+    n_pairs : ndarray
+        Number of partners of each spike.
+    tbin : float
+        Bin width.
+    block_size : int
+        Number of differences computed at once, which bounds the memory.
+
+    Returns
+    -------
+    counts : ndarray
+        Number of differences in the bins 0, 1, ...
+
+    """
+    out = np.zeros(1, dtype=np.int64)
+    spikes = np.flatnonzero(n_pairs)
+    if not len(spikes):
+        return out
+    # Spikes with the same number of partners make a 2-D block of differences, one row per
+    # spike, which takes few NumPy operations and no padding. The smallest integer type sorts
+    # fastest (NumPy sorts 8 and 16-bit integers by radix).
+    sizes = n_pairs[spikes]
+    key = sizes.astype(np.min_scalar_type(int(sizes.max())))
+    spikes = spikes[np.argsort(key, kind='stable')]
+    sizes = n_pairs[spikes]
+    bounds = np.r_[0, np.flatnonzero(np.diff(sizes)) + 1, len(spikes)]
+    for group_start, group_end in zip(bounds[:-1], bounds[1:]):
+        size = int(sizes[group_start])
+        partners = sliding_window_view(st, size)
+        step = max(1, block_size // size)
+        for block_start in range(group_start, group_end, step):
+            rows = spikes[block_start : min(group_end, block_start + step)]
+            d = partners[start[rows]]
+            d -= st[rows, None]
+            d /= tbin
+            np.rint(d, out=d)
+            counts = np.bincount(d.astype(np.int64).ravel())
+            if len(counts) > len(out):
+                counts[: len(out)] += out
+                out = counts
+            else:
+                out[: len(counts)] += counts
+    return out
 
 
 def kilosort_autocorrelogram(spike_times, nbins=500, tbin=1 / 1000):
@@ -51,21 +108,27 @@ def kilosort_autocorrelogram(spike_times, nbins=500, tbin=1 / 1000):
     T = st[-1] - st[0]
     dt = nbins * tbin
     K[nbins] += len(st)
-    for lag in range(1, len(st)):
-        # Pair each spike with the spike `lag` positions later. Later spikes are further
-        # away, so once no pair is within the window, no larger lag has one either.
-        earlier, later = st[:-lag], st[lag:]
-        # Kilosort's window tests, written the same way so that they round the same way: the
-        # pair counts when the earlier spike is after `later - dt`, and the reversed pair
-        # when the later spike is at most `earlier + dt`.
-        forward = earlier > later - dt
-        backward = later <= earlier + dt
-        if not forward.any() and not backward.any():
-            break
-        d = later[forward] - earlier[forward]
-        K += np.bincount(np.round(d / tbin).astype(np.int64) + nbins, minlength=len(K))
-        d = earlier[backward] - later[backward]
-        K += np.bincount(np.round(d / tbin).astype(np.int64) + nbins, minlength=len(K))
+    # Kilosort's window tests, written the same way so that they round the same way: for an
+    # earlier and a later spike, the pair counts when the earlier spike is after
+    # `later - dt`, and the reversed pair when the later spike is at most `earlier + dt`.
+    # Later spikes are further away, so the partners of spike `i` that pass a test are the
+    # spikes from `i + 1` up to a bound, which a binary search finds. The work is then
+    # proportional to the number of pairs in the window.
+    after = np.arange(1, len(st) + 1)
+    forward_end = np.maximum(np.searchsorted(st - dt, st, side='left'), after)
+    backward_end = np.maximum(np.searchsorted(st, st + dt, side='right'), after)
+    both_end = np.minimum(forward_end, backward_end)
+    # The reversed pair has the opposite difference, which rounds to the opposite bin
+    # (`np.round` rounds halves to even), so the pairs that pass both tests are counted once
+    # for both directions.
+    both = _count_pair_bins(st, after, both_end - after, tbin)
+    K[nbins:][: len(both)] += both
+    K[nbins::-1][: len(both)] += both
+    # Pairs on the edge of the window may pass one test only.
+    forward = _count_pair_bins(st, both_end, forward_end - both_end, tbin)
+    K[nbins:][: len(forward)] += forward
+    backward = _count_pair_bins(st, both_end, backward_end - both_end, tbin)
+    K[nbins::-1][: len(backward)] += backward
     return K, T
 
 

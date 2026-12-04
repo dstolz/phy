@@ -7,7 +7,12 @@
 import numpy as np
 from pytest import approx
 
-from .._metrics import kilosort_autocorrelogram, kilosort_refractoriness, waveform_similarity
+from .._metrics import (
+    _count_pair_bins,
+    kilosort_autocorrelogram,
+    kilosort_refractoriness,
+    waveform_similarity,
+)
 
 # ------------------------------------------------------------------------------
 # Utils
@@ -19,6 +24,30 @@ def _naive_autocorrelogram(spike_times, nbins=500, tbin=1 / 1000):
     d = np.subtract.outer(spike_times, spike_times).ravel()
     d = d[(d >= -nbins * tbin) & (d < nbins * tbin)]
     return np.bincount(np.round(d / tbin).astype(np.int64) + nbins, minlength=2 * nbins + 1)
+
+
+def _reference_autocorrelogram(spike_times, nbins=500, tbin=1 / 1000):
+    """The first implementation of `kilosort_autocorrelogram()`, a transcription of Kilosort's
+    loop over lags, whose cost is the number of spikes times the largest number of spikes in
+    the window."""
+    st = np.sort(np.asarray(spike_times, dtype=np.float64))
+    K = np.zeros(2 * nbins + 1)
+    if not len(st):
+        return K, 0.0
+    T = st[-1] - st[0]
+    dt = nbins * tbin
+    K[nbins] += len(st)
+    for lag in range(1, len(st)):
+        earlier, later = st[:-lag], st[lag:]
+        forward = earlier > later - dt
+        backward = later <= earlier + dt
+        if not forward.any() and not backward.any():
+            break
+        d = later[forward] - earlier[forward]
+        K += np.bincount(np.round(d / tbin).astype(np.int64) + nbins, minlength=len(K))
+        d = earlier[backward] - later[backward]
+        K += np.bincount(np.round(d / tbin).astype(np.int64) + nbins, minlength=len(K))
+    return K, T
 
 
 def _golden_train(contaminate=False):
@@ -67,6 +96,66 @@ def test_kilosort_autocorrelogram_empty():
     assert K.shape == (1001,)
     assert not K.any()
     assert T == 0
+
+
+def _reference_trains():
+    """Spike trains that exercise the window, rounding and tie cases, by name."""
+    rng = np.random.default_rng(2)
+    trains = {
+        'one spike': np.array([3.0]),
+        'two spikes': np.array([1.0, 1.25]),
+        'random': np.sort(rng.uniform(0, 20, size=3000)),
+        'random samples': np.sort(rng.integers(0, 30000 * 60, size=4000)) / 30000,
+        'late random': 7000 + np.sort(rng.uniform(0, 30, size=3000)),
+    }
+    # Bursts of 5 to 60 spikes within 20 ms, over a sparse background.
+    starts = np.sort(rng.uniform(0, 60, size=60))
+    bursts = [s + rng.uniform(0, 0.02, size=rng.integers(5, 60)) for s in starts]
+    trains['bursty'] = np.sort(np.concatenate(bursts + [rng.uniform(0, 60, size=300)]))
+    # Spikes at the same time, alone and within a train.
+    trains['all tied'] = np.zeros(20)
+    samples = rng.integers(0, 30000 * 10, size=500)
+    trains['tied samples'] = np.sort(np.r_[samples, samples[::3], samples[::7]]) / 30000
+    # Pairs whose difference is the window size, a half bin, or within a few units in the
+    # last place of the window size: the window tests and the rounding decide these.
+    base = np.sort(rng.uniform(0, 100, size=300))
+    edges = [base, base + 0.5, base + 0.0005, base + 0.0015]
+    for direction in (np.inf, -np.inf):
+        shifted = base + 0.5
+        for _ in range(3):
+            shifted = np.nextafter(shifted, direction)
+            edges.append(shifted)
+    trains['window edge'] = np.sort(np.concatenate(edges))
+    trains['late window edge'] = 7200 + trains['window edge']
+    trains['grid'] = np.arange(0, 3, 0.0005)
+    return trains
+
+
+def test_kilosort_autocorrelogram_matches_reference():
+    for name, spike_times in _reference_trains().items():
+        for nbins, tbin in ((50, 2 / 1000), (500, 1 / 1000)):
+            K, T = kilosort_autocorrelogram(spike_times, nbins=nbins, tbin=tbin)
+            K_ref, T_ref = _reference_autocorrelogram(spike_times, nbins=nbins, tbin=tbin)
+            assert K.dtype == K_ref.dtype
+            assert np.array_equal(K, K_ref), name
+            assert T_ref == T, name
+        # The input order does not matter.
+        shuffled = np.random.default_rng(3).permutation(spike_times)
+        assert np.array_equal(kilosort_autocorrelogram(shuffled)[0], K_ref), name
+
+
+def test_kilosort_autocorrelogram_bounded_blocks():
+    # Small blocks give the same counts as one block.
+    spike_times = _reference_trains()['bursty']
+    st = np.sort(spike_times)
+    start = np.arange(1, len(st) + 1)
+    n_pairs = np.searchsorted(st, st + 0.5, side='right') - start
+    counts = _count_pair_bins(st, start, n_pairs, 1 / 1000)
+    assert counts.sum() == n_pairs.sum()
+    for block_size in (1, 7, 1000):
+        assert np.array_equal(
+            _count_pair_bins(st, start, n_pairs, 1 / 1000, block_size=block_size), counts
+        )
 
 
 def test_kilosort_refractoriness_matches_kilosort():
