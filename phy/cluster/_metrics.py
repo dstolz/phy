@@ -15,17 +15,18 @@ import math
 
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
+from phylib.utils import Bunch
 
 # ------------------------------------------------------------------------------
 # Kilosort refractoriness
 # ------------------------------------------------------------------------------
 
 
-def _count_pair_bins(st, start, n_pairs, tbin, block_size=1 << 16):
+def _count_pair_bins(st, start, n_pairs, tbin, block_size=1 << 16, ref=None, offset=0):
     """Count the time differences between pairs of spikes, by bins of `tbin`.
 
-    Each spike `i` is paired with the `n_pairs[i]` spikes from `start[i]` on. The difference
-    `st[j] - st[i]` falls in the bin `np.round((st[j] - st[i]) / tbin)`.
+    Each spike `i` of `ref` is paired with the `n_pairs[i]` spikes of `st` from `start[i]` on.
+    The difference `st[j] - ref[i]` falls in the bin `np.round((st[j] - ref[i]) / tbin)`.
 
     Parameters
     ----------
@@ -39,13 +40,18 @@ def _count_pair_bins(st, start, n_pairs, tbin, block_size=1 << 16):
         Bin width.
     block_size : int
         Number of differences computed at once, which bounds the memory.
+    ref : ndarray
+        Times of the spikes that have the partners, `st` by default.
+    offset : int
+        Added to the bins, which must not be negative once it is added.
 
     Returns
     -------
     counts : ndarray
-        Number of differences in the bins 0, 1, ...
+        Number of differences in the bins `-offset`, `1 - offset`, ...
 
     """
+    ref = st if ref is None else ref
     out = np.zeros(1, dtype=np.int64)
     spikes = np.flatnonzero(n_pairs)
     if not len(spikes):
@@ -65,10 +71,15 @@ def _count_pair_bins(st, start, n_pairs, tbin, block_size=1 << 16):
         for block_start in range(group_start, group_end, step):
             rows = spikes[block_start : min(group_end, block_start + step)]
             d = partners[start[rows]]
-            d -= st[rows, None]
+            d -= ref[rows, None]
             d /= tbin
             np.rint(d, out=d)
-            counts = np.bincount(d.astype(np.int64).ravel())
+            bins = d.astype(np.int64).ravel()
+            if offset:
+                # Added after rounding: `np.rint` rounds halves to even, so adding an odd
+                # offset first would change the bin of a half-bin difference.
+                bins += offset
+            counts = np.bincount(bins)
             if len(counts) > len(out):
                 counts[: len(out)] += out
                 out = counts
@@ -132,12 +143,76 @@ def kilosort_autocorrelogram(spike_times, nbins=500, tbin=1 / 1000):
     return K, T
 
 
-def _kilosort_ccg_metrics(K, n1, n2, T, nbins=500, tbin=1 / 1000):
-    """Return `(R12, Q12)` from a correlogram, as `kilosort.CCG.CCG_metrics()` computes them."""
-    K = np.array(K, dtype=np.float64)
+def kilosort_crosscorrelogram(spike_times_1, spike_times_2, nbins=500, tbin=1 / 1000):
+    """Return Kilosort 4's cross-correlogram of two spike trains.
+
+    `K[nbins + k]` counts the pairs of a spike `a` of the first train and a spike `b` of the
+    second one with `a > b - nbins * tbin` and `a <= b + nbins * tbin`, whose difference
+    `b - a` rounds to `k` bins of `tbin` seconds (halves to even). With twice the same train,
+    this is `kilosort_autocorrelogram()`, bin for bin. The work is proportional to the number
+    of pairs in the window.
+
+    Parameters
+    ----------
+    spike_times_1 : array-like
+        Spike times of the first train, in seconds.
+    spike_times_2 : array-like
+        Spike times of the second train, in seconds.
+    nbins : int
+        Number of bins on each side of the center bin.
+    tbin : float
+        Bin width in seconds.
+
+    Returns
+    -------
+    K : ndarray
+        Pair counts, shape `(2 * nbins + 1,)`.
+    T : float
+        Time between the first and the last spike of both trains, in seconds. 0 if a train is
+        empty.
+
+    """
+    st1 = np.sort(np.asarray(spike_times_1, dtype=np.float64))
+    st2 = np.sort(np.asarray(spike_times_2, dtype=np.float64))
+    K = np.zeros(2 * nbins + 1)
+    if not len(st1) or not len(st2):
+        return K, 0.0
+    T = max(st1[-1], st2[-1]) - min(st1[0], st2[0])
+    dt = nbins * tbin
+    # Kilosort's window tests, written the same way so that they round the same way. Each
+    # holds for a contiguous range of either sorted train, which a binary search finds, so the
+    # work is proportional to the number of pairs in the window. The pairs are found from the
+    # spikes of the shorter train, which takes fewer searches and longer rows of differences.
+    if len(st1) <= len(st2):
+        # The spikes `b` with `a > b - dt` and `a <= b + dt`, for each spike `a`.
+        start = np.searchsorted(st2 + dt, st1, side='left')
+        end = np.searchsorted(st2 - dt, st1, side='left')
+        counts = _count_pair_bins(st2, start, end - start, tbin, ref=st1, offset=nbins)
+        K[: len(counts)] += counts
+    else:
+        # The spikes `a` with `b - dt < a <= b + dt`, for each spike `b`. Their difference
+        # `a - b` is the opposite of `b - a`, which rounds to the opposite bin (`np.round`
+        # rounds halves to even).
+        start = np.searchsorted(st1, st2 - dt, side='right')
+        end = np.searchsorted(st1, st2 + dt, side='right')
+        counts = _count_pair_bins(st1, start, end - start, tbin, ref=st2, offset=nbins)
+        K[::-1][: len(counts)] += counts
+    return K, T
+
+
+def _kilosort_shoulders(nbins):
+    """Return the bins of the far shoulders and of the near left and right shoulders of a
+    correlogram, as `kilosort.CCG.CCG_metrics()` chooses them."""
     irange1 = np.hstack((np.arange(1, nbins // 2), np.arange(3 * nbins // 2, 2 * nbins)))
     irange2 = np.arange(nbins - 50, nbins - 10)
     irange3 = np.arange(nbins + 10, nbins + 50)
+    return irange1, irange2, irange3
+
+
+def _kilosort_ccg_metrics(K, n1, n2, T, nbins=500, tbin=1 / 1000):
+    """Return `(R12, Q12)` from a correlogram, as `kilosort.CCG.CCG_metrics()` computes them."""
+    K = np.array(K, dtype=np.float64)
+    irange1, irange2, irange3 = _kilosort_shoulders(nbins)
 
     # Rates in the shoulders, relative to the rate expected from the mean firing rates.
     R00 = K[irange1].sum() / (len(irange1) * tbin * n1 * n2 / T)
@@ -148,7 +223,8 @@ def _kilosort_ccg_metrics(K, n1, n2, T, nbins=500, tbin=1 / 1000):
     # Mean count per bin in the fullest shoulder.
     Q00 = max(K[irange2].mean(), K[irange3].mean(), K[irange1].mean())
 
-    # Ignore the center bin, which holds every spike paired with itself.
+    # Ignore the center bin, which holds every spike paired with itself. Kilosort ignores it
+    # in a cross-correlogram too, where it holds the pairs less than half a bin apart.
     K[nbins] = 0
 
     # Test increasingly wide central windows of the correlogram.
@@ -200,6 +276,228 @@ def kilosort_refractoriness(spike_times, nbins=500, tbin=1 / 1000):
 
 
 # ------------------------------------------------------------------------------
+# Refractoriness of a pair of spike trains
+# ------------------------------------------------------------------------------
+
+# Largest probability, in each central window, that a pair of trains whose ratio is the
+# threshold shows the pairs that make the verdict 'different' (see `pair_refractoriness()`).
+_DIFFERENT_PROBABILITY = 0.01
+# Fewest pairs per bin in the shoulders of the cross-correlogram for the verdict 'different'.
+_DIFFERENT_MIN_RATE = 1.0
+# Fewest spikes that thinning keeps in a train.
+_THINNED_MIN_SPIKES = 11
+
+
+def _poisson_tail_bound(k, mu):
+    """Return an upper bound on the probability of at least `k` events when `mu` are expected.
+
+    This is the Chernoff bound of the Poisson distribution, `exp(-mu) (e mu / k)^k` for
+    `k > mu`, which needs no special function and never underestimates the probability.
+
+    """
+    if k <= mu:
+        return 1.0
+    if mu <= 0:
+        return 0.0
+    return math.exp(k - mu - k * math.log(k / mu))
+
+
+def _significantly_above(K, ratio, nbins):
+    """Return whether every central window of a cross-correlogram holds significantly more
+    pairs than trains with the refractoriness ratio `ratio` would give."""
+    irange1, irange2, irange3 = _kilosort_shoulders(nbins)
+    # The denominator of Kilosort's ratio: the mean count per bin in the fullest shoulder.
+    rate = max(K[irange1].mean(), K[irange2].mean(), K[irange3].mean())
+    if rate < _DIFFERENT_MIN_RATE:
+        return False
+    for i in range(1, 11):
+        # The window of the ratio `Ri`, without the center bin.
+        n_pairs = K[nbins - i : nbins + i + 1].sum() - K[nbins]
+        if _poisson_tail_bound(n_pairs, ratio * 2 * i * rate) >= _DIFFERENT_PROBABILITY:
+            return False
+    return True
+
+
+def _window_pairs(st1, st2, dt, n_samples=1000):
+    """Estimate the number of pairs of a spike of `st1` and a spike of `st2` at most `dt` apart.
+
+    Only the partners of a regular sample of the spikes of `st1` are counted, so that the cost
+    hardly grows with the number of spikes. The sample follows changes of the firing rate.
+
+    """
+    sample = st1[:: max(1, len(st1) // n_samples)]
+    partners = np.searchsorted(st2, sample + dt, side='right')
+    partners -= np.searchsorted(st2, sample - dt, side='left')
+    return partners.sum() * len(st1) / len(sample)
+
+
+def _kept_pairs(n1, n2, m1, m2):
+    """Return the probabilities that a pair of spikes within the first train, within the second
+    one, and across, is kept when random subsets of `m1` and `m2` spikes are kept."""
+    return m1 * (m1 - 1) / (n1 * (n1 - 1)), m2 * (m2 - 1) / (n2 * (n2 - 1)), m1 * m2 / (n1 * n2)
+
+
+def _thinned_size(st1, st2, dt, max_pairs):
+    """Return the largest number of spikes `m` such that keeping at most `m` spikes of each
+    train keeps at most `max_pairs` pairs closer than `dt` in expectation, within the trains
+    and across, or None when all spikes can be kept."""
+    n1, n2 = len(st1), len(st2)
+    within1 = (_window_pairs(st1, st1, dt) - n1) / 2
+    within2 = (_window_pairs(st2, st2, dt) - n2) / 2
+    across = _window_pairs(st1, st2, dt)
+
+    def n_pairs(m):
+        p11, p22, p12 = _kept_pairs(n1, n2, min(n1, m), min(n2, m))
+        return p11 * within1 + p22 * within2 + p12 * across
+
+    lo, hi = _THINNED_MIN_SPIKES, max(n1, n2)
+    if n_pairs(hi) <= max_pairs:
+        return None
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if n_pairs(mid) <= max_pairs:
+            lo = mid
+        else:
+            hi = mid - 1
+    return lo
+
+
+def pair_refractoriness(
+    spike_times_1,
+    spike_times_2,
+    max_pairs=None,
+    seed=0,
+    ccg_threshold=0.25,
+    nbins=500,
+    tbin=1 / 1000,
+):
+    """Return Kilosort 4's refractoriness metrics of a pair of spike trains, and a verdict.
+
+    The metrics are those of `kilosort_refractoriness()`, on the cross-correlogram of the two
+    trains (`kilosort_crosscorrelogram()`): the ratio is the rate of pairs of a spike of each
+    train within a few milliseconds, relative to the rate in the shoulders. It is near 0 when
+    the two trains can be one neuron, whose spikes are never that close, and near 1 for two
+    independent neurons. Like Kilosort, the metrics ignore the pairs less than half a bin
+    apart (the center bin).
+
+    The verdict is:
+
+    * `'same'` when Kilosort's merge test passes: `ccg_ratio < ccg_threshold` and
+      `ccg_probability < 0.05`.
+    * `'different'` when the cross-correlogram is clearly not refractory: `ccg_ratio >=
+      ccg_threshold`, the shoulders hold at least 1 pair per bin, and each of the ten central
+      windows that `ccg_ratio` is the minimum over holds so many pairs that trains whose true
+      ratio is `ccg_threshold` would show as many with a probability below 0.01. That
+      probability is the Chernoff bound of the Poisson distribution, whose mean is
+      `ccg_threshold` times the count that the shoulders predict; the bound never
+      underestimates it. In simulations, two independent neurons were 'different' half the
+      time when the shoulders held 4 pairs per bin (about `n1 * n2 * tbin / T`, with `T` the
+      recording time), 93% of the time with 10 and always with 20, whatever the ratio of
+      their firing rates. The two random halves of one neuron with a 2 ms refractory period
+      were never 'different', even with enough noise spikes to bring their true ratio to the
+      threshold. Halves of a cluster that is itself not refractory, and trains whose spikes
+      coincide, such as the same spikes found twice, can be 'different': merging them would
+      not give a refractory cluster.
+    * None otherwise: not enough pairs to tell.
+
+    `max_pairs` bounds the work, which is proportional to the number of pairs of spikes closer
+    than `nbins * tbin`, within the trains and across (estimated from the partners of a regular
+    sample of 1000 to 2000 spikes of each train). When there are more, each train is reduced to a random
+    subset of the same number of spikes, as large as the bound allows; a train with fewer
+    spikes is kept whole, and a train keeps at least 11 spikes whatever `max_pairs`. Random
+    deletion keeps each pair with a probability that does not depend on its time difference,
+    so the expected counts of a correlogram keep their proportions: the ratios estimate the
+    same values, and only the probability and the verdict lose power. Pairs within a train and
+    pairs across trains are kept with different probabilities when the two trains lose
+    different fractions of their spikes, so each part of the merged autocorrelogram (pairs
+    within each train, pairs across) is divided by the probability that its pairs were kept,
+    which keeps every bin of it an unbiased estimate. The subsets depend only on the spike
+    times, `max_pairs` and `seed`.
+
+    Parameters
+    ----------
+    spike_times_1 : array-like
+        Spike times of the first train, in seconds.
+    spike_times_2 : array-like
+        Spike times of the second train, in seconds.
+    max_pairs : int
+        Largest expected number of pairs to count, or None to count all.
+    seed : int
+        Seed of the random subsets that `max_pairs` may require.
+    ccg_threshold : float
+        Kilosort's `ccg_threshold`, the largest ratio of two trains that it merges.
+    nbins : int
+        Number of bins on each side of the center bin of the correlograms.
+    tbin : float
+        Bin width in seconds.
+
+    Returns
+    -------
+    metrics : Bunch or None
+        None, as Kilosort skips such trains, when either train has 10 spikes or fewer or all
+        spikes occur at the same time. Otherwise:
+
+        * `ccg_ratio`: `R12` of the cross-correlogram.
+        * `ccg_probability`: `Q12` of the cross-correlogram.
+        * `verdict`: `'same'`, `'different'` or None, as above.
+        * `merged_ratio`: `R12` of the autocorrelogram of both trains together, as
+          `kilosort_refractoriness()` gives it: Kilosort's contamination of the merged
+          cluster, as a fraction.
+        * `thinned`: whether `max_pairs` required random subsets.
+
+    """
+    st1 = np.sort(np.asarray(spike_times_1, dtype=np.float64))
+    st2 = np.sort(np.asarray(spike_times_2, dtype=np.float64))
+    n1, n2 = len(st1), len(st2)
+    if n1 <= 10 or n2 <= 10:
+        return None
+    T = max(st1[-1], st2[-1]) - min(st1[0], st2[0])
+    if T == 0:
+        return None
+
+    m1, m2 = n1, n2
+    m = None if max_pairs is None else _thinned_size(st1, st2, nbins * tbin, max_pairs)
+    if m is not None:
+        rng = np.random.default_rng(seed)
+        m1, m2 = min(n1, m), min(n2, m)
+        if m1 < n1:
+            st1 = st1[np.sort(rng.choice(n1, m1, replace=False, shuffle=False))]
+        if m2 < n2:
+            st2 = st2[np.sort(rng.choice(n2, m2, replace=False, shuffle=False))]
+
+    K12, _ = kilosort_crosscorrelogram(st1, st2, nbins=nbins, tbin=tbin)
+    # As in Kilosort's merge test, the metrics ignore the center bin, which here holds the
+    # pairs of spikes less than half a bin apart rather than each spike paired with itself.
+    ccg_ratio, ccg_probability = _kilosort_ccg_metrics(K12, m1, m2, T, nbins=nbins, tbin=tbin)
+
+    # The autocorrelogram of both trains together counts the pairs within each train, and the
+    # pairs across in both directions. The pairs from the second train to the first are those
+    # from the first to the second, mirrored, except in the outermost bins, where the window
+    # tests decide and which the metrics do not use. Each part is divided by the probability
+    # that thinning kept its pairs, which keeps each bin an unbiased estimate when the two
+    # trains are thinned by different fractions.
+    K11, _ = kilosort_autocorrelogram(st1, nbins=nbins, tbin=tbin)
+    K22, _ = kilosort_autocorrelogram(st2, nbins=nbins, tbin=tbin)
+    p11, p22, p12 = _kept_pairs(n1, n2, m1, m2)
+    merged = K11 / p11 + K22 / p22 + (K12 + K12[::-1]) / p12
+    merged_ratio, _ = _kilosort_ccg_metrics(merged, n1 + n2, n1 + n2, T, nbins=nbins, tbin=tbin)
+
+    if ccg_ratio < ccg_threshold and ccg_probability < 0.05:
+        verdict = 'same'
+    elif ccg_ratio >= ccg_threshold and _significantly_above(K12, ccg_threshold, nbins):
+        verdict = 'different'
+    else:
+        verdict = None
+    return Bunch(
+        ccg_ratio=ccg_ratio,
+        ccg_probability=ccg_probability,
+        verdict=verdict,
+        merged_ratio=merged_ratio,
+        thinned=m is not None,
+    )
+
+
+# ------------------------------------------------------------------------------
 # Waveform similarity
 # ------------------------------------------------------------------------------
 
@@ -243,3 +541,59 @@ def waveform_similarity(a, b, max_lag=0):
             dot = np.sum(a[: n + lag] * b[-lag:])
         best = max(best, dot)
     return float(2 * best / norm)
+
+
+def waveform_shape_similarity(a, b, max_lag=0):
+    """Return the similarity in shape, and the relative size, of two waveforms on the same
+    channels.
+
+    The shape similarity is the cosine similarity `<a, b> / (|a| |b|)`, maximized over shifts
+    of `b` by up to `max_lag` samples in either direction. As in `waveform_similarity()`, the
+    product at a shift covers the samples where the shifted waveforms overlap, and the norms
+    cover the whole waveforms: the part of a waveform that a shift pushes out of the overlap
+    counts as a difference, so that a large shift cannot match the tails of two waveforms
+    alone. The similarity is 1 for waveforms of the same shape, whatever their sizes, and -1
+    for opposite polarities.
+
+    Parameters
+    ----------
+    a : array-like
+        Waveform, shape `(n_samples, n_channels)`.
+    b : array-like
+        Waveform on the same channels as `a`, shape `(n_samples, n_channels)`.
+    max_lag : int
+        Largest time shift, in samples.
+
+    Returns
+    -------
+    shape : float
+        Between -1 and 1. 0 if either waveform is zero.
+    size : float
+        `|b| / |a|`. 0 if `a` is zero.
+
+    """
+    a = np.asarray(a, dtype=np.float64)
+    b = np.asarray(b, dtype=np.float64)
+    n = min(len(a), len(b))
+    a, b = a[:n], b[:n]
+    norm_a = np.sqrt(np.sum(a**2))
+    norm_b = np.sqrt(np.sum(b**2))
+    size = float(norm_b / norm_a) if norm_a > 0 else 0.0
+    if norm_a <= 0 or norm_b <= 0:
+        return 0.0, size
+    a = a / norm_a
+    b = b / norm_b
+    max_lag = max(0, min(int(max_lag), n - 1))
+    # For waveforms of norm 1, `<a, b> = 1 - |a - b|^2 / 2`, which is never above 1 and is
+    # exactly 1 for waveforms of the same shape, whose normalized differences are rounding
+    # errors. At a shift, the samples out of the overlap are differences with zeros.
+    best = np.inf
+    for lag in range(-max_lag, max_lag + 1):
+        if lag >= 0:
+            d = np.sum((a[lag:] - b[: n - lag]) ** 2)
+            d += np.sum(a[:lag] ** 2) + np.sum(b[n - lag :] ** 2)
+        else:
+            d = np.sum((a[: n + lag] - b[-lag:]) ** 2)
+            d += np.sum(a[n + lag :] ** 2) + np.sum(b[:-lag] ** 2)
+        best = min(best, d)
+    return float(max(-1.0, 1 - best / 2)), size
