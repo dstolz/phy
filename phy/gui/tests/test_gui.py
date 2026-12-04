@@ -298,6 +298,32 @@ def test_gui_dock_buttons_with_unavailable_font(qtbot, gui, tmp_path, monkeypatc
     assert gui.list_views() == []
 
 
+def test_gui_add_view_below(tempdir, qtbot):
+    gui = GUI(position=(200, 100), size=(600, 400), config_dir=tempdir)
+    qtbot.addWidget(gui)
+    top, side, below = QWidget(), QWidget(), QWidget()
+    for view in (top, side, below):
+        view.setMinimumWidth(200)
+    gui.add_view(top, position='left')
+    gui.add_view(side, position='right')
+    show_and_wait(qtbot, gui)
+    qtbot.wait(10)
+    top_rect = top.dock.geometry()
+    side_rect = side.dock.geometry()
+
+    gui.add_view(below, position='left', below=top)
+    qtbot.wait(10)
+
+    # The new dock shares the space of `top` only: placing it beside `top` first would have
+    # widened the left area and shrunk `side`.
+    assert gui.dockWidgetArea(below.dock) == Qt.LeftDockWidgetArea
+    assert below.dock.geometry().top() > top.dock.geometry().bottom()
+    assert (below.dock.x(), below.dock.width()) == (top_rect.x(), top_rect.width())
+    assert top.dock.width() == top_rect.width()
+    assert side.dock.geometry() == side_rect
+    gui.close()
+
+
 def test_gui_view_action(qtbot, gui):
     gui.show()
 

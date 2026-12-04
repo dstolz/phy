@@ -17,7 +17,7 @@ from pytest import fixture, mark, raises
 
 from phy.gui import GUI
 from phy.gui.actions import _get_shortcut_string
-from phy.gui.qt import QAbstractItemView, QHeaderView, Qt, qInstallMessageHandler
+from phy.gui.qt import QAbstractItemView, QHeaderView, Qt, QWidget, qInstallMessageHandler
 from phy.gui.tests.test_widgets import _assert, _wait_until_table_ready
 from phy.gui.widgets import Barrier
 from phy.utils.color import selected_cluster_color
@@ -555,6 +555,76 @@ def test_supervisor_merge_view_restores_docked_extent(qtbot, supervisor):
 
     assert not dock.isFloating()
     assert dock.size() == docked_size
+
+
+def test_supervisor_merge_view_does_not_widen_its_column(qtbot, supervisor):
+    # Cluster View and Similarity View share the left area side by side, so a wider
+    # Cluster View column would shrink Similarity View. The column is narrower than the
+    # full Cancel Merge Mode button.
+    gui = supervisor.gui
+    cluster_dock, similarity_dock = supervisor.cluster_view.dock, supervisor.similarity_view.dock
+    gui.resizeDocks((cluster_dock, similarity_dock), (200, gui.width() - 206), Qt.Horizontal)
+    _select(supervisor, [30], [20])
+    qtbot.wait(10)
+    cluster_rect = cluster_dock.geometry()
+    assert cluster_rect.width() == 200
+    similarity_rect = supervisor.similarity_view.dock.geometry()
+
+    supervisor.toggle_merge_mode()
+    qtbot.wait(10)
+
+    merge_rect = supervisor.merge_view.dock.geometry()
+    assert merge_rect.top() > cluster_rect.top()
+    assert (merge_rect.left(), merge_rect.width()) == (cluster_rect.left(), cluster_rect.width())
+    assert supervisor.cluster_view.dock.width() == cluster_rect.width()
+    assert supervisor.similarity_view.dock.geometry() == similarity_rect
+
+
+def test_supervisor_merge_view_cancel_restores_column_heights(qtbot, supervisor):
+    class ColumnView(QWidget):
+        pass
+
+    gui = supervisor.gui
+    gui.resize(500, 800)
+    extra = ColumnView()
+    gui.add_view(extra, position='left')
+    gui.splitDockWidget(supervisor.cluster_view.dock, extra.dock, Qt.Vertical)
+    qtbot.wait(10)
+    # A short dock that Merge View squeezes to its minimum height, so that Qt alone would
+    # not give it back its height.
+    gui.resizeDocks((extra.dock,), (extra.dock.minimumSizeHint().height() + 20,), Qt.Vertical)
+    _select(supervisor, [30], [20])
+    qtbot.wait(10)
+    heights = (supervisor.cluster_view.dock.height(), extra.dock.height())
+
+    for _ in range(2):
+        supervisor.toggle_merge_mode()
+        qtbot.wait(10)
+        assert supervisor.cluster_view.dock.height() < heights[0]
+        supervisor.toggle_merge_mode()
+        qtbot.wait(10)
+        assert (supervisor.cluster_view.dock.height(), extra.dock.height()) == heights
+
+
+def test_supervisor_merge_view_keeps_column_width_set_in_normal_mode(qtbot, supervisor):
+    _select(supervisor, [30], [20])
+    supervisor.toggle_merge_mode()
+    qtbot.wait(10)
+    supervisor.toggle_merge_mode()
+    qtbot.wait(10)
+    # Widen Similarity View, and so narrow the Cluster View column, while Merge View is hidden.
+    similarity_dock = supervisor.similarity_view.dock
+    supervisor.gui.resizeDocks((similarity_dock,), (similarity_dock.width() + 40,), Qt.Horizontal)
+    qtbot.wait(10)
+    cluster_width = supervisor.cluster_view.dock.width()
+    similarity_rect = similarity_dock.geometry()
+
+    supervisor.toggle_merge_mode()
+    qtbot.wait(10)
+
+    assert supervisor.merge_view.dock.width() == cluster_width
+    assert supervisor.cluster_view.dock.width() == cluster_width
+    assert similarity_dock.geometry() == similarity_rect
 
 
 def test_merge_view_header_has_no_sort_affordance(supervisor):

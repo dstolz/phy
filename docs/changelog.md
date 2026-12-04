@@ -165,6 +165,13 @@ behavior they verify rather than listed separately.
 - Allow narrow dock layouts in Merge mode, hide the non-functional Merge View
   sort indicator, and keep long cluster IDs visible in Correlogram View as the
   view is resized.
+- Opening and closing Merge View no longer resizes the other views. It takes
+  height only from the views in its own column and gives exactly that height
+  back when it closes. Previously it could widen the Cluster View column and
+  shrink every other view, leave the column's views at different heights, and
+  undo a column width you had set while it was hidden; the layout saved on exit
+  kept these changes. Plugins can add a view below another one in the same way
+  with `gui.add_view(view, below=other_view)`.
 - Keep merge proposition review and batch Similarity selection consistent after
   failed actions, undo/redo, NumPy-backed cluster IDs, and rapid
   `Control+Space` input.

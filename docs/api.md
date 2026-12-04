@@ -1175,7 +1175,7 @@ close_view(view, gui)
 #### GUI.add_view
 
 
-**`GUI.add_view(self, view, position=None, closable=True, floatable=True, floating=None, persistent=False)`**
+**`GUI.add_view(self, view, position=None, closable=True, floatable=True, floating=None, persistent=False, below=None)`**
 
 Add a dock widget to the main window.
 
@@ -1198,6 +1198,11 @@ Add a dock widget to the main window.
 
 * `persistent : boolean`
     Whether closing the dock should hide it without removing the view.
+
+* `below : View`
+    A view already in the GUI. The new dock takes the lower part of that view's dock,
+    and the other docks keep their sizes. `position` is used only if that dock is not
+    in the main window's layout.
 
 ---
 

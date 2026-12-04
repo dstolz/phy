@@ -851,6 +851,8 @@ class Supervisor:
         self.merge_propositions = merge_propositions
         self._merge_close_callback = None
         self._merge_dock_state = None
+        # Dock heights of the Normal layout, recorded before Merge View takes space.
+        self._normal_dock_heights = {}
         self._table_column_orders = {}
         self._suspend_presentation_order_sync = False
         self._is_dirty = None
@@ -1142,17 +1144,28 @@ class Supervisor:
         )
         connect(self._on_cluster_drop, event='cluster_drop', sender=self.merge_view)
         connect(self._on_cluster_drop, event='cluster_drop', sender=self.similarity_view)
-        self.gui.add_view(self.merge_view, position='left', closable=True, persistent=True)
-        self.gui.splitDockWidget(self.cluster_view.dock, self.merge_view.dock, Qt.Vertical)
-        self.merge_view.dock.add_button(
+        self._remember_normal_dock_heights()
+        self.gui.add_view(
+            self.merge_view,
+            position='left',
+            below=self.cluster_view,
+            closable=True,
+            persistent=True,
+        )
+        cancel_button = self.merge_view.dock.add_button(
             name='cancel_merge_mode',
             text='Cancel Merge Mode',
             callback=lambda checked: self.toggle_merge_mode(),
         )
+        # The button keeps its full width when there is room. In a narrower column it shrinks
+        # instead of widening the column, which would shrink every dock outside it.
+        cancel_button.setMinimumWidth(1)
         return self.merge_view
 
     def _show_merge_view(self, state=None):
         """Reveal the persistent Merge View for the active workspace."""
+        if self.merge_view is not None and self.merge_view.dock.isHidden():
+            self._remember_normal_dock_heights()
         view = self._ensure_merge_view(state)
         was_hidden = view.dock.isHidden()
         self.similarity_view.configure_cluster_drag_drop(
@@ -1166,7 +1179,10 @@ class Supervisor:
                 view.dock.restoreGeometry(dock_state['geometry'])
             elif not view.dock.isFloating():
                 size = dock_state['size']
-                self.gui.resizeDocks((view.dock,), (size.width(),), Qt.Horizontal)
+                # Below another dock, Merge View is as wide as its column, and the column
+                # width belongs to the Normal layout: only the height is Merge View's own.
+                if not dock_state['in_column']:
+                    self.gui.resizeDocks((view.dock,), (size.width(),), Qt.Horizontal)
                 self.gui.resizeDocks((view.dock,), (size.height(),), Qt.Vertical)
         return view
 
@@ -1174,13 +1190,51 @@ class Supervisor:
         """Hide Merge View without releasing its stable dock identity or callbacks."""
         if self.merge_view is not None and not self.merge_view.dock.isHidden():
             dock = self.merge_view.dock
+            column = self._merge_column_docks()
             self._merge_dock_state = {
                 'floating': dock.isFloating(),
                 'geometry': dock.saveGeometry(),
                 'size': dock.size(),
+                'in_column': bool(column),
             }
             dock.hide()
+            # Give the docks that shared the column back their Normal heights. Otherwise Qt
+            # shares out the released height in proportion to their current heights, which
+            # Merge View may have squeezed down to their minimum.
+            column = [d for d in column if d in self._normal_dock_heights]
+            if column:
+                heights = [self._normal_dock_heights[d] for d in column]
+                self.gui.resizeDocks(column, heights, Qt.Vertical)
         self.similarity_view.configure_cluster_drag_drop(None)
+
+    def _docked_views(self):
+        """Return the views other than Merge View whose dock is shown in the main window."""
+        return [
+            view
+            for view in self.gui.views
+            if view is not self.merge_view and view.dock.isVisible() and not view.dock.isFloating()
+        ]
+
+    def _remember_normal_dock_heights(self):
+        """Record the dock heights of the Normal layout before Merge View takes space."""
+        self._normal_dock_heights = {
+            view.dock: view.dock.height() for view in self._docked_views()
+        }
+
+    def _merge_column_docks(self):
+        """Return the docks stacked in the same column as the docked Merge View."""
+        merge_dock = self.merge_view.dock
+        if merge_dock.isFloating():
+            return []
+        area = self.gui.dockWidgetArea(merge_dock)
+        left, right = merge_dock.geometry().left(), merge_dock.geometry().right()
+        return [
+            view.dock
+            for view in self._docked_views()
+            if self.gui.dockWidgetArea(view.dock) == area
+            and view.dock.geometry().left() <= right
+            and left <= view.dock.geometry().right()
+        ]
 
     def _dispose_merge_view(self):
         """Release the persistent Merge View during GUI shutdown."""
@@ -1193,13 +1247,16 @@ class Supervisor:
             self.gui._views.remove(view)
         view.dock.close()
         self.similarity_view.configure_cluster_drag_drop(None)
+        self._normal_dock_heights = {}
         self.merge_view = None
 
     def _reset_cluster_view(self):
         """Recreate the cluster view."""
         logger.debug('Reset the cluster view.')
         self.cluster_view._reset_table(
-            data=self.cluster_info, columns=self.columns, sort=self._sort
+            data=self.cluster_info,
+            columns=self.columns,
+            sort=self.cluster_view.sort_keys or self._sort,
         )
 
     def _clusters_added(self, cluster_ids):

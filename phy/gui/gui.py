@@ -870,6 +870,7 @@ class GUI(QMainWindow):
         floatable=True,
         floating=None,
         persistent=False,
+        below=None,
     ):
         """Add a dock widget to the main window.
 
@@ -887,6 +888,10 @@ class GUI(QMainWindow):
             Whether the view should be added in floating mode or not.
         persistent : boolean
             Whether closing the dock should hide it without removing the view.
+        below : View
+            A view already in the GUI. The new dock takes the lower part of that view's dock,
+            and the other docks keep their sizes. `position` is used only if that dock is not
+            in the main window's layout.
 
         """
 
@@ -901,7 +906,13 @@ class GUI(QMainWindow):
         widget = _try_get_opengl_canvas(widget)
 
         dock = _create_dock_widget(widget, name, closable=closable, floatable=floatable)
-        self.addDockWidget(_get_dock_position(position), dock, Qt.Horizontal)
+        if below is not None:
+            # Split the existing dock directly. Adding the dock to an area first and moving it
+            # afterwards would put it beside that area's docks for a moment, and the area would
+            # keep the extra width, shrinking every dock outside it.
+            self.splitDockWidget(below.dock, dock, Qt.Vertical)
+        if self.dockWidgetArea(dock) == Qt.NoDockWidgetArea:
+            self.addDockWidget(_get_dock_position(position), dock, Qt.Horizontal)
         if floating is not None:
             dock.setFloating(floating)
         dock.view = view
