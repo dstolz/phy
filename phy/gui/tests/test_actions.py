@@ -18,7 +18,7 @@ from ..actions import (
     _show_shortcuts,
     _show_snippets,
 )
-from ..qt import mock_dialogs
+from ..qt import QKeySequence, mock_dialogs
 from . import show_and_wait
 
 # ------------------------------------------------------------------------------
@@ -137,6 +137,40 @@ def test_actions_gui_menu(qtbot, gui, actions):
 
     gui.close()
     # qtbot.stop()
+
+
+def _native(*shortcuts):
+    """Write shortcuts as a tooltip shows them on this platform."""
+    return ', '.join(QKeySequence(s).toString(QKeySequence.NativeText) for s in shortcuts)
+
+
+def test_actions_tooltip_names_keys(qtbot, gui, actions):
+    @actions.add(shortcut=('ctrl+g', 'f5'), tooltip='Press the thing', toolbar=True)
+    def press():
+        pass
+
+    @actions.add(shortcut='g')
+    def merge_all():
+        pass
+
+    @actions.add
+    def no_keys():
+        pass
+
+    action = actions.get('press')
+    assert action.toolTip() == f'Press the thing ({_native("ctrl+g", "f5")})'
+    assert actions.get('merge_all').toolTip() == 'Merge all (G)'
+    assert actions.get('no_keys').toolTip() == 'No keys'
+
+    # A plugin that rebinds an action, or code that renames it, keeps the tooltip current,
+    # in the toolbar too.
+    action.setShortcuts([QKeySequence('alt+p')])
+    assert action.toolTip() == f'Press the thing ({_native("alt+p")})'
+    assert gui._toolbar.widgetForAction(action).toolTip() == action.toolTip()
+    action.setShortcuts([])
+    assert action.toolTip() == 'Press the thing'
+    actions.get('merge_all').setText('Merge everything')
+    assert actions.get('merge_all').toolTip() == 'Merge everything (G)'
 
 
 def test_actions_gui(qtbot, gui, actions):

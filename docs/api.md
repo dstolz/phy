@@ -781,7 +781,7 @@ This class attaches to a GUI and implements the following features:
 #### Actions.add
 
 
-**`Actions.add(self, callback=None, name=None, shortcut=None, alias=None, prompt=False, n_args=None, docstring=None, menu=None, submenu=None, view=None, view_submenu=None, verbose=True, checkable=False, checked=False, set_busy=False, prompt_default=None, show_shortcut=True, icon=None, toolbar=False)`**
+**`Actions.add(self, callback=None, name=None, shortcut=None, alias=None, prompt=False, n_args=None, docstring=None, menu=None, submenu=None, view=None, view_submenu=None, verbose=True, checkable=False, checked=False, set_busy=False, prompt_default=None, show_shortcut=True, icon=None, toolbar=False, tooltip=None)`**
 
 Add an action with a keyboard shortcut.
 
@@ -845,6 +845,10 @@ Add an action with a keyboard shortcut.
 
 * `toolbar : boolean`
     Whether to add the action to the toolbar.
+
+* `tooltip : str`
+    A short description shown when hovering over the action in a toolbar, followed by
+    the action's keyboard shortcuts. The action name by default.
 
 ---
 

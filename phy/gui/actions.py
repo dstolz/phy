@@ -115,6 +115,35 @@ def _get_qkeysequence(shortcut):
     return sequence
 
 
+def _action_tooltip(action, description=None):
+    """Return a tooltip naming what an action does and the keys that trigger it.
+
+    The keys are those the action currently holds, written as the platform writes them.
+
+    """
+    # Without a description, the action text without its `&` mnemonic markers.
+    description = description or re.sub('&(.)', r'\1', action.text())
+    keys = [
+        sequence.toString(QKeySequence.NativeText)
+        for sequence in action.shortcuts()
+        if not sequence.isEmpty()
+    ]
+    return f'{description} ({", ".join(keys)})' if keys else description
+
+
+def _keep_tooltip_current(action, description=None):
+    """Set the action's tooltip, and set it again whenever the action's text or keys change."""
+
+    def update():
+        tooltip = _action_tooltip(action, description)
+        # Setting the same tooltip emits no `changed` signal, which ends the update.
+        if action.toolTip() != tooltip:
+            action.setToolTip(tooltip)
+
+    action.changed.connect(update)
+    update()
+
+
 def _show_shortcuts(shortcuts):
     """Display shortcuts."""
     out = []
@@ -229,6 +258,9 @@ def _create_qaction(gui, **kwargs):
     action.setChecked(kwargs.get('checked'))
     if kwargs.get('icon'):
         action.setIcon(_get_icon(kwargs['icon']))
+    # Private actions are never shown, and snippet mode toggles many of them at once.
+    if not name.startswith('_'):
+        _keep_tooltip_current(action, kwargs.get('tooltip'))
     return action
 
 
@@ -334,6 +366,7 @@ class Actions:
         show_shortcut=True,
         icon=None,
         toolbar=False,
+        tooltip=None,
     ):
         """Add an action with a keyboard shortcut.
 
@@ -380,6 +413,9 @@ class Actions:
             Hexadecimal code of the font-awesome icon.
         toolbar : boolean
             Whether to add the action to the toolbar.
+        tooltip : str
+            A short description shown when hovering over the action in a toolbar, followed by
+            the action's keyboard shortcuts. The action name by default.
 
         """
         param_names = sorted(inspect.signature(Actions.add).parameters)
