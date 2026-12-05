@@ -14,6 +14,7 @@ from .._unit_feature_source import (
     dataset_identity,
     spikes_digest,
 )
+from .._utils import _close_trace_reader
 
 RAW = [FEATURE_NAMES.index(name) for name in FEATURE_GROUPS['raw']]
 OTHERS = [i for i in range(len(FEATURE_NAMES)) if i not in RAW]
@@ -26,11 +27,17 @@ def _has_no_raw(features):
     return features.values[RAW_N_SPIKES] == 0 and n_missing == len(RAW) - 1
 
 
+def _close(model):
+    """Close the files of a model, raw data included, so that Windows can delete them."""
+    _close_trace_reader(getattr(model, 'traces', None))
+    model.close()
+
+
 @fixture
 def model(tempdir):
     model = load_model(_make_dataset(tempdir, param='dense', has_spike_attributes=False))
     yield model
-    model.close()
+    _close(model)
 
 
 def _largest_cluster(model):
@@ -158,4 +165,4 @@ def test_features_of_dataset_without_raw_data(tempdir):
         assert _has_no_raw(features)
         assert np.all(np.isfinite(features.waveform))
     finally:
-        model.close()
+        _close(model)

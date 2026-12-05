@@ -218,6 +218,32 @@ def test_extract_dataset_entry_writes_nothing(tempdir):
     assert len(data.y) == len(groups) - 1
 
 
+def test_extract_dataset_entry_closes_the_raw_data(tempdir, monkeypatch):
+    # An open raw data file cannot be moved or deleted on Windows.
+    load = classifier_module._load_model_read_only
+    mmaps = []
+
+    def load_and_keep(*args, **kwargs):
+        model = load(*args, **kwargs)
+        mmaps.append(list(model.traces._mmaps))
+        return model
+
+    monkeypatch.setattr(classifier_module, '_load_model_read_only', load_and_keep)
+    params_path = _dataset(tempdir)
+    entry, _ = extract_dataset_entry(params_path)
+    assert entry is not None
+
+    # Also when the dataset gives no entry.
+    (params_path.parent / 'cluster_group.tsv').unlink()
+    entry, _ = extract_dataset_entry(params_path)
+    assert entry is None
+
+    assert len(mmaps) == 2
+    for arrays in mmaps:
+        assert arrays
+        assert all(arr._mmap.closed for arr in arrays)
+
+
 def test_extract_dataset_entry_skips_datasets_never_opened(tempdir):
     # Without `spike_clusters.npy`, phylib would create it from the templates.
     params_path = _dataset(tempdir, param='misc')
@@ -314,7 +340,7 @@ def test_classifier_commands(tempdir):
     classifier_status(config_dir=config_dir, echo=echoed.append)
     text = _lines(echoed)
     assert 'Training data: 92 clusters from 2 datasets' in text
-    assert str(first.parent) in text
+    assert str(first.parent.resolve()) in text
     assert 'Settings: logreg; features: shape.' in text
     assert f'Model {other.model_id}' in text
     assert 'Model status: up to date.' in text
@@ -1013,7 +1039,7 @@ def test_save_adds_the_dataset_to_the_training_data(qtbot, trained, tempdir):
             entry.confidences, [suggestions[accepted][1], suggestions[corrected][1]]
         )
         assert entry.metadata['model_id'] == model_id
-        assert entry.metadata['dataset_path'] == str(other.parent)
+        assert entry.metadata['dataset_path'] == str(other.parent.resolve())
         data = training_set(entries)
         assert len(data.y) == 94
         assert sorted(data.sample_weight)[-2:] == [1, CORRECTION_WEIGHT]

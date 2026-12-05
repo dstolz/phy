@@ -50,6 +50,7 @@ from ._unit_feature_source import (
     dataset_identity,
     spikes_digest,
 )
+from ._utils import _close_trace_reader
 
 logger = logging.getLogger(__name__)
 
@@ -620,6 +621,9 @@ def extract_dataset_entry(params_path, allow_python_execution=False):
         )
         return entry, report
     finally:
+        # `model.close()` leaves the raw data mapped: an open file cannot be moved or
+        # deleted on Windows.
+        _close_trace_reader(getattr(model, 'traces', None))
         model.close()
 
 
