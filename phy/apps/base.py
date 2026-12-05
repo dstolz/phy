@@ -67,6 +67,20 @@ from phy.gui.widgets import IPythonView, view_settings_dialog
 from phy.utils.context import Context, _cache_methods
 from phy.utils.plugin import attach_plugins
 
+from ._classifier import (
+    CONFIDENCE_COLUMN,
+    SUGGESTION_COLUMN,
+    has_unit_classifier,
+    load_unit_classifier_session,
+)
+from ._cluster_data import (
+    cluster_template_waveform,
+    cluster_templates,
+    high_pass_filter,
+    template_totals,
+    templates_are_normalized,
+)
+from ._cluster_data import sample_spikes_evenly as _sample_spikes_evenly
 from ._proposition_io import load_proposition_documents, write_review_document
 from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
@@ -195,24 +209,6 @@ def _allocate_spike_counts(available, per_cluster=None, total=None):
     return allocated
 
 
-def _sample_spikes_evenly(spike_ids, n_spikes):
-    """Evenly sample sorted spike IDs without allocating for the full input."""
-    n_available = len(spike_ids)
-    if n_spikes < 0:
-        raise ValueError('n_spikes must be non-negative')
-    if not n_available or not n_spikes:
-        return np.array([], dtype=np.int64)
-    if n_spikes >= n_available:
-        return np.asarray(spike_ids, dtype=np.int64)
-    if n_spikes == 1:
-        return np.asarray(spike_ids[[0]], dtype=np.int64)
-
-    indices = np.arange(n_spikes, dtype=np.int64)
-    indices *= n_available - 1
-    indices //= n_spikes - 1
-    return np.asarray(spike_ids[indices], dtype=np.int64)
-
-
 def _select_spikes_evenly(selector, n_spikes, cluster_ids, **kwargs):
     """Use phylib's even selector when available, with a 2.7-compatible fallback."""
     # TODO: After phylib releases the even/disjoint selection APIs and phy raises
@@ -330,16 +326,7 @@ class RawDataFilter(RotatingProperty):
         self._channel_independent = {self.get('raw')}
 
     def add_default_filter(self, sample_rate):
-        b, a = butter(3, 150.0 / sample_rate * 2.0, 'high')
-
-        @self.add_filter
-        def high_pass(arr, axis=0):
-            arr = lfilter(b, a, arr, axis=axis)
-            arr = np.flip(arr, axis=axis)
-            arr = lfilter(b, a, arr, axis=axis)
-            arr = np.flip(arr, axis=axis)
-            return arr
-
+        self.add_filter(high_pass_filter(sample_rate), name='high_pass')
         self._channel_independent.add(self.get('high_pass'))
         self.set('high_pass')
 
@@ -1117,16 +1104,7 @@ class TemplateMixin:
         all the spikes that the sorter assigned to it."""
         totals = getattr(self, '_template_totals', None)
         if totals is None:
-            spike_templates = np.asarray(self.model.spike_templates)
-            n_templates = self.model.n_templates
-            counts = np.bincount(spike_templates, minlength=n_templates)
-            amplitudes = getattr(self.model, 'amplitudes', None)
-            mean_amplitudes = None
-            if amplitudes is not None:
-                sums = np.bincount(spike_templates, weights=amplitudes, minlength=n_templates)
-                with np.errstate(divide='ignore', invalid='ignore'):
-                    mean_amplitudes = sums / counts
-            totals = Bunch(counts=counts, mean_amplitudes=mean_amplitudes)
+            totals = template_totals(self.model)
             self._template_totals = totals
         return totals
 
@@ -1143,31 +1121,11 @@ class TemplateMixin:
             the template's spikes, and follows a split that separates large and small spikes.
 
         """
-        counts = self.get_template_counts(cluster_id)
-        template_ids = np.flatnonzero(counts)
-        counts = counts[template_ids]
-        relative_amplitudes = np.ones(len(template_ids))
-        mean_amplitudes = None
-        amplitudes = getattr(self.model, 'amplitudes', None)
-        if amplitudes is not None and len(template_ids):
-            spike_ids = self.supervisor.clustering.spikes_per_cluster[cluster_id]
-            sums = np.bincount(
-                self.model.spike_templates[spike_ids],
-                weights=amplitudes[spike_ids],
-                minlength=self.model.n_templates,
-            )
-            mean_amplitudes = sums[template_ids] / counts
-            totals = self._get_template_totals()
-            with np.errstate(divide='ignore', invalid='ignore'):
-                ratio = mean_amplitudes / totals.mean_amplitudes[template_ids]
-            partial_templates = counts < totals.counts[template_ids]
-            valid = partial_templates & np.isfinite(ratio) & (ratio > 0)
-            relative_amplitudes[valid] = ratio[valid]
-        return Bunch(
-            template_ids=template_ids,
-            counts=counts,
-            mean_amplitudes=mean_amplitudes,
-            relative_amplitudes=relative_amplitudes,
+        return cluster_templates(
+            self.model,
+            self.supervisor.clustering.spikes_per_cluster[cluster_id],
+            self._get_template_totals(),
+            counts=self.get_template_counts(cluster_id),
         )
 
     def _get_cluster_template_amplitude(self, cluster_id):
@@ -1496,15 +1454,7 @@ class TemplateMixin:
         """
         normalized = getattr(self, '_templates_normalized', None)
         if normalized is None:
-            normalized = False
-            templates = getattr(self.model, 'sparse_templates', None)
-            if templates is not None and getattr(self.model, 'amplitudes', None) is not None:
-                used = np.flatnonzero(self._get_template_totals().counts)
-                used = used[used < len(templates.data)]
-                if len(used):
-                    norms = np.array([np.linalg.norm(templates.data[t]) for t in used])
-                    median = np.median(norms)
-                    normalized = bool(median > 0 and np.ptp(norms) <= 1e-2 * median)
+            normalized = templates_are_normalized(self.model, self._get_template_totals())
             self._templates_normalized = normalized
         return normalized
 
@@ -1524,29 +1474,10 @@ class TemplateMixin:
             largest. None if the cluster has no template.
 
         """
-        b = self._get_cluster_templates(cluster_id)
-        if not len(b.template_ids):
-            return None
-        if self._templates_are_normalized() and b.mean_amplitudes is not None:
-            scales = np.abs(b.mean_amplitudes)
-        else:
-            scales = b.relative_amplitudes
-        weights = b.counts * scales / np.sum(b.counts)
-        templates = [self.model.get_template(template_id) for template_id in b.template_ids]
-        if any(not template for template in templates):
-            return None
-        channels = [np.asarray(template.channel_ids, dtype=np.int64) for template in templates]
-        channel_ids = np.unique(np.concatenate(channels))
-        n_samples = max(template.template.shape[0] for template in templates)
-        data = np.zeros((n_samples, len(channel_ids)), dtype=np.float32)
-        for weight, template, template_channels in zip(weights, templates, channels):
-            columns = np.searchsorted(channel_ids, template_channels)
-            data[: template.template.shape[0], columns] += weight * template.template
-        amplitude = data.max(axis=0) - data.min(axis=0)
-        return Bunch(
-            data=data,
-            channel_ids=channel_ids,
-            primary_channel=int(channel_ids[np.argmax(amplitude)]),
+        return cluster_template_waveform(
+            self.model,
+            self._get_cluster_templates(cluster_id),
+            self._templates_are_normalized(),
         )
 
     def primary_channel_similarity(self, cluster_id):
@@ -2059,6 +1990,9 @@ class BaseController:
     gui_name = 'BaseGUI'
     gui_version = 2
     enable_merge_propositions = False
+    # Whether to suggest a group for every cluster with the unit classifier, when a model
+    # has been trained (`phy classifier-train`).
+    enable_unit_classifier = False
 
     # Default value of the 'show_mapped_channels' param if it is not set in params.py.
     default_show_mapped_channels = True
@@ -2216,6 +2150,9 @@ class BaseController:
         recreate a GUI around the same model. Resource cleanup is therefore explicit.
         """
         self._trace_prefetch.close()
+        unit_classifier = getattr(self, 'unit_classifier', None)
+        if unit_classifier is not None:
+            unit_classifier.close()
         if close_model and not self._model_closed:
             _close_trace_reader(getattr(self.model, 'traces', None))
             close = getattr(self.model, 'close', None)
@@ -2318,6 +2255,14 @@ class BaseController:
 
         merge_propositions = self._load_merge_propositions()
 
+        # The unit classifier adds its columns before the supervisor reads the metrics.
+        self.unit_classifier = self._load_unit_classifier()
+        label_suggestions = None
+        if self.unit_classifier is not None:
+            self.cluster_metrics[SUGGESTION_COLUMN] = self.unit_classifier.suggested_group
+            self.cluster_metrics[CONFIDENCE_COLUMN] = self.unit_classifier.confidence
+            label_suggestions = self.unit_classifier.suggestion
+
         # Sorter metrics are cluster metrics, not labels that new clusters would copy.
         cluster_labels = {
             name: values
@@ -2336,7 +2281,10 @@ class BaseController:
             new_cluster_id=new_cluster_id,
             context=self.context,
             merge_propositions=merge_propositions,
+            label_suggestions=label_suggestions,
         )
+        if self.unit_classifier is not None:
+            self.unit_classifier.attach(supervisor)
         # Connect the `save_clustering` event raised by the supervisor when saving
         # to the model's saving functions.
         connect(self.on_save_clustering, sender=supervisor)
@@ -2349,6 +2297,38 @@ class BaseController:
             )
 
         self.supervisor = supervisor
+
+    def _load_unit_classifier(self):
+        """Return the unit classifier session of this dataset, or None if the classifier is
+        not used. A failure only disables the classifier."""
+        if not self.enable_unit_classifier:
+            return None
+        try:
+            session, reason = load_unit_classifier_session(
+                self.model,
+                config_dir=self.config_dir,
+                cache_dir=self.cache_dir,
+                synchronous=not self._enable_threading,
+            )
+        except Exception as e:
+            logger.warning('Unit classifier disabled: %s', e)
+            return None
+        if session is None:
+            # Not having trained a model is the normal case and needs no message.
+            level = logging.WARNING if has_unit_classifier(self.config_dir) else logging.DEBUG
+            logger.log(level, 'Unit classifier not used: %s.', reason)
+            return None
+        taken = {SUGGESTION_COLUMN, CONFIDENCE_COLUMN} & set(self.cluster_metrics)
+        if taken:
+            logger.warning(
+                'Unit classifier disabled: there is already a column named `%s`.',
+                sorted(taken)[0],
+            )
+            return None
+        logger.info(
+            'Unit classifier: suggesting groups with model %s.', session.classifier.model_id
+        )
+        return session
 
     def _load_merge_propositions(self):
         """Load optional AIND/SI merge propositions for supported applications."""
@@ -2529,6 +2509,16 @@ class BaseController:
 
     def _on_curation_saved(self, sender):
         _append_curation_save(self.dir_path, self._curation_session)
+        unit_classifier = getattr(self, 'unit_classifier', None)
+        if unit_classifier is not None:
+            # The curation is saved at this point: the classifier cannot make the save fail.
+            try:
+                unit_classifier.save_training_entry()
+            except Exception:
+                logger.warning(
+                    'Unit classifier: could not add this dataset to the training data.',
+                    exc_info=True,
+                )
 
     def on_save_clustering(self, sender, spike_clusters, groups, *labels):
         """Save the modified data."""
@@ -3625,6 +3615,10 @@ class BaseController:
             # Save the memcache.
             gui.state['GUI_VERSION'] = self.gui_version
             self.context.save_memcache()
+
+            # The tables of this GUI no longer show the suggestions being computed.
+            if getattr(self, 'unit_classifier', None) is not None:
+                self.unit_classifier.pause()
 
             # Remove the status bar handler when closing the GUI.
             logging.getLogger('phy').removeHandler(handler)

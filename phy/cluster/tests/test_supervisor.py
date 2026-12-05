@@ -20,6 +20,7 @@ from phy.gui.actions import _get_shortcut_string
 from phy.gui.qt import (
     QAbstractItemView,
     QHeaderView,
+    QKeySequence,
     QLabel,
     Qt,
     QWidget,
@@ -2452,7 +2453,9 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
                 assert isinstance(toolbar.widgetForAction(action), QLabel), action.text()
 
     # Tooltips say what a button does and which keys do the same.
-    assert creator.select_actions.get('next_best').toolTip() == 'Next cluster (Down)'
+    # Qt names keys as the platform does: the Down key is an arrow on macOS.
+    down = QKeySequence('down').toString(QKeySequence.NativeText)
+    assert creator.select_actions.get('next_best').toolTip() == f'Next cluster ({down})'
     reset = creator.select_actions.get('reset_wizard')
     assert reset.toolTip().startswith('Go back to the first cluster (')
     assert creator.edit_actions.get('merge').toolTip() == 'Merge the selected clusters (G)'
@@ -3848,3 +3851,298 @@ def test_never_settling_selection_observer_blocks_curation(supervisor):
     finally:
         unconnect(selected)
         view.debouncer.flush()
+
+
+def test_supervisor_inherited_group_survives_later_label_undo(supervisor):
+    # A merged cluster inherits its parents' group outside the undo stack. Undoing a later,
+    # unrelated label change must not drop the inherited group.
+    _select(supervisor, [1, 11])  # both good
+    up = supervisor.merge()
+    supervisor.block()
+    merged = up.added[0]
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+    supervisor.label('group', 'mua', cluster_ids=[30])
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 30) == 'mua'
+
+    supervisor.undo()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 30) is None
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+    supervisor.redo()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 30) == 'mua'
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+
+def test_supervisor_merge_undo_does_not_label_unlabeled_parent(supervisor):
+    # Undoing a merge restores the parents. An unlabeled parent must stay unlabeled rather
+    # than inherit the group that the merged cluster took from the other parent.
+    _select(supervisor, [1, 30])  # good, unlabeled
+    up = supervisor.merge()
+    supervisor.block()
+    merged = up.added[0]
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+    supervisor.undo()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 1) == 'good'
+    assert supervisor.cluster_meta.get('group', 30) is None
+
+
+# ------------------------------------------------------------------------------
+# Unit classifier suggestions
+# ------------------------------------------------------------------------------
+
+# Clusters 0 (noise), 1 (good), 10 (mua) and 11 (good) have a group; 2, 20 and 30 have none.
+_SUGGESTIONS = {
+    0: ('good', 0.99),
+    1: ('mua', 0.97),
+    2: ('good', 0.99),
+    11: ('good', 0.99),
+    20: ('noise', 0.96),
+    30: ('mua', 0.80),
+}
+
+
+def _groups(supervisor):
+    return {c: supervisor.cluster_meta.get('group', c) for c in supervisor.clustering.cluster_ids}
+
+
+def _bulk_accepted(supervisor):
+    if 'bulk_accepted' not in supervisor.cluster_meta.fields:
+        return {}
+    labels = supervisor.get_labels('bulk_accepted')
+    return {c: value for c, value in labels.items() if value is not None}
+
+
+def test_supervisor_accept_suggestion(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    assert supervisor.get_label_suggestion(20) == ('noise', 0.96)
+    assert supervisor.get_label_suggestion(10) is None
+    before = _groups(supervisor)
+
+    _select(supervisor, [20])
+    selection_before = supervisor.selection.snapshot()
+    supervisor.actions.accept_suggestion()
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 20: 'noise'}
+    assert not _bulk_accepted(supervisor)
+    # The wizard moves on, as after a move.
+    _assert_selected(supervisor, [11])
+    assert supervisor.is_dirty()
+
+    supervisor.actions.undo()
+    supervisor.block()
+    assert _groups(supervisor) == before
+    _assert_selected(supervisor, [20])
+    assert supervisor.selection.state == selection_before
+
+    supervisor.actions.redo()
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 20: 'noise'}
+
+
+def test_supervisor_accept_suggestion_on_chosen_clusters_overrides_their_group(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    before = _groups(supervisor)
+    # Cluster 1 is good and suggested mua; cluster 10 has no suggestion.
+    _select(supervisor, [1, 10, 30])
+    supervisor.actions.accept_suggestion()
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 1: 'mua', 30: 'mua'}
+
+    # One undo step restores every cluster.
+    supervisor.actions.undo()
+    supervisor.block()
+    assert _groups(supervisor) == before
+
+
+def test_supervisor_accept_suggestion_without_suggestion_changes_nothing(supervisor, gui):
+    before = _groups(supervisor)
+    _select(supervisor, [20])
+    supervisor.actions.accept_suggestion()
+    supervisor.block()
+    assert _groups(supervisor) == before
+    assert 'no suggestion' in gui.status_message
+    assert not supervisor.is_dirty()
+
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    _select(supervisor, [10])
+    supervisor.actions.accept_suggestion()
+    supervisor.block()
+    assert _groups(supervisor) == before
+    assert not supervisor.is_dirty()
+    # The queue is not left waiting for an event that will never come.
+    supervisor.actions.move('good', 'all')
+    supervisor.block()
+    assert _groups(supervisor)[10] == 'good'
+
+
+def test_supervisor_accept_suggestions_above(supervisor, gui):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    before = _groups(supervisor)
+    _select(supervisor, [30])
+    selection_before = supervisor.selection.snapshot()
+
+    supervisor.actions.accept_suggestions_above(0.95)
+    supervisor.block()
+    # Only clusters without a group change, and only above the threshold: clusters 0 and 1
+    # keep the group that a person gave them although the suggestion differs.
+    assert _groups(supervisor) == {**before, 2: 'good', 20: 'noise'}
+    assert _bulk_accepted(supervisor) == {2: 'good', 20: 'noise'}
+    assert 'bulk_accepted' in supervisor.columns
+    assert 'Accepted 2 suggestions' in gui.status_message
+    assert '1 good, 0 mua, 1 noise' in gui.status_message
+    # The selection is left as it was.
+    assert supervisor.selection.state == selection_before
+    row = supervisor.cluster_view._model.row_by_id(20)
+    assert (row['group'], row['bulk_accepted']) == ('noise', 'noise')
+
+    # One undo step removes the groups and the marks together.
+    supervisor.actions.undo()
+    supervisor.block()
+    assert _groups(supervisor) == before
+    assert not _bulk_accepted(supervisor)
+
+    supervisor.actions.redo()
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 2: 'good', 20: 'noise'}
+    assert _bulk_accepted(supervisor) == {2: 'good', 20: 'noise'}
+
+    # A lower threshold later only reaches the clusters that still have no group.
+    supervisor.actions.accept_suggestions_above('0.5')
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 2: 'good', 20: 'noise', 30: 'mua'}
+    assert _bulk_accepted(supervisor) == {2: 'good', 20: 'noise', 30: 'mua'}
+
+
+def test_supervisor_accept_suggestions_above_treats_unsorted_as_no_group(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    supervisor.move('unsorted', [0])
+    supervisor.block()
+    supervisor.actions.accept_suggestions_above(0.98)
+    supervisor.block()
+    assert _groups(supervisor)[0] == 'good'
+    assert _bulk_accepted(supervisor) == {0: 'good', 2: 'good'}
+
+
+def test_supervisor_accept_suggestions_above_only_reaches_shown_clusters(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    before = _groups(supervisor)
+    supervisor.filter('id < 10')
+    supervisor.block()
+    supervisor.actions.accept_suggestions_above(0.5)
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 2: 'good'}
+
+
+def test_supervisor_accept_suggestions_above_rejects_invalid_thresholds(supervisor, gui):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    before = _groups(supervisor)
+    for threshold in ('abc', 0, -1, 1.5, 95):
+        gui.status_message = ''
+        supervisor.actions.accept_suggestions_above(threshold)
+        supervisor.block()
+        assert _groups(supervisor) == before
+        assert 'between 0 and 1' in gui.status_message
+    assert not supervisor.is_dirty()
+
+    supervisor.label_suggestions = None
+    supervisor.actions.accept_suggestions_above(0.5)
+    supervisor.block()
+    assert _groups(supervisor) == before
+    assert 'no suggestion' in gui.status_message
+
+
+def test_supervisor_verifying_a_bulk_accepted_cluster_clears_its_mark(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    supervisor.actions.accept_suggestions_above(0.95)
+    supervisor.block()
+    assert _bulk_accepted(supervisor) == {2: 'good', 20: 'noise'}
+
+    # Accepting the suggestion for the selected cluster verifies it.
+    _select(supervisor, [2])
+    supervisor.actions.accept_suggestion()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 2) == 'good'
+    assert _bulk_accepted(supervisor) == {20: 'noise'}
+
+    supervisor.actions.undo()
+    supervisor.block()
+    assert _bulk_accepted(supervisor) == {2: 'good', 20: 'noise'}
+
+    # Moving a cluster to another group leaves a mark that no longer equals the group.
+    supervisor.move('good', [20])
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 20) == 'good'
+    assert supervisor.cluster_meta.get('bulk_accepted', 20) == 'noise'
+
+
+def test_supervisor_merge_inherits_the_bulk_accepted_mark(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    supervisor.actions.accept_suggestions_above(0.95)
+    supervisor.block()
+    # Cluster 2 was accepted in bulk as good; cluster 11 was labelled good by a person.
+    _select(supervisor, [2, 11])
+    up = supervisor.merge()
+    supervisor.block()
+    merged = up.added[0]
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+    # The merged cluster holds unverified spikes: it stays marked.
+    assert supervisor.cluster_meta.get('bulk_accepted', merged) == 'good'
+
+    supervisor.undo()
+    supervisor.block()
+    assert _bulk_accepted(supervisor) == {2: 'good', 20: 'noise'}
+    assert supervisor.cluster_meta.get('bulk_accepted', 11) is None
+
+
+def test_supervisor_accept_suggestions_are_unavailable_in_merge_mode(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    before = _groups(supervisor)
+    _select(supervisor, [30], [20])
+    supervisor.toggle_merge_mode()
+    supervisor.block()
+    assert supervisor.selection.state.is_merge_mode
+    supervisor.actions.accept_suggestion()
+    supervisor.actions.accept_suggestions_above(0.5)
+    supervisor.block()
+    assert supervisor.accept_suggestion([20]) is None
+    assert supervisor.accept_suggestions_above(0.5) is None
+    assert _groups(supervisor) == before
+
+
+def test_supervisor_saves_the_bulk_accepted_marks(supervisor):
+    supervisor.label_suggestions = _SUGGESTIONS.get
+    supervisor.actions.accept_suggestions_above(0.95)
+    supervisor.block()
+    saved = {}
+
+    @connect(sender=supervisor)
+    def on_save_clustering(sender, spike_clusters, groups, *labels):
+        saved.update(dict(labels))
+        saved['groups'] = groups
+
+    supervisor.save()
+    unconnect(on_save_clustering)
+    assert saved['groups'][2] == 'good'
+    assert saved['groups'][30] == 'unsorted'
+    assert {c: v for c, v in saved['bulk_accepted'].items() if v} == {2: 'good', 20: 'noise'}
+
+
+def test_supervisor_refresh_cluster_metrics(supervisor):
+    values = dict.fromkeys(supervisor.clustering.cluster_ids, 2)
+    supervisor.cluster_metrics['n_spikes'] = values.get
+    values[20] = 7
+    values[30] = 9
+    # Only the requested clusters and columns are refreshed; unknown clusters are ignored.
+    supervisor.refresh_cluster_metrics([20, 12345], ['n_spikes'])
+    model = supervisor.cluster_view._model
+    assert model.row_by_id(20)['n_spikes'] == 7
+    assert model.row_by_id(30)['n_spikes'] == 2
+    assert supervisor.similarity_view._model.row_by_id(20) is None or (
+        supervisor.similarity_view._model.row_by_id(20)['n_spikes'] == 7
+    )

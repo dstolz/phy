@@ -12,6 +12,21 @@ Saving writes:
 * `cluster_<label>.tsv`: one file for each additional cluster label;
 * `cluster_info.tsv`: a convenient snapshot of the columns currently known to the Cluster View.
 
+With the [unit classifier](clustering.md#first-pass-group-suggestions), its suggestions and your
+decisions stay in separate places:
+
+* `cluster_group.tsv` holds the groups, which change only when you accept a suggestion or move a
+  cluster;
+* `cluster_bulk_accepted.tsv` holds, for the groups accepted in bulk, the group that was
+  accepted. A cluster whose `bulk_accepted` equals its `group` has not been verified by a
+  person. The file exists only once suggestions were accepted in bulk;
+* `cluster_info.tsv` holds the suggestions and their confidence, in the `pred` and `pred_conf`
+  columns, as they were shown in the session. Suggestions that were not computed yet when
+  saving are empty. phy does not read this file back.
+
+Saving also adds the saved groups of the dataset to the classifier's training data in
+`~/.phy/unit_classifier/`, outside the dataset directory.
+
 `spike_templates.npy` is not changed. It continues to record the original template assignment
 made by the spike sorter.
 
@@ -46,5 +61,14 @@ afterward will be slower.
 The global `~/.phy/` directory contains plugins, configuration, screenshots, and GUI state. Do not
 delete it as a general troubleshooting step unless you have backed up custom plugins and
 configuration.
+
+`~/.phy/unit_classifier/` holds the training data and the model of the
+[unit classifier](clustering.md#first-pass-group-suggestions): `datasets/<id>.npz`, one file per
+dataset with the features, groups and suggestions of its clusters; `settings.json`; and
+`model.joblib` with its description `model.json`. The training data cannot be rebuilt without
+the curated datasets; the model can always be rebuilt from the training data with
+`phy classifier-train`. The model file is a Python pickle that phy loads only when its digest
+matches `model.json`: do not put a model file from someone you do not trust in this directory.
+The features of a dataset are also cached in its `.phy/unit_classifier/` directory.
 
 See [Troubleshooting](troubleshooting.md) for targeted reset commands.

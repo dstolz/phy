@@ -104,6 +104,53 @@ When `dat_path` points to compressed MTSComp ephys data and no saved subset
 exists, `template-gui` automatically performs the equivalent extraction with
 500 spikes per template and 16 requested channels during startup.
 
+## Unit classifier
+
+These commands need the [`classifier` extra](installation.md#unit-classifier-support). See
+[First-pass group suggestions](clustering.md#first-pass-group-suggestions) for what the
+classifier does in the GUI.
+
+```bash
+phy classifier-train /path/to/curated1/params.py /path/to/curated2/params.py
+phy classifier-train
+phy classifier-train --backend hgb --feature-groups shape,footprint,raw,scalar
+```
+
+`classifier-train` reads the `good`, `mua` and `noise` groups of each dataset and the features
+of their clusters, adds them to the training data in `~/.phy/unit_classifier/`, and trains the
+model on all the training data. A dataset that is already there is replaced, not duplicated: a
+dataset is recognized by its spike times and templates, not by its path. Without a `params.py`
+path, the command trains again on the existing training data.
+
+The command writes nothing in the dataset directories: no cache, no log, no curation record. It
+skips a dataset that has no `spike_clusters.npy`, since such a dataset was never opened in phy.
+It prints one line per dataset, with the number of clusters per group and what shows whether a
+person curated it. Remove a dataset from the training data by deleting its file, named in
+`phy classifier-status`, from `~/.phy/unit_classifier/datasets/`, then train again.
+
+`--backend` chooses the model: `hgb` (gradient-boosted trees, the default), `logreg` (logistic
+regression) or `mlp` (a small neural network). `--feature-groups` chooses the features, among
+`shape`, `footprint`, `raw`, `scalar` and `isolation`; the default is all but `isolation`. Both
+are remembered, and used when a save in the GUI trains the model again.
+
+```bash
+phy classifier-benchmark
+phy classifier-benchmark --output benchmark.json
+```
+
+`classifier-benchmark` measures, on the training data, how well each model and group of
+features labels datasets that it was not trained on. It changes neither the training data nor
+the model. `--output` also writes the full report as JSON, including the reliability table of the
+confidence.
+
+```bash
+phy classifier-status
+```
+
+`classifier-status` lists the datasets in the training data, with the number of clusters used
+per group, the number of corrected suggestions and the number of groups accepted in bulk and not
+used, then the settings, the model and whether the model is up to date.
+
 ## Convert to ALF
 
 ```bash

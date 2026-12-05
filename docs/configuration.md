@@ -13,7 +13,12 @@ The user configuration directory is `~/.phy/`. Its main files and directories ar
 ~/.phy/plugins/
 ~/.phy/TemplateGUI/state.json
 ~/.phy/screenshots/
+~/.phy/unit_classifier/
 ```
+
+`unit_classifier/` holds the training data and the model of the optional
+[unit classifier](clustering.md#first-pass-group-suggestions); see
+[Cache and state files](outputs.md#cache-and-state-files).
 
 Each dataset may also contain `.phy/state.json` and cached computations under `.phy/`.
 

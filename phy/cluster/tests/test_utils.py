@@ -257,3 +257,26 @@ def test_rotating_property():
     assert rp.get() == 3
     assert rp.next() == 'f1'
     assert rp.previous() == 'f3'
+
+
+def test_metadata_undo_keeps_inherited_values():
+    meta = ClusterMeta()
+    meta.add_field('group')
+    meta.from_dict({1: {'group': 'good'}, 2: {'group': 'good'}})
+
+    # Inherited values are set outside the undo stack.
+    meta.set_from_descendants([(1, 10), (2, 10)], largest_old_cluster=1)
+    assert meta.group(10) == 'good'
+
+    meta.set('group', 3, 'mua')
+    meta.undo()
+    assert meta.group(3) is None
+    assert meta.group(10) == 'good'
+
+    # A later change on the new cluster overrides the inherited value, and undo restores it.
+    meta.set('group', 10, 'noise')
+    meta.set('group', 3, 'mua')
+    meta.undo()
+    assert meta.group(10) == 'noise'
+    meta.undo()
+    assert meta.group(10) == 'good'

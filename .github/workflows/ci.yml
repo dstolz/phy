@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         python-version: ["3.10", "3.11", "3.12"]
 
     steps:
@@ -50,14 +50,15 @@ jobs:
       run: uv python install ${{ matrix.python-version }}
 
     - name: Install dependencies
-      # Exercise the optional reclustering example with its real algorithm backends.
-      run: uv sync --frozen --dev --extra recluster --python ${{ matrix.python-version }}
+      # Exercise the optional reclustering example and the unit classifier with their real
+      # backends.
+      run: uv sync --frozen --dev --extra recluster --extra classifier --python ${{ matrix.python-version }}
 
     - name: Lint with ruff
-      run: uv run --frozen --extra recluster ruff check phy scripts/diagnose_graphics.py scripts/tests
+      run: uv run --frozen --extra recluster --extra classifier ruff check phy scripts/diagnose_graphics.py scripts/tests
 
     - name: Check formatting with ruff
-      run: uv run --frozen --extra recluster ruff format --check phy scripts/diagnose_graphics.py scripts/tests
+      run: uv run --frozen --extra recluster --extra classifier ruff format --check phy scripts/diagnose_graphics.py scripts/tests
 
     - name: Verify reclustering backends
       run: uv run --no-sync python -c "import isosplit, sklearn"

@@ -198,6 +198,144 @@ Depending on the quality of the clusters, you can move them to the `good`, `mua`
 ```
 
 
+## First-pass group suggestions
+
+The unit classifier suggests a group (`good`, `mua` or `noise`) for every cluster, so that a
+curation pass starts from suggestions to check instead of from unsorted clusters. It learns from
+datasets that you have already curated, and from every dataset you save afterwards. It never
+changes a group by itself: a group changes only when you accept a suggestion or move a cluster.
+
+The classifier is optional and does nothing until you have trained a model:
+
+1. Install the [`classifier` extra](installation.md#unit-classifier-support).
+2. Train a model on curated datasets, once:
+
+    ```bash
+    phy classifier-train /path/to/curated1/params.py /path/to/curated2/params.py ...
+    ```
+
+    Name only datasets whose groups a person has set or checked. Kilosort writes its own
+    `KSLabel` into `cluster_group.tsv`, so a dataset that nobody curated has groups too, and
+    phy cannot tell them from yours. The command prints, for every dataset, the number of
+    clusters per group, how many groups equal `KSLabel`, and whether phy has a record of a
+    curation save; it warns when nothing shows that a person changed the sorter's output.
+    Nothing is written in the dataset directories.
+
+3. Open a dataset in the Template GUI.
+
+See the [command-line reference](cli.md#unit-classifier) for the commands.
+
+### What the suggestion is based on
+
+Each cluster is described by:
+
+* the shape of its template on its peak channel: polarity, trough-to-peak duration, half-width,
+  peak-to-trough ratios, repolarization and recovery slopes, number of extrema, flatness of the
+  baseline and of the tail, and the waveform itself, aligned on its trough, resampled to a fixed
+  time base and scaled to unit amplitude;
+* its spatial footprint on up to 12 channels: number of channels above half and a fifth of the
+  peak amplitude, spatial spread, decay of the amplitude with distance, and agreement of the
+  shape and timing across neighbouring channels;
+* when the raw data are available, the mean waveform of 100 spikes taken evenly across the
+  recording (median-subtracted, 150 Hz high-pass, whatever the raw data filter of the GUI):
+  amplitude, signal-to-noise ratio, variability across spikes, and agreement with the template;
+* amplitude, number of spikes, firing rate, number of templates, variability of the spike
+  amplitudes, and fraction of the recording in which the cluster fires.
+
+Refractory-period measures are not used by default. They can be added with
+`phy classifier-train --feature-groups shape,footprint,raw,scalar,isolation`; the benchmark
+reports whether they help.
+
+A model applies only to datasets with the sampling rate and the kind of templates (normalized or
+not) of a dataset it was trained on. For other datasets, and until a model is trained, the columns
+and suggestions below are absent.
+
+### Checking suggestions
+
+The Cluster View has two more columns:
+
+* `pred`: the suggested group;
+* `pred_conf`: the estimated probability, between 0 and 1, that this suggestion is the group you
+  would give. Whether this estimate can be trusted on your recordings is what
+  `phy classifier-benchmark` reports.
+
+They fill in over the first seconds of a session, then again for clusters created by a merge or
+a split. They are computed columns: they can be sorted and filtered like any other, and cannot be
+edited. For example:
+
+```text
+group == None && pred == 'good' && pred_conf > 0.95
+pred == 'noise' && group != 'noise'
+```
+
+The suggestions of a session come from the model that existed when the dataset was opened, and do
+not change during the session. A dataset that is already part of the training data gets
+suggestions from a model that has seen its groups: they agree with your groups more often than
+they would on a new dataset.
+
+```
+- accept_suggestion                        alt+a
+- accept_suggestions_above                 - (:a)
+```
+
+* **Edit > Classifier suggestions > Accept suggestion** (`alt+a`) gives the selected clusters
+  their suggested group, whatever their current group, then moves on like a move to a group.
+* **Accept suggestions above** (`:a 0.95`) gives every cluster shown in the Cluster View that
+  has no group (or the `unsorted` group) its suggested group, if `pred_conf` is at least the
+  threshold. Clusters that already have a group are never changed, and neither are clusters
+  hidden by the Cluster View filter. The status bar reports how many clusters received each
+  group.
+
+Both are single undo steps.
+
+Groups accepted in bulk have not been looked at. phy records them in a `bulk_accepted` column,
+which holds the group that was accepted, and saves it as `cluster_bulk_accepted.tsv`. A cluster
+is unverified as long as its `bulk_accepted` equals its `group`:
+
+```text
+group != None && bulk_accepted == group
+```
+
+Accepting the suggestion of a selected cluster, or moving it to another group, verifies it.
+Moving a cluster to the group it already has does not: use `alt+a` to confirm a group accepted
+in bulk. Merged and split clusters inherit `bulk_accepted` like any other label.
+
+### Learning from corrections
+
+Every time you save, the clusters of the dataset that have a `good`, `mua` or `noise` group are
+added to the training data, replacing what an earlier save of the same dataset added, and the
+model is trained again in the background. The next dataset you open uses the new model.
+
+* A group that differs from the suggestion that was shown counts twice as much as another group
+  in training.
+* Groups accepted in bulk and not verified since are stored but not used for training: the model
+  does not learn from its own suggestions.
+* Clusters without group, or `unsorted`, are not used.
+* A failure of the classifier never prevents or changes a save.
+
+The training data are the reference, and the model file can always be rebuilt from them with
+`phy classifier-train`. A model made by another version of scikit-learn or of the features is not
+used: phy logs it when the dataset opens, and `phy classifier-train` without argument trains the
+model again. `phy classifier-status` lists the datasets in the training data and says whether the
+model is up to date.
+
+### Measuring the classifier
+
+```bash
+phy classifier-benchmark --output benchmark.json
+```
+
+trains on some datasets and tests on the others, never on clusters of a dataset used for
+training, and reports for the default model, for variants with fewer or more features, for two
+other kinds of model, and for the sorter's `KSLabel`: precision and recall per group, the
+confusion matrix, the calibration of `pred_conf`, and the accuracy among the suggestions above
+each confidence. Use it to choose a threshold for **Accept suggestions above**, and to decide
+whether the suggestions are worth using on your recordings. It needs at least two datasets.
+
+With fewer than about a hundred labelled clusters, the default model cannot tell the groups
+apart and suggests the same group with a low confidence for every cluster.
+
+
 ## Using cluster labels
 
 phy supports custom cluster labels.
@@ -233,7 +371,7 @@ cluster_id	neurontype
 ```
 
 Computed columns cannot be changed with a label. These include `n_spikes`, `amp`, `ch`, `depth`,
-`fr`, and Kilosort's `KSLabel`, `ContamPct`, and `Amplitude`, which phy
+`fr`, the unit classifier's `pred` and `pred_conf`, and Kilosort's `KSLabel`, `ContamPct`, and `Amplitude`, which phy
 [computes for new clusters](dataset.md). The status bar says so; use another label name instead.
 
 

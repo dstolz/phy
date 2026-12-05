@@ -1,0 +1,761 @@
+"""Unit classifier in a curation session and on the command line.
+
+`UnitClassifierSession` gives the clusters of an open dataset a suggested group, and adds
+the dataset to the training data when it is saved. The `classifier_*` functions back the
+`phy classifier-train`, `classifier-benchmark` and `classifier-status` commands, which read
+curated datasets without opening a curation session.
+
+"""
+
+import json
+import logging
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+from phy.cluster._unit_classifier import (
+    CLASSES,
+    InsufficientTrainingDataError,
+    benchmark_unit_classifier,
+    format_benchmark,
+    sklearn_version,
+)
+from phy.cluster._unit_features import (
+    FEATURE_SCHEMA_VERSION,
+    N_CANONICAL_SAMPLES,
+    N_FEATURES,
+)
+
+from ._classifier_io import (
+    DatasetEntry,
+    _replace_atomically,
+    description_mismatch,
+    fit_from_store,
+    read_classifier,
+    read_classifier_metadata,
+    read_dataset_entries,
+    read_settings,
+    store_dir,
+    training_set,
+    write_dataset_entry,
+    write_settings,
+)
+from ._classifier_io import classifier_status as model_status
+from ._unit_feature_source import (
+    MAX_FEATURE_CHANNELS,
+    N_RAW_SPIKES,
+    UnitFeatureSource,
+    dataset_identity,
+    spikes_digest,
+)
+from ._utils import _close_trace_reader
+
+logger = logging.getLogger(__name__)
+
+# Cluster view columns.
+SUGGESTION_COLUMN = 'pred'
+CONFIDENCE_COLUMN = 'pred_conf'
+BULK_ACCEPTED_FIELD = 'bulk_accepted'
+SORTER_LABEL_FIELD = 'KSLabel'
+
+# Seconds spent computing features before giving control back to the GUI.
+_TICK_BUDGET = 0.03
+# Milliseconds to wait when the GUI is in the middle of an action.
+_BUSY_DELAY_MS = 100
+
+_refit_lock = threading.Lock()
+
+
+def _extraction_key(has_raw):
+    """What cached features depend on, besides the spikes of the cluster."""
+    return {
+        'feature_schema_version': FEATURE_SCHEMA_VERSION,
+        'max_feature_channels': MAX_FEATURE_CHANNELS,
+        'n_raw_spikes': N_RAW_SPIKES,
+        'has_raw': bool(has_raw),
+    }
+
+
+def spikes_per_cluster(spike_clusters):
+    """Return `{cluster_id: sorted spike ids}` in one pass over the spikes."""
+    spike_clusters = np.asarray(spike_clusters)
+    order = np.argsort(spike_clusters, kind='stable')
+    cluster_ids, starts = np.unique(spike_clusters[order], return_index=True)
+    return {
+        int(cluster_id): spikes
+        for cluster_id, spikes in zip(cluster_ids, np.split(order, starts[1:]))
+    }
+
+
+def refit_from_store(store):
+    """Fit the model again on the training data, unless it is up to date. Never raises."""
+    with _refit_lock:
+        try:
+            if model_status(store) is None:
+                return None
+            classifier, data = fit_from_store(store)
+        except InsufficientTrainingDataError as e:
+            logger.info('Unit classifier not trained again: %s', e)
+        except Exception:
+            logger.warning('Unit classifier: could not train the model again.', exc_info=True)
+        else:
+            logger.info(
+                'Unit classifier trained on %d clusters from %d datasets (model %s).',
+                len(data.y),
+                len(data.report),
+                classifier.model_id,
+            )
+            return classifier
+    return None
+
+
+# ------------------------------------------------------------------------------
+# Curation session
+# ------------------------------------------------------------------------------
+
+
+class UnitClassifierSession:
+    """Suggested groups for the clusters of one open dataset.
+
+    The model loaded when the session starts is used until it ends: suggestions do not
+    change while the dataset is curated, even though saving trains a new model.
+
+    Features are computed on the GUI thread, a few clusters at a time between GUI events,
+    because the model and its raw data readers are not known to be thread-safe. Without an
+    event loop (`enable_threading=False`), they are computed when first asked for.
+
+    Parameters
+    ----------
+    model : TemplateModel
+    classifier : UnitClassifier
+    store : Path
+        Directory of the training data and model.
+    cache_dir : Path, optional
+        Where to cache the features of this dataset.
+    synchronous : bool
+        Whether to compute a suggestion as soon as it is asked for.
+
+    """
+
+    def __init__(self, model, classifier, store, cache_dir=None, synchronous=False):
+        self.model = model
+        self.classifier = classifier
+        self.store = Path(store)
+        self.synchronous = synchronous
+        self.source = UnitFeatureSource(model)
+        self.dataset_id = dataset_identity(model)
+        self.supervisor = None
+        self._cache_path = (
+            Path(cache_dir) / 'unit_classifier' / 'features.npz' if cache_dir else None
+        )
+        # cluster_id => (digest of its spikes, values, waveform), values being None for a
+        # cluster without template.
+        self._features = {}
+        # cluster_id => (group, confidence), or None for a cluster without features.
+        self._suggestions = {}
+        self._pending = []
+        self._scheduled = False
+        self._cache_dirty = False
+        self._entry_pending = False
+        self._saved = None
+        self._closed = False
+        self._load_cache()
+
+    # Feature cache
+    # -------------------------------------------------------------------------
+
+    def _load_cache(self):
+        path = self._cache_path
+        if path is None or not path.exists():
+            return
+        try:
+            with np.load(path, allow_pickle=False) as data:
+                key = json.loads(str(data['key']))
+                expected = {**_extraction_key(self.source.has_raw), 'dataset_id': self.dataset_id}
+                if key != expected:
+                    return
+                for cluster_id, digest, valid, values, waveform in zip(
+                    data['cluster_ids'], data['digests'], data['valid'], data['X'], data['W']
+                ):
+                    self._features[int(cluster_id)] = (
+                        str(digest),
+                        values if valid else None,
+                        waveform if valid else None,
+                    )
+        except Exception as e:
+            logger.debug('Unit classifier: ignoring the feature cache (%s).', e)
+            self._features = {}
+
+    def _save_cache(self):
+        if self._cache_path is None or not self._cache_dirty:
+            return
+        cluster_ids = sorted(self._features)
+        n = len(cluster_ids)
+        X = np.full((n, N_FEATURES), np.nan)
+        W = np.zeros((n, N_CANONICAL_SAMPLES), dtype=np.float32)
+        valid = np.zeros(n, dtype=bool)
+        digests = []
+        for row, cluster_id in enumerate(cluster_ids):
+            digest, values, waveform = self._features[cluster_id]
+            digests.append(digest)
+            if values is not None:
+                X[row], W[row], valid[row] = values, waveform, True
+        key = {**_extraction_key(self.source.has_raw), 'dataset_id': self.dataset_id}
+
+        def write(tmp):
+            with open(tmp, 'wb') as f:
+                np.savez(
+                    f,
+                    key=np.array(json.dumps(key, sort_keys=True)),
+                    cluster_ids=np.array(cluster_ids, dtype=np.int64),
+                    digests=np.array(digests, dtype='<U16'),
+                    valid=valid,
+                    X=X,
+                    W=W,
+                )
+
+        try:
+            _replace_atomically(self._cache_path, write)
+            self._cache_dirty = False
+        except OSError as e:
+            logger.debug('Unit classifier: could not save the feature cache (%s).', e)
+
+    # Features and suggestions
+    # -------------------------------------------------------------------------
+
+    def attach(self, supervisor):
+        """Use the live clusters of a supervisor."""
+        self.supervisor = supervisor
+
+    def _spike_ids(self, cluster_id):
+        return self.supervisor.clustering.spikes_per_cluster.get(cluster_id)
+
+    def _compute_features(self, cluster_id):
+        """Return the cached or computed `(values, waveform)` of a cluster, or None."""
+        spike_ids = self._spike_ids(cluster_id)
+        if spike_ids is None:
+            return None
+        digest = spikes_digest(spike_ids)
+        cached = self._features.get(cluster_id)
+        if cached is None or cached[0] != digest:
+            features = self.source.features(spike_ids)
+            cached = (
+                digest,
+                features.values if features is not None else None,
+                features.waveform if features is not None else None,
+            )
+            self._features[cluster_id] = cached
+            self._cache_dirty = True
+        return cached[1:] if cached[1] is not None else None
+
+    def _predict(self, cluster_ids):
+        """Compute the suggestion of some clusters."""
+        self._predict_from({c: self._compute_features(c) for c in cluster_ids})
+
+    def _predict_from(self, computed_features):
+        """Set the suggestion of clusters from their `(values, waveform)` or None, with one
+        call to the model."""
+        rows, features = [], []
+        for cluster_id, computed in computed_features.items():
+            if computed is None:
+                self._suggestions[cluster_id] = None
+            else:
+                rows.append(cluster_id)
+                features.append(computed)
+        if rows:
+            X = np.vstack([values for values, _ in features])
+            W = np.vstack([waveform for _, waveform in features])
+            labels, confidences = self.classifier.predict(X, W)
+            for cluster_id, label, confidence in zip(rows, labels, confidences):
+                self._suggestions[cluster_id] = (str(label), float(confidence))
+
+    def suggestion(self, cluster_id):
+        """Return the `(group, confidence)` suggested for a cluster, or None if it has none
+        or if it is not computed yet."""
+        cluster_id = int(cluster_id)
+        if cluster_id not in self._suggestions:
+            if self.supervisor is None or self._closed:
+                return None
+            if self.synchronous:
+                self._predict([cluster_id])
+            else:
+                if cluster_id not in self._pending:
+                    self._pending.append(cluster_id)
+                self._schedule()
+                return None
+        return self._suggestions[cluster_id]
+
+    def suggested_group(self, cluster_id):
+        """Cluster metric: the suggested group."""
+        suggestion = self.suggestion(cluster_id)
+        return suggestion[0] if suggestion else None
+
+    def confidence(self, cluster_id):
+        """Cluster metric: the probability of the suggested group."""
+        suggestion = self.suggestion(cluster_id)
+        return round(suggestion[1], 3) if suggestion else None
+
+    # Incremental computation
+    # -------------------------------------------------------------------------
+
+    def _schedule(self, delay=0):
+        if self._scheduled or self._closed:
+            return
+        from phy.gui.qt import QTimer
+
+        self._scheduled = True
+        QTimer.singleShot(delay, self._tick)
+
+    def _is_gui_busy(self):
+        supervisor = self.supervisor
+        task_logger = getattr(supervisor, 'task_logger', None)
+        return bool(
+            getattr(supervisor, '_is_busy', False) or getattr(task_logger, '_processing', False)
+        )
+
+    def _tick(self):
+        """Compute the suggestions of a few pending clusters and show them."""
+        self._scheduled = False
+        if self._closed or not self._pending:
+            return
+        if self._is_gui_busy():
+            self._schedule(_BUSY_DELAY_MS)
+            return
+        start = time.monotonic()
+        computed = {}
+        try:
+            while self._pending and time.monotonic() - start < _TICK_BUDGET:
+                cluster_id = self._pending.pop(0)
+                computed[cluster_id] = self._compute_features(cluster_id)
+            self._predict_from(computed)
+            self.supervisor.refresh_cluster_metrics(
+                list(computed), [SUGGESTION_COLUMN, CONFIDENCE_COLUMN]
+            )
+        except Exception:
+            # A failure must not come back at every GUI event.
+            logger.warning('Unit classifier disabled: could not compute suggestions.', exc_info=1)
+            self._pending.clear()
+            self._closed = True
+            return
+        if self._pending:
+            self._schedule()
+        else:
+            self._save_cache()
+            if self._entry_pending:
+                self._write_training_entry()
+
+    # Saving
+    # -------------------------------------------------------------------------
+
+    def _saved_groups(self):
+        """Return `{cluster_id: (group, accepted in bulk and not verified)}` for the clusters
+        that have a group now, and the number of clusters that have none."""
+        supervisor = self.supervisor
+        meta = supervisor.cluster_meta
+        has_bulk = BULK_ACCEPTED_FIELD in meta.fields
+        groups = {}
+        n_not_labelled = 0
+        for cluster_id in map(int, supervisor.clustering.cluster_ids):
+            group = meta.get('group', cluster_id)
+            if group not in CLASSES:
+                n_not_labelled += 1
+                continue
+            bulk = has_bulk and meta.get(BULK_ACCEPTED_FIELD, cluster_id) == group
+            groups[cluster_id] = (group, bool(bulk))
+        return groups, n_not_labelled
+
+    def training_entry(self, saved=None):
+        """Return the `DatasetEntry` of the clusters that have a group and whose features
+        are computed, and the number of clusters with a group whose features are not.
+
+        `saved` is the result of `_saved_groups()` at the time of a save; by default, the
+        groups as they are now.
+
+        """
+        groups, n_not_labelled = saved if saved is not None else self._saved_groups()
+        sorter = self.model.metadata.get(SORTER_LABEL_FIELD, {})
+        rows = []
+        n_missing = 0
+        for cluster_id, (group, bulk) in groups.items():
+            if self.synchronous and cluster_id not in self._suggestions:
+                self.suggestion(cluster_id)
+            cached = self._features.get(cluster_id)
+            if cluster_id not in self._suggestions or cached is None:
+                n_missing += 1
+                continue
+            if cached[1] is None:
+                continue
+            suggestion = self._suggestions[cluster_id]
+            rows.append(
+                (
+                    cluster_id,
+                    cached[1],
+                    cached[2],
+                    group,
+                    suggestion[0] if suggestion else '',
+                    suggestion[1] if suggestion else np.nan,
+                    bulk,
+                    str(sorter.get(cluster_id) or ''),
+                )
+            )
+        columns = list(zip(*rows)) if rows else [[]] * 8
+        entry = DatasetEntry(
+            dataset_id=self.dataset_id,
+            cluster_ids=columns[0],
+            X=np.array(columns[1], dtype=np.float64).reshape((len(rows), N_FEATURES)),
+            W=np.array(columns[2], dtype=np.float32).reshape((len(rows), N_CANONICAL_SAMPLES)),
+            labels=columns[3],
+            suggestions=columns[4],
+            confidences=columns[5],
+            bulk_accepted=columns[6],
+            sorter_labels=columns[7],
+            metadata={
+                'dataset_path': str(self.model.dir_path),
+                'description': self.source.description,
+                'source': 'curation session',
+                'model_id': self.classifier.model_id,
+                'has_raw': self.source.has_raw,
+                'n_not_labelled': n_not_labelled,
+            },
+        )
+        return entry, n_missing
+
+    def save_training_entry(self):
+        """Add this dataset, as it was just saved, to the training data, and train the model
+        again.
+
+        Called after the curation was saved. If suggestions are still being computed, the
+        clusters that have theirs are added now and the others when the computation ends,
+        with the groups that were saved: later changes that are not saved are not added.
+
+        """
+        self._saved = self._saved_groups()
+        self._write_training_entry()
+
+    def _write_training_entry(self):
+        entry, n_missing = self.training_entry(self._saved)
+        self._entry_pending = n_missing > 0 and bool(self._pending)
+        write_dataset_entry(self.store, entry)
+        self._save_cache()
+        logger.info(
+            'Unit classifier: saved %d labelled clusters of this dataset as training data%s.',
+            len(entry.labels),
+            f' ({n_missing} more when their features are computed)' if self._entry_pending else '',
+        )
+        if self.synchronous:
+            refit_from_store(self.store)
+        else:
+            threading.Thread(
+                target=refit_from_store,
+                args=(self.store,),
+                name='phy-unit-classifier',
+                daemon=True,
+            ).start()
+
+    def pause(self):
+        """Stop computing the suggestions that were asked for, as when the GUI closes: its
+        tables can no longer show them. A new GUI asks for them again."""
+        self._pending.clear()
+        self._save_cache()
+
+    def close(self):
+        """Stop computing suggestions for good and save the feature cache."""
+        self._closed = True
+        self.pause()
+
+
+def has_unit_classifier(config_dir=None):
+    """Whether a model was trained, usable or not."""
+    try:
+        return read_classifier_metadata(store_dir(config_dir)) is not None
+    except Exception:
+        return True
+
+
+def load_unit_classifier_session(model, config_dir=None, cache_dir=None, synchronous=False):
+    """Return the unit classifier session of a dataset, or None with the reason why the
+    classifier is not used.
+
+    The classifier is used when scikit-learn is installed, a model has been trained, and the
+    model applies to this dataset.
+
+    """
+    store = store_dir(config_dir)
+    try:
+        sklearn_version()
+        classifier, reason = read_classifier(store, allow_stale_data=True)
+    except ImportError as e:
+        return None, str(e)
+    if classifier is None:
+        if has_unit_classifier(config_dir):
+            reason += '; run `phy classifier-train` to train the model again'
+        return None, reason
+    taken = {SUGGESTION_COLUMN, CONFIDENCE_COLUMN} & set(getattr(model, 'metadata', {}))
+    if taken:
+        return None, f'the dataset already has a column named `{sorted(taken)[0]}`'
+    session = UnitClassifierSession(
+        model, classifier, store, cache_dir=cache_dir, synchronous=synchronous
+    )
+    reason = description_mismatch(classifier, session.source.description)
+    if reason is not None:
+        return None, reason
+    return session, None
+
+
+# ------------------------------------------------------------------------------
+# Headless commands
+# ------------------------------------------------------------------------------
+
+
+def _curation_report(model, groups, sorter):
+    """What tells whether a dataset was curated by a person."""
+    dir_path = Path(model.dir_path)
+    cluster_ids = np.unique(model.spike_clusters)
+    labels = {int(c): groups.get(int(c)) for c in cluster_ids}
+    compared = [c for c in labels if labels[c] in CLASSES and sorter.get(c)]
+    return {
+        'n_clusters': int(len(cluster_ids)),
+        'groups': {name: sum(value == name for value in labels.values()) for name in CLASSES},
+        'no_group': sum(value not in CLASSES for value in labels.values()),
+        'sorter_labels_compared': len(compared),
+        'same_as_sorter_label': sum(labels[c] == sorter[c] for c in compared),
+        'has_curation_history': (dir_path / 'phy_curation_history.jsonl').exists(),
+        'clusters_changed': bool(
+            np.any(np.asarray(model.spike_clusters) != np.asarray(model.spike_templates))
+        ),
+    }
+
+
+def _looks_uncurated(report):
+    """Whether nothing shows that a person changed the sorter's output."""
+    return (
+        report['sorter_labels_compared'] > 0
+        and report['same_as_sorter_label'] == report['sorter_labels_compared']
+        and not report['groups']['noise']
+        and not report['has_curation_history']
+        and not report['clusters_changed']
+    )
+
+
+def _has_spike_clusters(dir_path):
+    """Whether a dataset has cluster assignments of its own."""
+    return (dir_path / 'spike_clusters.npy').exists() or any(dir_path.glob('spikes.clusters*.npy'))
+
+
+def _load_model_read_only(params_path, allow_python_execution=False):
+    """Load a dataset without writing anything in its directory."""
+    from phylib.io.model import TemplateModel, get_template_params
+
+    from ._config import _config_execution_kwargs
+
+    class ReadOnlyTemplateModel(TemplateModel):
+        def _write_array(self, path, arr):
+            # phylib saves the inverse of the whitening matrix when it computes it.
+            pass
+
+    params = get_template_params(
+        params_path, **_config_execution_kwargs(get_template_params, allow_python_execution)
+    )
+    return ReadOnlyTemplateModel(**params)
+
+
+def extract_dataset_entry(params_path, allow_python_execution=False):
+    """Compute the training entry of a curated dataset from its files.
+
+    The dataset is read without a curation session and without phylib's writes on load, so
+    nothing is created, logged or cached in its directory.
+
+    Returns
+    -------
+    entry : DatasetEntry or None
+    report : dict
+        Counts of the groups and what shows that the dataset was curated, with a `skipped`
+        reason if there is no entry.
+
+    """
+    params_path = Path(params_path)
+    # phylib creates `spike_clusters.npy` when it is missing. A dataset without it was
+    # never opened, let alone curated: leave it untouched.
+    if not _has_spike_clusters(params_path.parent):
+        return None, {'skipped': 'no spike_clusters.npy: the dataset was never opened in phy'}
+    model = _load_model_read_only(params_path, allow_python_execution=allow_python_execution)
+    try:
+        groups = {int(c): v for c, v in model.metadata.get('group', {}).items()}
+        accepted = {int(c): v for c, v in model.metadata.get(BULK_ACCEPTED_FIELD, {}).items()}
+        sorter = {int(c): v for c, v in model.metadata.get(SORTER_LABEL_FIELD, {}).items()}
+        report = _curation_report(model, groups, sorter)
+        report['looks_uncurated'] = _looks_uncurated(report)
+        clusters = spikes_per_cluster(model.spike_clusters)
+        labelled = [c for c in clusters if groups.get(c) in CLASSES]
+        if not labelled:
+            report['skipped'] = 'no cluster has a good, mua or noise group'
+            return None, report
+        source = UnitFeatureSource(model)
+        rows = []
+        for cluster_id in labelled:
+            features = source.features(clusters[cluster_id])
+            if features is not None:
+                rows.append((cluster_id, features.values, features.waveform))
+        if not rows:
+            report['skipped'] = 'no labelled cluster has a template'
+            return None, report
+        cluster_ids = [row[0] for row in rows]
+        entry = DatasetEntry(
+            dataset_id=dataset_identity(model),
+            cluster_ids=cluster_ids,
+            X=np.vstack([row[1] for row in rows]),
+            W=np.vstack([row[2] for row in rows]),
+            labels=[groups[c] for c in cluster_ids],
+            bulk_accepted=[accepted.get(c) == groups[c] for c in cluster_ids],
+            sorter_labels=[str(sorter.get(c) or '') for c in cluster_ids],
+            metadata={
+                'dataset_path': str(Path(model.dir_path)),
+                'description': source.description,
+                'source': 'classifier-train',
+                'has_raw': source.has_raw,
+                'n_not_labelled': report['no_group'],
+                'curation_report': report,
+            },
+        )
+        return entry, report
+    finally:
+        # `model.close()` leaves the raw data mapped: an open file cannot be moved or
+        # deleted on Windows.
+        _close_trace_reader(getattr(model, 'traces', None))
+        model.close()
+
+
+def _format_curation_report(path, report):
+    groups = ', '.join(f'{report["groups"][name]} {name}' for name in CLASSES)
+    line = f'{path}: {groups}, {report["no_group"]} without group'
+    if report['sorter_labels_compared']:
+        line += (
+            f'; {report["same_as_sorter_label"]} of {report["sorter_labels_compared"]} '
+            f'groups equal to {SORTER_LABEL_FIELD}'
+        )
+    line += f'; curation history {"present" if report["has_curation_history"] else "absent"}'
+    return line
+
+
+def classifier_train(
+    params_paths=(),
+    config_dir=None,
+    backend=None,
+    feature_groups=None,
+    allow_python_execution=False,
+    echo=print,
+):
+    """Add curated datasets to the training data and train the model.
+
+    Returns the trained `UnitClassifier`, or None if there are too few labelled clusters.
+
+    """
+    sklearn_version()
+    store = store_dir(config_dir)
+    if backend is not None or feature_groups is not None:
+        write_settings(store, backend=backend, feature_groups=feature_groups)
+    for params_path in params_paths:
+        entry, report = extract_dataset_entry(
+            params_path, allow_python_execution=allow_python_execution
+        )
+        if entry is None:
+            echo(f'{params_path}: skipped ({report["skipped"]}).')
+            continue
+        echo(_format_curation_report(params_path, report))
+        if report['looks_uncurated']:
+            echo(
+                '  WARNING: every group equals the sorter label, there is no noise cluster '
+                'and no curation history. If nobody curated this dataset, its groups are '
+                f"the sorter's, not a person's: remove {entry.dataset_id}.npz from "
+                f'{store / "datasets"} and train again.'
+            )
+        if np.any(entry.bulk_accepted):
+            echo(
+                f'  {int(np.sum(entry.bulk_accepted))} groups accepted in bulk and not '
+                'verified since are not used.'
+            )
+        write_dataset_entry(store, entry)
+    entries, skipped = read_dataset_entries(store)
+    data = training_set(entries)
+    counts = ', '.join(f'{int(np.sum(data.y == name))} {name}' for name in CLASSES)
+    echo(f'Training data: {len(data.y)} clusters from {len(entries)} datasets ({counts}).')
+    for name, reason in skipped.items():
+        echo(f'  ignored {name}: {reason}.')
+    try:
+        classifier, _ = fit_from_store(store)
+    except InsufficientTrainingDataError as e:
+        echo(f'No model trained: {e}')
+        return None
+    metadata = classifier.metadata
+    echo(
+        f'Trained model {classifier.model_id} ({metadata["backend"]}; features: '
+        f'{", ".join(metadata["feature_groups"])}; calibration: {metadata["calibration"]}).'
+    )
+    echo(f'Saved in {store}.')
+    return classifier
+
+
+def classifier_benchmark(config_dir=None, output=None, echo=print):
+    """Benchmark the classifier on the training data, holding whole datasets out.
+
+    Returns the report, also written as JSON to `output` if given.
+
+    """
+    sklearn_version()
+    store = store_dir(config_dir)
+    entries, _ = read_dataset_entries(store)
+    data = training_set(entries)
+    baselines = {}
+    if np.any(data.sorter_labels != ''):
+        baselines[SORTER_LABEL_FIELD] = data.sorter_labels
+    report = benchmark_unit_classifier(
+        data.X,
+        data.W,
+        data.y,
+        data.groups,
+        sample_weight=data.sample_weight,
+        baselines=baselines,
+    )
+    report['datasets'] = data.report
+    echo(format_benchmark(report))
+    if output is not None:
+        Path(output).write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
+        echo(f'Report written to {output}.')
+    return report
+
+
+def classifier_status(config_dir=None, echo=print):
+    """Describe the training data and the model."""
+    store = store_dir(config_dir)
+    echo(f'Unit classifier directory: {store}')
+    entries, skipped = read_dataset_entries(store)
+    data = training_set(entries)
+    counts = ', '.join(f'{int(np.sum(data.y == name))} {name}' for name in CLASSES)
+    echo(f'Training data: {len(data.y)} clusters from {len(entries)} datasets ({counts}).')
+    for dataset_id, report in data.report.items():
+        used = ', '.join(f'{report["used"][name]} {name}' for name in CLASSES)
+        echo(
+            f'  {dataset_id}  {report["dataset_path"]}  saved {report["saved_at"]}: {used}; '
+            f'{report["corrections"]} corrected suggestions; '
+            f'{report["accepted_in_bulk"]} accepted in bulk, not used'
+        )
+    for name, reason in skipped.items():
+        echo(f'  ignored {name}: {reason}.')
+    settings = read_settings(store)
+    echo(f'Settings: {settings["backend"]}; features: {", ".join(settings["feature_groups"])}.')
+    metadata = read_classifier_metadata(store)
+    if metadata is None:
+        echo('Model: none. Train one with `phy classifier-train`.')
+        return
+    echo(
+        f'Model {metadata.get("model_id")}: trained {metadata.get("trained_at")} on '
+        f'{sum(metadata.get("n_rows", {}).values())} clusters from '
+        f'{metadata.get("n_datasets")} datasets; calibration: {metadata.get("calibration")}.'
+    )
+    try:
+        reason = model_status(store)
+    except ImportError as e:
+        reason = str(e)
+    echo('Model status: ' + ('up to date.' if reason is None else f'not usable as is: {reason}.'))

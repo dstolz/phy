@@ -188,6 +188,87 @@ def cli_template_describe(ctx, params_path, allow_python_execution=False):
 
 
 # ------------------------------------------------------------------------------
+# Unit classifier
+# ------------------------------------------------------------------------------
+
+
+@phycli.command('classifier-train')
+@click.argument('params-paths', nargs=-1, type=click.Path(exists=True, dir_okay=False))
+@click.option(
+    '--backend',
+    type=click.Choice(['hgb', 'logreg', 'mlp']),
+    help='Model to train from now on (default: keep the current one, initially hgb).',
+)
+@click.option(
+    '--feature-groups',
+    help=(
+        'Comma-separated groups of features to use from now on, among shape, footprint, raw, '
+        'scalar and isolation (default: keep the current ones, initially all but isolation).'
+    ),
+)
+@_python_execution_option
+@click.pass_context
+def cli_classifier_train(
+    ctx, params_paths, backend=None, feature_groups=None, allow_python_execution=False
+):
+    """Train the unit classifier on curated datasets.
+
+    Each PARAMS_PATH is the params.py file of a dataset whose good, mua and noise groups were
+    set or checked by a person. The datasets are added to the training data, or replaced
+    there if they changed, and the model is trained on all the training data. Without
+    PARAMS_PATH, the model is trained again on the existing training data.
+
+    Nothing is written in the dataset directories.
+
+    """
+    from ._classifier import classifier_train
+
+    if feature_groups is not None:
+        feature_groups = tuple(name.strip() for name in feature_groups.split(',') if name.strip())
+    try:
+        classifier_train(
+            params_paths,
+            backend=backend,
+            feature_groups=feature_groups,
+            allow_python_execution=allow_python_execution,
+            echo=click.echo,
+        )
+    except (ImportError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+
+
+@phycli.command('classifier-benchmark')
+@click.option(
+    '--output', type=click.Path(dir_okay=False), help='Also write the full report as JSON.'
+)
+@click.pass_context
+def cli_classifier_benchmark(ctx, output=None):
+    """Measure the unit classifier on the training data.
+
+    Every model and group of features is trained on some datasets and tested on the others,
+    so that no dataset is used for both. The report gives, for each of them and for the
+    sorter's own labels, the precision and recall per group, the confusion matrix, the
+    calibration of the confidence, and the accuracy among suggestions above each confidence.
+
+    """
+    from ._classifier import classifier_benchmark
+
+    try:
+        classifier_benchmark(output=output, echo=click.echo)
+    except (ImportError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+
+
+@phycli.command('classifier-status')
+@click.pass_context
+def cli_classifier_status(ctx):
+    """Describe the training data and the model of the unit classifier."""
+    from ._classifier import classifier_status
+
+    classifier_status(echo=click.echo)
+
+
+# ------------------------------------------------------------------------------
 # Kwik GUI
 # ------------------------------------------------------------------------------
 
