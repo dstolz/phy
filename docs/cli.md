@@ -112,6 +112,7 @@ classifier does in the GUI.
 
 ```bash
 phy classifier-train /path/to/curated1/params.py /path/to/curated2/params.py
+phy classifier-train --recursive /path/to/curated
 phy classifier-train
 phy classifier-train --backend hgb --feature-groups shape,footprint,raw,scalar
 ```
@@ -127,6 +128,23 @@ skips a dataset that has no `spike_clusters.npy`, since such a dataset was never
 It prints one line per dataset, with the number of clusters per group and what shows whether a
 person curated it. Remove a dataset from the training data by deleting its file, named in
 `phy classifier-status`, from `~/.phy/unit_classifier/datasets/`, then train again.
+
+With `--recursive` (`-r`), a path can be a directory: every `params.py` below it is taken,
+except in directories whose name starts with a dot. The command says how many it found, and
+ends with the number of datasets added, skipped and not read. Three points to keep in mind:
+
+* every dataset below the directory is taken, curated or not. Give only directories whose
+  datasets are all curated, and read the warnings about datasets that show no sign of
+  curation;
+* a `params.py` is opened only if its directory holds `spike_clusters.npy`. This matters
+  because phy runs `params.py` as Python code: search only directories whose contents you
+  trust;
+* a dataset that cannot be read is reported with the error and left out, and the others are
+  used. This holds without `--recursive` too. The datasets that were not read are listed again
+  at the end.
+
+A directory given without `--recursive`, or one with no `params.py` below it, is an error, and
+nothing is changed.
 
 `--backend` chooses the model: `hgb` (gradient-boosted trees, the default), `logreg` (logistic
 regression) or `mlp` (a small neural network). `--feature-groups` chooses the features, among

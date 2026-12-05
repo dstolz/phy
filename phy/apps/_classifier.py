@@ -59,6 +59,7 @@ SUGGESTION_COLUMN = 'pred'
 CONFIDENCE_COLUMN = 'pred_conf'
 BULK_ACCEPTED_FIELD = 'bulk_accepted'
 SORTER_LABEL_FIELD = 'KSLabel'
+PARAMS_FILENAME = 'params.py'
 
 # Seconds spent computing features before giving control back to the GUI.
 _TICK_BUDGET = 0.03
@@ -639,30 +640,80 @@ def _format_curation_report(path, report):
     return line
 
 
+def find_params_paths(paths, recursive=False, echo=None):
+    """Return the `params.py` files that some paths name.
+
+    A path is a `params.py` file or, if `recursive`, a directory: every `params.py` below
+    it is taken, except in directories whose name starts with a dot. No file is opened.
+    A dataset named twice is returned once.
+
+    """
+    found = []
+    for path in map(Path, paths):
+        if not path.is_dir():
+            found.append(path)
+            continue
+        if not recursive:
+            raise ValueError(
+                f'{path} is a directory. Name the params.py file of a dataset, or use '
+                f'--recursive to take every {PARAMS_FILENAME} below the directory.'
+            )
+        below = [
+            p
+            for p in sorted(path.rglob(PARAMS_FILENAME))
+            if p.is_file() and not any(part.startswith('.') for part in p.relative_to(path).parts)
+        ]
+        if not below:
+            raise ValueError(f'No {PARAMS_FILENAME} file under {path}.')
+        if echo is not None:
+            echo(f'Found {len(below)} {PARAMS_FILENAME} files under {path}.')
+        found.extend(below)
+    unique = {}
+    for path in found:
+        unique.setdefault(path.resolve(), path)
+    return list(unique.values())
+
+
 def classifier_train(
     params_paths=(),
     config_dir=None,
     backend=None,
     feature_groups=None,
     allow_python_execution=False,
+    recursive=False,
     echo=print,
 ):
     """Add curated datasets to the training data and train the model.
+
+    `params_paths` are `params.py` files and, if `recursive`, directories in which to look
+    for them. A dataset that cannot be read is reported and left out; the others are used.
 
     Returns the trained `UnitClassifier`, or None if there are too few labelled clusters.
 
     """
     sklearn_version()
     store = store_dir(config_dir)
+    # Before anything is written: a wrong path changes nothing.
+    params_paths = find_params_paths(params_paths, recursive=recursive, echo=echo)
     if backend is not None or feature_groups is not None:
         write_settings(store, backend=backend, feature_groups=feature_groups)
+    n_added = n_skipped = 0
+    failed = []
     for params_path in params_paths:
-        entry, report = extract_dataset_entry(
-            params_path, allow_python_execution=allow_python_execution
-        )
+        try:
+            entry, report = extract_dataset_entry(
+                params_path, allow_python_execution=allow_python_execution
+            )
+        except Exception as e:
+            logger.debug('Could not read %s.', params_path, exc_info=True)
+            failed.append(f'{params_path}: {type(e).__name__}: {e}')
+            echo(f'{params_path}: NOT READ ({type(e).__name__}: {e}).')
+            continue
         if entry is None:
+            n_skipped += 1
             echo(f'{params_path}: skipped ({report["skipped"]}).')
             continue
+        n_added += 1
         echo(_format_curation_report(params_path, report))
         if report['looks_uncurated']:
             echo(
@@ -677,6 +728,15 @@ def classifier_train(
                 'verified since are not used.'
             )
         write_dataset_entry(store, entry)
+    if params_paths:
+        echo(
+            f'{n_added} datasets added or replaced, {n_skipped} skipped, '
+            f'{len(failed)} could not be read.'
+        )
+    if failed:
+        echo('Not read, and so not in the training data unless an earlier run added them:')
+        for line in failed:
+            echo(f'  {line}')
     entries, skipped = read_dataset_entries(store)
     data = training_set(entries)
     counts = ', '.join(f'{int(np.sum(data.y == name))} {name}' for name in CLASSES)

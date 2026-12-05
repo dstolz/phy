@@ -212,8 +212,10 @@ The classifier is optional and does nothing until you have trained a model:
 
     ```bash
     phy classifier-train /path/to/curated1/params.py /path/to/curated2/params.py ...
+    phy classifier-train --recursive /path/to/curated
     ```
 
+    The second form takes every dataset below a directory.
     Name only datasets whose groups a person has set or checked. Kilosort writes its own
     `KSLabel` into `cluster_group.tsv`, so a dataset that nobody curated has groups too, and
     phy cannot tell them from yours. The command prints, for every dataset, the number of
