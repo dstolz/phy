@@ -16,4 +16,9 @@ from .raster import RasterView  # noqa
 from .scatter import ScatterView  # noqa
 from .template import TemplateView  # noqa
 from .trace import TraceView, TraceImageView, select_traces  # noqa
-from .waveform import WaveformSplitBox, WaveformView  # noqa
+from .waveform import (  # noqa
+    WAVEFORM_ERROR_BANDS,
+    WaveformSplitBox,
+    WaveformView,
+    waveform_error_bands,
+)

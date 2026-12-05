@@ -16,6 +16,7 @@ from phylib.utils import Bunch, connect
 from phylib.utils.geometry import linear_positions
 
 from phy.cluster.supervisor import Supervisor
+from phy.cluster.views import waveform_error_bands
 from phy.gui import create_app, run_app
 from phy.utils.context import Context
 
@@ -222,7 +223,7 @@ class KwikController(WaveformMixin, FeatureMixin, TraceMixin, BaseController):
         b = self._get_waveforms(cluster_id).copy()
         if not len(b.data):
             return b
-        b.std = np.std(b.data, axis=0)[np.newaxis, ...]
+        b.error_bands = waveform_error_bands(b.data)
         b.data = np.mean(b.data, axis=0)[np.newaxis, ...]
         b.masks = np.mean(b.masks, axis=0)[np.newaxis, ...] ** 0.1
         b['alpha'] = 1.0

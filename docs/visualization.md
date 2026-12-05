@@ -216,12 +216,35 @@ You can select a channel with **Control+click** (this impacts the feature view).
 
 You can show: spike waveforms, mean spike waveforms, or template waveforms (`toggle_mean_waveforms` and `toggle_templates` actions).
 
-Mean waveforms are drawn over a band of one standard deviation on either side,
-in a fainter shade of the cluster color. The mean and the standard deviation
-come from the same sampled spikes as the individual waveforms, after the same
-median subtraction and raw data filter, and the y axis is scaled to fit the
-bands. To change the band's opacity, set `WaveformView.std_band_alpha` (default
-`0.3`) in a plugin before the view is created.
+Mean waveforms are drawn over an error band, in a fainter shade of the cluster
+color. Choose the band in the Waveform View menu, under **Error band of the mean
+waveforms**, or cycle through the types with `E` and `Shift+E`:
+
+| Band | Lower and upper edges |
+|---|---|
+| none | no band |
+| ±1 SD (default) | mean ± the sample standard deviation (`ddof=1`) |
+| ±1 SEM | mean ± SD / √n |
+| 95% CI of the mean | mean ± t·SEM, with t the 97.5th percentile of Student's t distribution with n − 1 degrees of freedom |
+| 25th–75th percentile | the interquartile range |
+| 5th–95th percentile | |
+| min–max | the range of the waveforms |
+
+Every band is computed at each sample and channel over the same `n` sampled
+spikes as the mean and the individual waveforms (`n_spikes_waveforms`, see
+[Performance](performance.md)), after the same median subtraction and raw data
+filter. SEM and the confidence interval therefore describe the mean of that
+sample, not of every spike in the cluster. Percentiles interpolate linearly
+between waveforms. With a single sampled spike, the SD, SEM and confidence
+interval are undefined and no band is drawn for them. The view's status bar
+shows the current band, and the choice is remembered across sessions.
+
+When the mean waveforms set the y axis, it is scaled to fit the current band.
+Changing the band keeps the y axis: a wider band, such as min–max, can overflow
+the channel boxes; use `Ctrl+Down` to shrink the waveforms. To change the band's
+opacity, set `WaveformView.error_band_alpha` (default `0.3`) in a plugin before
+the view is created, and `WaveformView.default_error_band` to change the band
+used when no choice has been saved.
 
 **View > Toggle highlight waveform on hover** draws the individual waveform
 under the mouse cursor in white over the others, and the view's status bar
@@ -319,7 +342,9 @@ Keyboard shortcuts
 - extend_vertically                        shift+up
 - increase                                 ctrl+up
 - narrow                                   ctrl+left
+- next_error_band                          e
 - next_waveforms_type                      w
+- previous_error_band                      shift+e
 - previous_waveforms_type                  shift+w
 - shrink_horizontally                      shift+left
 - shrink_vertically                        shift+down

@@ -56,6 +56,7 @@ from phy.cluster.views import (
     TraceView,
     WaveformView,
     select_traces,
+    waveform_error_bands,
 )
 from phy.cluster.views.base import BaseColorView, ManualClusteringView, RecordingTimeAxisMixin
 from phy.cluster.views.trace import _iter_spike_waveforms
@@ -652,11 +653,12 @@ class WaveformMixin:
         return int(counts[cluster_ids.index(cluster_id)])
 
     def _get_mean_waveforms(self, cluster_id, current_filter=None):
-        """Get the mean waveform of a cluster on its best channels, and its standard deviation
-        across the waveforms the Waveform View samples (`std`)."""
+        """Get the mean waveform of a cluster on its best channels, and its error bands
+        (`error_bands`, see `waveform_error_bands()`) across the waveforms the Waveform View
+        samples."""
         b = self._get_waveforms(cluster_id)
         if b.data is not None:
-            b.std = b.data.std(axis=0)[np.newaxis, ...]
+            b.error_bands = waveform_error_bands(b.data)
             b.data = b.data.mean(axis=0)[np.newaxis, ...]
         # The mean is one trace synthesized from many spikes, so it has no
         # one-to-one spike identity.

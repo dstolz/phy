@@ -45,7 +45,12 @@ from phy.cluster.views import (
     TraceView,
     WaveformView,
 )
-from phy.cluster.views.waveform import WaveformSplitBox, waveforms_pass_boxes
+from phy.cluster.views.waveform import (
+    WAVEFORM_ERROR_BANDS,
+    WaveformSplitBox,
+    waveform_error_bands,
+    waveforms_pass_boxes,
+)
 from phy.gui import GUI
 from phy.gui.qt import Debouncer, QProgressDialog, QPushButton, Qt, create_app
 from phy.gui.widgets import Barrier
@@ -650,15 +655,22 @@ def test_mean_waveforms_do_not_expose_individual_spike_ids(tempdir):
     controller.close()
 
 
-def test_mean_waveforms_have_the_standard_deviation_of_the_sampled_waveforms(tempdir):
+def test_mean_waveforms_have_the_error_bands_of_the_sampled_waveforms(tempdir):
     controller = _mock_controller(tempdir, MyControllerW)
     waveforms = controller._get_waveforms(0).data
     assert len(waveforms) > 1
     bunch = controller._get_mean_waveforms(0)
-    assert bunch.std.shape == bunch.data.shape == (1,) + waveforms.shape[1:]
+    assert bunch.data.shape == (1,) + waveforms.shape[1:]
     np.testing.assert_allclose(bunch.data[0], waveforms.mean(axis=0))
-    np.testing.assert_allclose(bunch.std[0], waveforms.std(axis=0))
-    assert np.any(bunch.std > 0)
+    expected = waveform_error_bands(waveforms)
+    assert set(bunch.error_bands) == set(expected) == set(WAVEFORM_ERROR_BANDS) - {'none'}
+    for name, (lower, upper) in expected.items():
+        assert bunch.error_bands[name][0].shape == bunch.data.shape
+        np.testing.assert_array_equal(bunch.error_bands[name][0], lower)
+        np.testing.assert_array_equal(bunch.error_bands[name][1], upper)
+    sd = waveforms.std(axis=0, ddof=1)
+    assert np.any(sd > 0)
+    np.testing.assert_allclose(bunch.error_bands['sd'][1][0], waveforms.mean(axis=0) + sd)
     controller.close()
 
 

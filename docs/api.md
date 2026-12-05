@@ -89,6 +89,7 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 ### [phy.cluster](#phycluster)
 
 * [phy.cluster.select_traces](#phyclusterselect_traces)
+* [phy.cluster.waveform_error_bands](#phyclusterwaveform_error_bands)
 * [phy.cluster.AmplitudeView](#phyclusteramplitudeview)
 * [phy.cluster.ClusterMeta](#phyclusterclustermeta)
 * [phy.cluster.ClusterScatterView](#phyclusterclusterscatterview)
@@ -5863,6 +5864,42 @@ Manual clustering facilities.
 **`phy.cluster.select_traces(traces, interval, sample_rate=None)`**
 
 Load traces in an interval (in seconds).
+
+---
+
+#### phy.cluster.waveform_error_bands
+
+
+**`phy.cluster.waveform_error_bands(waveforms)`**
+
+Return the edges of every error band of the mean of some waveforms.
+
+**Parameters**
+
+
+* `waveforms : array`
+    The `(n_spikes, n_samples, n_channels)` waveforms whose mean is displayed.
+
+**Returns**
+
+
+* `bands : dict`
+    Maps an error band type (a key of `WAVEFORM_ERROR_BANDS` other than `none`) to a pair
+    `(lower, upper)` of `(1, n_samples, n_channels)` arrays, computed independently at
+    every sample and channel over the `n_spikes` waveforms:
+
+    * `sd`: the mean ± the sample standard deviation (`ddof=1`),
+    * `sem`: the mean ± the standard error of the mean, `sd / sqrt(n_spikes)`,
+    * `ci95`: the mean ± `t * sem`, with `t` the 97.5th percentile of Student's t
+      distribution with `n_spikes - 1` degrees of freedom: a two-sided 95% confidence
+      interval of the mean,
+    * `iqr`: the 25th to the 75th percentile,
+    * `p5_p95`: the 5th to the 95th percentile,
+    * `range`: the minimum to the maximum.
+
+    Percentiles interpolate linearly between the waveforms (`numpy.percentile`). `sd`,
+    `sem` and `ci95` need at least two waveforms and are left out with fewer. There is no
+    band at all without waveforms.
 
 ---
 
@@ -12302,9 +12339,11 @@ created.
     * `channel_positions` : a 2D array with the coordinates of the channels on the probe
     * `masks` : a 2D array `(n_spikes, n_channels)` with the waveforms masks
     * `alpha` : the alpha transparency channel
-    * `std` : optional, an array with the shape of `data`: a standard deviation drawn as
-      a band from `data - std` to `data + std` behind every waveform, in the waveform's
-      color with the opacity `std_band_alpha`. The controllers give it with the mean
+    * `error_bands` : optional, a dict mapping error band types to pairs
+      `(lower, upper)` of arrays with the shape of `data`, as returned by
+      `waveform_error_bands()`. The band of the current `error_band` type, if the dict
+      has it, is drawn from `lower` to `upper` behind every waveform, in the waveform's
+      color with the opacity `error_band_alpha`. The controllers give them with the mean
       waveforms.
 
     The keys of the dictionary are called **waveform types**. The `next_waveforms_type`
@@ -12463,6 +12502,15 @@ Decrease the horizontal scaling of the waveforms.
 
 ---
 
+#### WaveformView.next_error_band
+
+
+**`WaveformView.next_error_band(self)`**
+
+Switch to the next type of error band behind the mean waveforms.
+
+---
+
 #### WaveformView.next_waveforms_type
 
 
@@ -12566,6 +12614,15 @@ Clear transient highlighting when the displayed selection changes.
 **`WaveformView.plot(self, **kwargs)`**
 
 Update the view with the current cluster selection.
+
+---
+
+#### WaveformView.previous_error_band
+
+
+**`WaveformView.previous_error_band(self)`**
+
+Switch to the previous type of error band behind the mean waveforms.
 
 ---
 
@@ -12737,6 +12794,16 @@ Increase the horizontal scaling of the waveforms.
 **`WaveformView.boxed`**
 
 Layout instance.
+
+---
+
+#### WaveformView.error_band
+
+
+**`WaveformView.error_band`**
+
+Type of the error band drawn behind the mean waveforms, a key of
+`WAVEFORM_ERROR_BANDS`.
 
 ---
 

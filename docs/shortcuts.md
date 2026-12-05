@@ -255,7 +255,9 @@ Keyboard shortcuts
 - extend_vertically                        shift+up
 - increase                                 ctrl+up
 - narrow                                   ctrl+left
+- next_error_band                          e
 - next_waveforms_type                      w
+- previous_error_band                      shift+e
 - previous_waveforms_type                  shift+w
 - shrink_horizontally                      shift+left
 - shrink_vertically                        shift+down

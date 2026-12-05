@@ -101,11 +101,17 @@ behavior they verify rather than listed separately.
   all displayed channels are loaded, because such a filter may combine
   channels. Set `WaveformView.split_box_modifier` to `Shift` or `Meta` in a
   plugin on Linux desktops where `Alt`+drag moves the window.
-- Mean waveforms in the Waveform View (`M`) are drawn over a band of ±1
-  standard deviation of the sampled waveforms, in a fainter shade of the
-  cluster color. When the mean waveforms set the y axis, it is scaled to fit
-  the bands; toggled from raw waveforms, they keep the raw waveforms' y axis. Set
-  `WaveformView.std_band_alpha` in a plugin to change the band's opacity.
+- Mean waveforms in the Waveform View (`M`) are drawn over an error band of the
+  sampled waveforms, in a fainter shade of the cluster color. The band is
+  chosen in the view menu (**Error band of the mean waveforms**) or with
+  `E`/`Shift+E`: none, ±1 SD (default), ±1 SEM, the 95% confidence interval of
+  the mean (Student's t), the 25th–75th or 5th–95th percentiles, or min–max.
+  The choice is saved in the GUI state. When the mean waveforms set the y axis,
+  it is scaled to fit the band; toggled from raw waveforms, they keep the raw
+  waveforms' y axis, and changing the band keeps the current y axis. Set
+  `WaveformView.error_band_alpha` in a plugin to change the band's opacity.
+  Controllers give the bands as `error_bands`, computed by
+  `phy.cluster.views.waveform_error_bands()`.
 - Waveform View split boxes show how many spikes of the cluster they capture,
   and what proportion of the cluster that is, such as
   `412 of 5,310 spikes captured (7.8%)`. Shortly after the boxes last change,
