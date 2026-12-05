@@ -15,6 +15,14 @@ from phy._provenance import (
 )
 
 
+def test_build_label_of_commit_made_in_utc():
+    # Git writes such a commit date with `Z`; Python 3.10 rejects it in `fromisoformat`.
+    info = {'commit': 'a' * 40, 'dirty': False, 'committed_at': '2026-12-05T19:22:49Z'}
+    assert _build_label('1.0', info) == 'phy 1.0 (aaaaaaaa, 2026-12-05 19:22)'
+    info = {'commit': 'a' * 40, 'dirty': True, 'committed_at': '2026-12-05T14:22:49-05:00'}
+    assert _build_label('1.0', info) == 'phy 1.0 (aaaaaaaa, 2026-12-05 14:22, uncommitted changes)'
+
+
 def test_checkout_identity_and_worktree(tmp_path, monkeypatch):
     def git(*args):
         return subprocess.check_output(['git', '-C', str(tmp_path), *args]).decode().strip()
@@ -33,7 +41,8 @@ def test_checkout_identity_and_worktree(tmp_path, monkeypatch):
     committed_at = git('show', '-s', '--format=%cI', 'HEAD')
     assert _git_info(source) == {'commit': revision, 'dirty': False, 'committed_at': committed_at}
     assert _git_version(source) == '+git.' + revision[:8]
-    stamp = datetime.fromisoformat(committed_at).strftime('%Y-%m-%d %H:%M')
+    # The label gives the committer's own date and time.
+    stamp = committed_at[:16].replace('T', ' ')
     assert _build_label('1.0', _git_info(source)) == f'phy 1.0 ({revision[:8]}, {stamp})'
 
     # Wheels installed under somebody else's checkout must not inherit its revision.

@@ -59,7 +59,9 @@ def _build_label(version, info):
         return f'phy {version}'
     details = [info['commit'][:8]]
     if info.get('committed_at'):
-        details.append(datetime.fromisoformat(info['committed_at']).strftime('%Y-%m-%d %H:%M'))
+        # Git writes a UTC offset of zero as `Z`, which Python 3.10 does not parse.
+        committed_at = info['committed_at'].replace('Z', '+00:00')
+        details.append(datetime.fromisoformat(committed_at).strftime('%Y-%m-%d %H:%M'))
     if info['dirty']:
         details.append('uncommitted changes')
     return f'phy {version} ({", ".join(details)})'
