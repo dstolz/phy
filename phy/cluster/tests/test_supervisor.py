@@ -20,6 +20,7 @@ from phy.gui.actions import _get_shortcut_string
 from phy.gui.qt import (
     QAbstractItemView,
     QHeaderView,
+    QKeySequence,
     QLabel,
     Qt,
     QWidget,
@@ -2452,7 +2453,9 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
                 assert isinstance(toolbar.widgetForAction(action), QLabel), action.text()
 
     # Tooltips say what a button does and which keys do the same.
-    assert creator.select_actions.get('next_best').toolTip() == 'Next cluster (Down)'
+    # Qt names keys as the platform does: the Down key is an arrow on macOS.
+    down = QKeySequence('down').toString(QKeySequence.NativeText)
+    assert creator.select_actions.get('next_best').toolTip() == f'Next cluster ({down})'
     reset = creator.select_actions.get('reset_wizard')
     assert reset.toolTip().startswith('Go back to the first cluster (')
     assert creator.edit_actions.get('merge').toolTip() == 'Merge the selected clusters (G)'
