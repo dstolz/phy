@@ -67,6 +67,12 @@ from phy.gui.widgets import IPythonView, view_settings_dialog
 from phy.utils.context import Context, _cache_methods
 from phy.utils.plugin import attach_plugins
 
+from ._classifier import (
+    CONFIDENCE_COLUMN,
+    SUGGESTION_COLUMN,
+    has_unit_classifier,
+    load_unit_classifier_session,
+)
 from ._cluster_data import (
     cluster_template_waveform,
     cluster_templates,
@@ -1984,6 +1990,9 @@ class BaseController:
     gui_name = 'BaseGUI'
     gui_version = 2
     enable_merge_propositions = False
+    # Whether to suggest a group for every cluster with the unit classifier, when a model
+    # has been trained (`phy classifier-train`).
+    enable_unit_classifier = False
 
     # Default value of the 'show_mapped_channels' param if it is not set in params.py.
     default_show_mapped_channels = True
@@ -2141,6 +2150,9 @@ class BaseController:
         recreate a GUI around the same model. Resource cleanup is therefore explicit.
         """
         self._trace_prefetch.close()
+        unit_classifier = getattr(self, 'unit_classifier', None)
+        if unit_classifier is not None:
+            unit_classifier.close()
         if close_model and not self._model_closed:
             _close_trace_reader(getattr(self.model, 'traces', None))
             close = getattr(self.model, 'close', None)
@@ -2243,6 +2255,14 @@ class BaseController:
 
         merge_propositions = self._load_merge_propositions()
 
+        # The unit classifier adds its columns before the supervisor reads the metrics.
+        self.unit_classifier = self._load_unit_classifier()
+        label_suggestions = None
+        if self.unit_classifier is not None:
+            self.cluster_metrics[SUGGESTION_COLUMN] = self.unit_classifier.suggested_group
+            self.cluster_metrics[CONFIDENCE_COLUMN] = self.unit_classifier.confidence
+            label_suggestions = self.unit_classifier.suggestion
+
         # Sorter metrics are cluster metrics, not labels that new clusters would copy.
         cluster_labels = {
             name: values
@@ -2261,7 +2281,10 @@ class BaseController:
             new_cluster_id=new_cluster_id,
             context=self.context,
             merge_propositions=merge_propositions,
+            label_suggestions=label_suggestions,
         )
+        if self.unit_classifier is not None:
+            self.unit_classifier.attach(supervisor)
         # Connect the `save_clustering` event raised by the supervisor when saving
         # to the model's saving functions.
         connect(self.on_save_clustering, sender=supervisor)
@@ -2274,6 +2297,38 @@ class BaseController:
             )
 
         self.supervisor = supervisor
+
+    def _load_unit_classifier(self):
+        """Return the unit classifier session of this dataset, or None if the classifier is
+        not used. A failure only disables the classifier."""
+        if not self.enable_unit_classifier:
+            return None
+        try:
+            session, reason = load_unit_classifier_session(
+                self.model,
+                config_dir=self.config_dir,
+                cache_dir=self.cache_dir,
+                synchronous=not self._enable_threading,
+            )
+        except Exception as e:
+            logger.warning('Unit classifier disabled: %s', e)
+            return None
+        if session is None:
+            # Not having trained a model is the normal case and needs no message.
+            level = logging.WARNING if has_unit_classifier(self.config_dir) else logging.DEBUG
+            logger.log(level, 'Unit classifier not used: %s.', reason)
+            return None
+        taken = {SUGGESTION_COLUMN, CONFIDENCE_COLUMN} & set(self.cluster_metrics)
+        if taken:
+            logger.warning(
+                'Unit classifier disabled: there is already a column named `%s`.',
+                sorted(taken)[0],
+            )
+            return None
+        logger.info(
+            'Unit classifier: suggesting groups with model %s.', session.classifier.model_id
+        )
+        return session
 
     def _load_merge_propositions(self):
         """Load optional AIND/SI merge propositions for supported applications."""
@@ -2454,6 +2509,16 @@ class BaseController:
 
     def _on_curation_saved(self, sender):
         _append_curation_save(self.dir_path, self._curation_session)
+        unit_classifier = getattr(self, 'unit_classifier', None)
+        if unit_classifier is not None:
+            # The curation is saved at this point: the classifier cannot make the save fail.
+            try:
+                unit_classifier.save_training_entry()
+            except Exception:
+                logger.warning(
+                    'Unit classifier: could not add this dataset to the training data.',
+                    exc_info=True,
+                )
 
     def on_save_clustering(self, sender, spike_clusters, groups, *labels):
         """Save the modified data."""

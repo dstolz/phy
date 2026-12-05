@@ -101,6 +101,9 @@ class DatasetEntry:
         Probability of the suggestion, or NaN.
     bulk_accepted : array of bool
         Whether the group was accepted in bulk and not verified since.
+    sorter_labels : array of str
+        Label that the sorter gave the cluster (`KSLabel`), or an empty string. Only used
+        as a baseline by the benchmark.
     metadata : dict
         `dataset_path`, `saved_at`, `source`, `model_id`, `description`...
 
@@ -114,6 +117,7 @@ class DatasetEntry:
     suggestions: np.ndarray = None
     confidences: np.ndarray = None
     bulk_accepted: np.ndarray = None
+    sorter_labels: np.ndarray = None
     metadata: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -129,7 +133,10 @@ class DatasetEntry:
             self.confidences = np.full(n, np.nan)
         if self.bulk_accepted is None:
             self.bulk_accepted = np.zeros(n, dtype=bool)
+        if self.sorter_labels is None:
+            self.sorter_labels = np.full(n, '')
         self.suggestions = np.asarray(self.suggestions, dtype=_LABEL_DTYPE).reshape((n,))
+        self.sorter_labels = np.asarray(self.sorter_labels, dtype=_LABEL_DTYPE).reshape((n,))
         self.confidences = np.asarray(self.confidences, dtype=np.float64).reshape((n,))
         self.bulk_accepted = np.asarray(self.bulk_accepted, dtype=bool).reshape((n,))
         self.metadata = {
@@ -165,6 +172,7 @@ def write_dataset_entry(store, entry):
                 suggestions=entry.suggestions,
                 confidences=entry.confidences,
                 bulk_accepted=entry.bulk_accepted,
+                sorter_labels=entry.sorter_labels,
                 metadata=np.array(json.dumps(metadata, sort_keys=True)),
             )
 
@@ -185,6 +193,7 @@ def read_dataset_entry(path):
             suggestions=data['suggestions'],
             confidences=data['confidences'],
             bulk_accepted=data['bulk_accepted'],
+            sorter_labels=data['sorter_labels'],
             metadata=metadata,
         )
 
@@ -239,11 +248,12 @@ def training_set(entries):
     Returns
     -------
     data : Bunch
-        `X`, `W`, `y`, `groups`, `sample_weight`, `suggestions`, and `report`: for every
-        dataset, the number of clusters used per group and of those left out.
+        `X`, `W`, `y`, `groups`, `sample_weight`, `suggestions`, `sorter_labels`, and
+        `report`: for every dataset, the number of clusters used per group and of those
+        left out.
 
     """
-    X, W, y, groups, suggestions, report = [], [], [], [], [], {}
+    X, W, y, groups, suggestions, sorter_labels, report = [], [], [], [], [], [], {}
     for entry in entries:
         keep = entry.trainable
         X.append(entry.X[keep])
@@ -251,6 +261,7 @@ def training_set(entries):
         y.append(entry.labels[keep])
         groups.append(np.full(int(np.sum(keep)), entry.dataset_id))
         suggestions.append(entry.suggestions[keep])
+        sorter_labels.append(entry.sorter_labels[keep])
         labelled = np.isin(entry.labels, CLASSES)
         report[entry.dataset_id] = {
             'dataset_path': entry.metadata.get('dataset_path'),
@@ -258,7 +269,7 @@ def training_set(entries):
             'description': entry.metadata.get('description'),
             'n_clusters': int(len(entry.labels)),
             'used': {name: int(np.sum(entry.labels[keep] == name)) for name in CLASSES},
-            'not_labelled': int(np.sum(~labelled)),
+            'not_labelled': int(np.sum(~labelled)) + int(entry.metadata.get('n_not_labelled', 0)),
             'accepted_in_bulk': int(np.sum(labelled & entry.bulk_accepted)),
             'corrections': int(
                 np.sum((entry.suggestions[keep] != '') & (entry.suggestions != entry.labels)[keep])
@@ -266,7 +277,7 @@ def training_set(entries):
         }
     if not entries:
         X, W = [np.zeros((0, N_FEATURES))], [np.zeros((0, N_CANONICAL_SAMPLES))]
-        y = groups = suggestions = [np.array([], dtype=str)]
+        y = groups = suggestions = sorter_labels = [np.array([], dtype=str)]
     y = np.concatenate(y)
     suggestions = np.concatenate(suggestions)
     return Bunch(
@@ -275,6 +286,7 @@ def training_set(entries):
         y=y,
         groups=np.concatenate(groups),
         suggestions=suggestions,
+        sorter_labels=np.concatenate(sorter_labels),
         sample_weight=training_weights(y, suggestions),
         report=report,
     )

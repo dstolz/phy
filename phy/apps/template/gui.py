@@ -61,6 +61,7 @@ class TemplateController(WaveformMixin, FeatureMixin, TemplateMixin, TraceMixin,
 
     gui_name = 'TemplateGUI'
     enable_merge_propositions = True
+    enable_unit_classifier = True
 
     # Specific views implemented in this class.
     _new_views = ('TemplateFeatureView',)

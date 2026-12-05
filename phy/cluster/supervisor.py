@@ -39,7 +39,7 @@ from ._history import GlobalHistory
 from ._proposition_view import MergePropositionsView
 from ._propositions import PropositionStatus
 from ._selection import CurationSelectionController, SelectionChange
-from ._utils import create_cluster_meta
+from ._utils import UpdateInfo, create_cluster_meta
 from .clustering import Clustering
 
 logger = logging.getLogger(__name__)
@@ -270,6 +270,11 @@ class TaskLogger:
     def _after_move(self, task, output):
         """Tasks that should follow a move."""
         self.supervisor._select_after_move(task.selection_before, output.metadata_changed)
+
+    def _after_accept_suggestion(self, task, output):
+        """Accepting the suggestion of the selected clusters moves on like a move."""
+        if output is not None:
+            self.supervisor._select_after_move(task.selection_before, output.metadata_changed)
 
     def _after_undo(self, task, output):
         """Selection restoration is owned by contextual GlobalHistory entries."""
@@ -631,6 +636,12 @@ _TOOLBAR_LABELS = {
 }
 
 
+# Groups that the unit classifier suggests.
+SUGGESTED_GROUPS = ('good', 'mua', 'noise')
+# Label holding the group that a cluster got from a bulk acceptance of suggestions.
+BULK_ACCEPTED_FIELD = 'bulk_accepted'
+
+
 class ActionCreator:
     """Companion class to the Supervisor that manages the related GUI actions."""
 
@@ -673,6 +684,8 @@ class ActionCreator:
         'previous_merge_proposition': 'alt+up',
         'reject_merge_proposition': 'alt+backspace',
         'reset_merge_proposition': 'alt+shift+backspace',
+        # Unit classifier.
+        'accept_suggestion': 'alt+a',
         # Misc.
         'undo': 'ctrl+z',
         'redo': ('ctrl+shift+z', 'ctrl+y'),
@@ -680,6 +693,7 @@ class ActionCreator:
     }
 
     default_snippets = {
+        'accept_suggestions_above': 'a',
         'merge': 'g',
         'split': 'k',
         'label': 'l',
@@ -779,6 +793,12 @@ class ActionCreator:
             icon='f02b',
             tooltip='Set a label on the selected clusters',
         )
+        self.edit_actions.separator()
+
+        # Unit classifier.
+        submenu = 'Classifier suggestions'
+        self.add(w, 'accept_suggestion', submenu=submenu)
+        self.add(w, 'accept_suggestions_above', prompt=True, n_args=1, submenu=submenu)
         self.edit_actions.separator()
 
     def _create_select_actions(self):
@@ -1010,8 +1030,11 @@ class Supervisor:
         skip_masked_clusters=True,
         merge_propositions=None,
         similarity_columns=None,
+        label_suggestions=None,
     ):
         super().__init__()
+        # Function cluster_id => (group, confidence) or None: the unit classifier.
+        self.label_suggestions = label_suggestions
         self.context = context
         self.similarity = similarity  # function cluster => [(cl, sim), ...]
         self.actions = None  # will be set when attaching the GUI
@@ -2031,6 +2054,8 @@ class Supervisor:
             'split',
             'label',
             'move',
+            'accept_suggestion',
+            'accept_suggestions_above',
             'select',
             'select_all_good',
             'sort',
@@ -2061,7 +2086,17 @@ class Supervisor:
             except Exception:
                 logger.warning('The GUI is busy, could not execute `%s`.', name)
                 return
-        if name in ('merge', 'split', 'label', 'move', 'undo', 'redo', 'save'):
+        if name in (
+            'merge',
+            'split',
+            'label',
+            'move',
+            'accept_suggestion',
+            'accept_suggestions_above',
+            'undo',
+            'redo',
+            'save',
+        ):
             self._settle_selection()
         # Enqueue the requested action.
         self.task_logger.enqueue(self, name, *args)
@@ -2607,6 +2642,160 @@ class Supervisor:
         logger.debug('Move %s to %s.', which, group)
         group = 'unsorted' if group is None else group
         self.label('group', group, cluster_ids=which)
+
+    # Unit classifier suggestions
+    # -------------------------------------------------------------------------
+
+    def refresh_cluster_metrics(self, cluster_ids, names):
+        """Show the current value of some computed columns for some clusters, after these
+        values changed. Other columns and clusters are left as they are."""
+        existing = set(self.clustering.cluster_ids)
+        data = [
+            {'id': cluster_id, **{name: self.cluster_metrics[name](cluster_id) for name in names}}
+            for cluster_id in cluster_ids
+            if cluster_id in existing
+        ]
+        for name in ('cluster_view', 'similarity_view', 'merge_view'):
+            view = getattr(self, name, None)
+            if view is not None and data:
+                view.change(data)
+
+    def get_label_suggestion(self, cluster_id):
+        """Return the `(group, confidence)` that the unit classifier suggests for a cluster,
+        or None."""
+        if self.label_suggestions is None:
+            return None
+        suggestion = self.label_suggestions(cluster_id)
+        if suggestion is None:
+            return None
+        group, confidence = suggestion
+        if group not in SUGGESTED_GROUPS or confidence is None:
+            return None
+        return group, float(confidence)
+
+    def _set_suggested_groups(self, assignments, bulk):
+        """Set the group of clusters to their suggestion, as one history entry.
+
+        `assignments` maps cluster ids to groups. A bulk acceptance records the accepted
+        group in the `bulk_accepted` label; accepting a suggestion for chosen clusters
+        clears it. Both are undone together with the group.
+
+        """
+        selection_before = self.selection.snapshot()
+        field = BULK_ACCEPTED_FIELD
+        updates = []
+        for group in SUGGESTED_GROUPS:
+            cluster_ids = [c for c, value in assignments.items() if value == group]
+            if not cluster_ids:
+                continue
+            updates.append(('group', cluster_ids, group))
+            if bulk:
+                updates.append((field, cluster_ids, group))
+        if not bulk and field in self.cluster_meta.fields:
+            flagged = [c for c in assignments if self.cluster_meta.get(field, c) is not None]
+            if flagged:
+                updates.append((field, flagged, None))
+        with ExitStack() as stack:
+            for table_name in ('cluster_view', 'similarity_view', 'merge_view'):
+                table = getattr(self, table_name, None)
+                if table is not None:
+                    stack.enter_context(table.batch_update())
+            for name, cluster_ids, value in updates:
+                self.cluster_meta.set(name, cluster_ids, value)
+        self._global_history.action(
+            *([self.cluster_meta] * len(updates)),
+            description='accept suggestions' if bulk else 'accept suggestion',
+            selection_before=selection_before,
+            selection_after=self.selection.snapshot(),
+        )
+        if bulk and field not in self.columns:
+            self.columns.append(field)
+            self._reset_cluster_view()
+        self._update_save_feedback()
+
+    def _suggestions_unavailable(self):
+        if self.label_suggestions is not None:
+            return False
+        message = 'The unit classifier has no suggestion for this dataset.'
+        logger.warning(message)
+        if self.gui is not None:
+            self.gui.status_message = message
+        return True
+
+    def accept_suggestion(self, cluster_ids=None, callback=None):
+        """Give the selected clusters the group that the unit classifier suggests.
+
+        Clusters without a suggestion are left as they are. The change is one undo step.
+
+        """
+        self._settle_selection()
+        if cluster_ids is None:
+            cluster_ids = self.selected
+        if not hasattr(cluster_ids, '__len__'):
+            cluster_ids = [cluster_ids]
+        assignments = {}
+        if not self.selection.state.is_merge_mode and not self._suggestions_unavailable():
+            for cluster_id in map(int, cluster_ids):
+                suggestion = self.get_label_suggestion(cluster_id)
+                if suggestion is not None:
+                    assignments[cluster_id] = suggestion[0]
+        output = None
+        if assignments:
+            self._set_suggested_groups(assignments, bulk=False)
+            output = UpdateInfo(description='metadata_group', metadata_changed=list(assignments))
+        if callback is not None:
+            callback(output)
+        return output
+
+    def accept_suggestions_above(self, threshold, callback=None):
+        """Give every unsorted cluster shown in the cluster view the group that the unit
+        classifier suggests, if the confidence of the suggestion is at least `threshold`
+        (between 0 and 1).
+
+        Clusters that already have a group are never changed. The accepted group is also
+        recorded in the `bulk_accepted` label: a cluster whose `bulk_accepted` equals its
+        `group` has not been verified by a person, and is not used to train the classifier.
+        The change is one undo step.
+
+        """
+        self._settle_selection()
+        output = None
+        try:
+            threshold = float(threshold)
+        except (TypeError, ValueError):
+            threshold = None
+        if threshold is None or not 0 < threshold <= 1:
+            message = 'The confidence threshold must be a number between 0 and 1.'
+            logger.warning(message)
+            if self.gui is not None:
+                self.gui.status_message = message
+        elif not self.selection.state.is_merge_mode and not self._suggestions_unavailable():
+            assignments = {}
+            for cluster_id in map(int, self.cluster_view.get_ids()):
+                if self.cluster_meta.get('group', cluster_id) not in (None, 'unsorted'):
+                    continue
+                suggestion = self.get_label_suggestion(cluster_id)
+                if suggestion is not None and suggestion[1] >= threshold:
+                    assignments[cluster_id] = suggestion[0]
+            counts = ', '.join(
+                f'{sum(value == group for value in assignments.values())} {group}'
+                for group in SUGGESTED_GROUPS
+            )
+            message = (
+                f'Accepted {len(assignments)} suggestions with confidence >= {threshold:g} '
+                f'({counts}). They are marked in the `{BULK_ACCEPTED_FIELD}` column.'
+            )
+            logger.info(message)
+            if assignments:
+                self._set_suggested_groups(assignments, bulk=True)
+                output = UpdateInfo(
+                    description='metadata_group', metadata_changed=list(assignments)
+                )
+            if self.gui is not None:
+                self.gui.status_message = message
+        if callback is not None:
+            callback(output)
+        return output
 
     # Wizard actions
     # -------------------------------------------------------------------------
