@@ -25,6 +25,7 @@ from .._classifier import (
     classifier_status,
     classifier_train,
     extract_dataset_entry,
+    find_params_paths,
     load_unit_classifier_session,
     refit_from_store,
     spikes_per_cluster,
@@ -356,6 +357,95 @@ def test_classifier_commands(tempdir):
     assert '92 labelled clusters from 2 datasets' in _lines(echoed)
 
 
+def _tree(tempdir):
+    """A directory of datasets: two curated ones, at different depths, and what a search
+    must leave alone."""
+    root = tempdir / 'data'
+    (root / 'mouse1').mkdir(parents=True)
+    (root / 'mouse2' / 'probe0').mkdir(parents=True)
+    (root / '.hidden').mkdir()
+    (root / 'scripts').mkdir()
+    first = _dataset(root / 'mouse1', 'session1')
+    second = _dataset(root / 'mouse2' / 'probe0', 'session2', shift=1)
+    unopened = _dataset(root / 'mouse2', 'unopened', param='misc')
+    hidden = _dataset(root / '.hidden', 'session3', shift=3)
+    # Not a dataset: a file of this name is not opened, let alone executed.
+    stray = root / 'scripts' / 'params.py'
+    stray.write_text("raise RuntimeError('executed')\n")
+    return root, first, second, unopened, hidden, stray
+
+
+def test_find_params_paths(tempdir):
+    root, first, second, unopened, hidden, stray = _tree(tempdir)
+    echoed = []
+    found = find_params_paths([root], recursive=True, echo=echoed.append)
+    assert found == [first, second, unopened, stray]
+    assert hidden not in found
+    assert echoed == [f'Found 4 params.py files under {root}.']
+
+    # Files are taken as they are, and a dataset named twice is taken once.
+    assert find_params_paths([second, first]) == [second, first]
+    assert find_params_paths([hidden, root, first], recursive=True) == [hidden, *found]
+
+    with raises(ValueError) as e:
+        find_params_paths([first, root])
+    assert 'is a directory' in str(e.value)
+    assert '--recursive' in str(e.value)
+    (tempdir / 'empty').mkdir()
+    with raises(ValueError) as e:
+        find_params_paths([tempdir / 'empty'], recursive=True)
+    assert str(e.value) == f'No params.py file under {tempdir / "empty"}.'
+    assert find_params_paths([]) == []
+
+
+def test_classifier_train_recursive(tempdir):
+    root, first, second, unopened, hidden, stray = _tree(tempdir)
+    config_dir = tempdir / 'config'
+    store = store_dir(config_dir)
+    before = _snapshot(root)
+
+    # A directory is not searched unless asked, and then nothing is written.
+    with raises(ValueError):
+        classifier_train([root], config_dir=config_dir, backend='logreg', echo=lambda s: 0)
+    assert not store.exists()
+
+    echoed = []
+    classifier = classifier_train(
+        [root], config_dir=config_dir, recursive=True, echo=echoed.append
+    )
+    text = _lines(echoed)
+    assert classifier is not None
+    assert f'Found 4 params.py files under {root}.' in text
+    assert f'{unopened}: skipped' in text
+    assert f'{stray}: skipped' in text
+    assert '2 datasets added or replaced, 2 skipped, 0 could not be read.' in text
+    assert 'Training data: 92 clusters from 2 datasets' in text
+    entries, _ = read_dataset_entries(store)
+    assert sorted(entry.metadata['dataset_path'] for entry in entries) == sorted(
+        str(p.parent.resolve()) for p in (first, second)
+    )
+    # The search and the training leave the datasets as they are.
+    assert _snapshot(root) == before
+
+
+def test_classifier_train_reports_datasets_that_cannot_be_read(tempdir):
+    root, first, second, _, _, _ = _tree(tempdir)
+    config_dir = tempdir / 'config'
+    # A dataset with a damaged file.
+    (second.parent / 'spike_templates.npy').write_bytes(b'not an array')
+    echoed = []
+    classifier = classifier_train([first, second], config_dir=config_dir, echo=echoed.append)
+    text = _lines(echoed)
+    assert f'{second}: NOT READ (' in text
+    assert '1 datasets added or replaced, 0 skipped, 1 could not be read.' in text
+    assert 'Not read, and so not in the training data' in text
+    # The dataset that can be read is used.
+    assert 'Training data: 46 clusters from 1 datasets' in text
+    assert classifier is not None
+    entries, _ = read_dataset_entries(store_dir(config_dir))
+    assert [entry.metadata['dataset_path'] for entry in entries] == [str(first.parent.resolve())]
+
+
 def test_classifier_benchmark_needs_two_datasets(tempdir):
     classifier_train([_dataset(tempdir)], config_dir=tempdir / 'config', echo=lambda s: 0)
     with raises(ValueError) as e:
@@ -396,6 +486,14 @@ def test_cli(tempdir, monkeypatch):
     output = run('classifier-benchmark', '--output', report_path)
     assert '92 labelled clusters from 2 datasets' in output
     assert json.loads(report_path.read_text())['n_datasets'] == 2
+
+    # Every dataset below a directory.
+    output = run('classifier-train', tempdir, exit_code=1)
+    assert 'is a directory' in output
+    output = run('classifier-train', '--recursive', tempdir)
+    assert f'Found 2 params.py files under {tempdir}.' in output
+    assert '2 datasets added or replaced, 0 skipped, 0 could not be read.' in output
+    assert _snapshot(first.parent) == before
 
     # Invalid settings change nothing.
     output = run('classifier-train', '--feature-groups', 'shape,unknown', exit_code=1)

@@ -177,10 +177,16 @@ Each rule has a regression test in `phy/apps/tests/test_classifier.py` or
 
 ## 7. Commands
 
-`phy classifier-train [PARAMS_PATH...] [--backend] [--feature-groups]`,
+`phy classifier-train [PARAMS_PATH...] [--recursive] [--backend] [--feature-groups]`,
 `phy classifier-benchmark [--output]`,
 `phy classifier-report [--output] [--no-benchmark] [--benchmark-output]`,
 `phy classifier-status`. See `docs/cli.md`.
+
+`--recursive` takes every `params.py` below a directory (`find_params_paths`). Paths are
+resolved before anything is written. Released phylib executes `params.py`, so a search must not
+open arbitrary files of that name: `extract_dataset_entry` reads a `params.py` only if its
+directory holds `spike_clusters.npy`, and directories whose name starts with a dot are not
+searched. A dataset that raises while being read is reported and left out; the run goes on.
 
 ### 7.1 Report (`phy/apps/_classifier_report.py`)
 

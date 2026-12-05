@@ -193,7 +193,16 @@ def cli_template_describe(ctx, params_path, allow_python_execution=False):
 
 
 @phycli.command('classifier-train')
-@click.argument('params-paths', nargs=-1, type=click.Path(exists=True, dir_okay=False))
+@click.argument('params-paths', nargs=-1, type=click.Path(exists=True))
+@click.option(
+    '--recursive',
+    '-r',
+    is_flag=True,
+    help=(
+        'Take every params.py below each directory given as PARAMS_PATH, except in '
+        'directories whose name starts with a dot.'
+    ),
+)
 @click.option(
     '--backend',
     type=click.Choice(['hgb', 'logreg', 'mlp']),
@@ -209,7 +218,12 @@ def cli_template_describe(ctx, params_path, allow_python_execution=False):
 @_python_execution_option
 @click.pass_context
 def cli_classifier_train(
-    ctx, params_paths, backend=None, feature_groups=None, allow_python_execution=False
+    ctx,
+    params_paths,
+    recursive=False,
+    backend=None,
+    feature_groups=None,
+    allow_python_execution=False,
 ):
     """Train the unit classifier on curated datasets.
 
@@ -217,6 +231,11 @@ def cli_classifier_train(
     set or checked by a person. The datasets are added to the training data, or replaced
     there if they changed, and the model is trained on all the training data. Without
     PARAMS_PATH, the model is trained again on the existing training data.
+
+    With --recursive, a PARAMS_PATH can be a directory: every dataset below it is taken, so
+    give only directories whose datasets are all curated. A params.py is read only if its
+    directory holds spike_clusters.npy, that is, if the dataset was opened in phy. A
+    dataset that cannot be read is reported and left out.
 
     Nothing is written in the dataset directories.
 
@@ -228,6 +247,7 @@ def cli_classifier_train(
     try:
         classifier_train(
             params_paths,
+            recursive=recursive,
             backend=backend,
             feature_groups=feature_groups,
             allow_python_execution=allow_python_execution,
