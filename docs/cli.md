@@ -141,7 +141,33 @@ phy classifier-benchmark --output benchmark.json
 `classifier-benchmark` measures, on the training data, how well each model and group of
 features labels datasets that it was not trained on. It changes neither the training data nor
 the model. `--output` also writes the full report as JSON, including the reliability table of the
-confidence.
+confidence. It fits one model per configuration and fold and prints a line before each; on
+large training data this takes from minutes to more than an hour.
+
+```bash
+phy classifier-report
+phy classifier-report --output report.html --benchmark-output benchmark.json
+phy classifier-report --no-benchmark
+```
+
+`classifier-report` writes one self-contained HTML file, by default
+`unit_classifier_report.html` in the current directory, that shows the training data and the
+performance of the classifier as figures, each with a table of its values:
+
+* the training data: clusters per group and dataset, the waveform of each group, the
+  distribution of every feature per group, missing values, and a two-dimensional view of the
+  features;
+* the performance on held-out datasets, from the same measurement as `classifier-benchmark`:
+  the models and baselines compared, precision and recall per group, the confusion matrix, the
+  calibration of the confidence, the accuracy against the confidence threshold, the accuracy
+  per dataset, and the clusters on which the classifier disagrees most confidently with the
+  saved group, with the path of their dataset;
+* for datasets saved from curation sessions, how many saved groups equal the suggestion shown.
+
+It reads the training data and writes only the report: nothing in the dataset directories or
+in `~/.phy/unit_classifier/`. `--no-benchmark` leaves the performance part out and takes
+seconds. `--benchmark-output` also writes the measurement as JSON, so that one run gives both.
+The report names dataset paths and cluster ids; check that before sharing the file.
 
 ```bash
 phy classifier-status

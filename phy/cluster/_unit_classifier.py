@@ -341,6 +341,8 @@ def benchmark_unit_classifier(
     configs=BENCHMARK_CONFIGS,
     n_splits=5,
     random_state=0,
+    return_predictions=False,
+    progress=None,
 ):
     """Estimate how well the classifier labels datasets that it was not trained on.
 
@@ -354,11 +356,20 @@ def benchmark_unit_classifier(
     baselines : dict, optional
         `{name: labels}`: other labels of the same clusters to score against `y`, such as
         the sorter's. Empty strings mark clusters without a label.
+    return_predictions : bool
+        Whether to also return the probabilities that the scores were computed from.
+    progress : function, optional
+        Called with a line of text before every model is fitted: the benchmark fits one
+        model per configuration and fold, which takes minutes on large training data.
 
     Returns
     -------
     report : dict
         JSON-serializable.
+    predictions : dict
+        Only if `return_predictions`. `{configuration: array (n_clusters, 3)}`: for every
+        cluster, the probabilities of `CLASSES` given by the model that was fitted without
+        the cluster's dataset, or NaN if no model could be fitted for its fold.
 
     """
     sklearn_version()
@@ -392,11 +403,14 @@ def benchmark_unit_classifier(
         known = labels != ''
         report['baselines'][name] = _scores(y[known], labels[known])
 
+    predictions = {}
     for name, backend, feature_groups in configs:
         proba = np.full((len(y), len(CLASSES)), np.nan)
         fold_macro_f1 = []
         skipped = []
         for fold, (train, test) in enumerate(splits):
+            if progress is not None:
+                progress(f'{name}: fold {fold + 1} of {n_splits}')
             try:
                 classifier = fit_unit_classifier(
                     X[train],
@@ -429,7 +443,8 @@ def benchmark_unit_classifier(
             result['fold_macro_f1_mean'] = float(np.mean(fold_macro_f1))
             result['fold_macro_f1_sd'] = float(np.std(fold_macro_f1))
         report['models'][name] = result
-    return report
+        predictions[name] = proba
+    return (report, predictions) if return_predictions else report
 
 
 def format_benchmark(report):

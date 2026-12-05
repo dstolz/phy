@@ -332,6 +332,25 @@ confusion matrix, the calibration of `pred_conf`, and the accuracy among the sug
 each confidence. Use it to choose a threshold for **Accept suggestions above**, and to decide
 whether the suggestions are worth using on your recordings. It needs at least two datasets.
 
+```bash
+phy classifier-report
+```
+
+runs the same measurement and writes it, with the training data, as one HTML file of figures
+and tables: see the [command-line reference](cli.md#unit-classifier). Two parts of the report
+go beyond the benchmark:
+
+* the accuracy per dataset, each dataset being scored only by models that were not trained on
+  it. A dataset far below the others was recorded or curated differently from them;
+* the clusters on which the classifier disagrees most confidently with the group you saved.
+  Each is an error of the classifier or a group worth a second look; the report cannot tell
+  which.
+
+The report keeps apart two things that are easy to confuse. Its performance figures use only
+suggestions for datasets held out from training. The share of your saved groups that equal the
+suggestions you were shown is in a separate section, and is not a measure of accuracy: you saw
+the suggestion before deciding.
+
 With fewer than about a hundred labelled clusters, the default model cannot tell the groups
 apart and suggests the same group with a low confidence for every cluster.
 

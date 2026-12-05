@@ -248,6 +248,51 @@ def test_benchmark_holds_whole_datasets_out():
     assert 'at least two datasets' in str(e.value)
 
 
+def test_benchmark_predictions():
+    X, W, y, groups = _data(n_per_class=40)
+    # Noise in the informative feature and waveform, so that some predictions are wrong.
+    rng = np.random.default_rng(1)
+    X[:, FEATURE_NAMES.index('trough_to_peak_ms')] += rng.normal(0, 2.5, len(y))
+    W[:, 10] = rng.normal(0, 0.1, len(y))
+    configs = (('hgb', 'hgb', ('shape',)), ('logreg', 'logreg', ('shape',)))
+    lines = []
+    report, predictions = benchmark_unit_classifier(
+        X,
+        W,
+        y,
+        groups,
+        configs=configs,
+        n_splits=4,
+        return_predictions=True,
+        progress=lines.append,
+    )
+    assert lines[:2] == ['hgb: fold 1 of 4', 'hgb: fold 2 of 4']
+    assert len(lines) == 8
+    assert list(predictions) == ['hgb', 'logreg']
+    for name, proba in predictions.items():
+        assert proba.shape == (len(y), len(CLASSES))
+        assert np.allclose(proba.sum(axis=1), 1)
+        # The scores of the report are those of these predictions.
+        predicted = np.array(CLASSES)[np.argmax(proba, axis=1)]
+        result = report['models'][name]
+        assert 0.4 < result['accuracy'] < 1
+        assert result['accuracy'] == approx(np.mean(predicted == y))
+        matrix = np.array(result['confusion_matrix']['rows_true_columns_predicted'])
+        for i, true in enumerate(CLASSES):
+            for j, guess in enumerate(CLASSES):
+                assert matrix[i, j] == np.sum((y == true) & (predicted == guess))
+    # The report alone is returned by default, and is the same.
+    again = benchmark_unit_classifier(X, W, y, groups, configs=configs, n_splits=4)
+    assert again == report
+
+    # A fold that cannot be fitted leaves its clusters without prediction.
+    X, W, y, groups = _data(counts={'good': 30, 'mua': 6, 'noise': 0}, n_datasets=2)
+    report, predictions = benchmark_unit_classifier(
+        X, W, y, groups, configs=configs[:1], return_predictions=True
+    )
+    assert np.all(np.isnan(predictions['hgb']))
+
+
 def test_benchmark_skips_folds_without_enough_labels():
     X, W, y, groups = _data(counts={'good': 30, 'mua': 6, 'noise': 0}, n_datasets=2)
     configs = (('hgb', 'hgb', ('shape',)),)

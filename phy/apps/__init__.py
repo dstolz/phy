@@ -259,6 +259,47 @@ def cli_classifier_benchmark(ctx, output=None):
         raise click.ClickException(str(e)) from e
 
 
+@phycli.command('classifier-report')
+@click.option(
+    '--output',
+    type=click.Path(dir_okay=False),
+    help='HTML file to write (default: unit_classifier_report.html in the current directory).',
+)
+@click.option(
+    '--no-benchmark',
+    is_flag=True,
+    help='Only describe the training data: do not measure the classifier, which takes longer.',
+)
+@click.option(
+    '--benchmark-output',
+    type=click.Path(dir_okay=False),
+    help='Also write the benchmark as JSON, as `classifier-benchmark --output` does.',
+)
+@click.pass_context
+def cli_classifier_report(ctx, output=None, no_benchmark=False, benchmark_output=None):
+    """Write an HTML report on the unit classifier.
+
+    The report shows the training data (datasets, groups, waveforms and features per group)
+    and how well the classifier labels datasets that it was not trained on (models compared,
+    confusion matrix, calibration of the confidence, accuracy per dataset, and the clusters
+    on which it disagrees most confidently with the saved group).
+
+    It reads the training data and writes only the report.
+
+    """
+    from ._classifier_report import classifier_report
+
+    try:
+        classifier_report(
+            output=output,
+            benchmark=not no_benchmark,
+            benchmark_output=benchmark_output,
+            echo=click.echo,
+        )
+    except (ImportError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+
+
 @phycli.command('classifier-status')
 @click.pass_context
 def cli_classifier_status(ctx):
