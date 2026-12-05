@@ -3616,6 +3616,10 @@ class BaseController:
             gui.state['GUI_VERSION'] = self.gui_version
             self.context.save_memcache()
 
+            # The tables of this GUI no longer show the suggestions being computed.
+            if getattr(self, 'unit_classifier', None) is not None:
+                self.unit_classifier.pause()
+
             # Remove the status bar handler when closing the GUI.
             logging.getLogger('phy').removeHandler(handler)
 

@@ -125,6 +125,9 @@ Otherwise the feature is absent; a warning is logged only if a model exists.
   the extraction parameters, the dataset id and a digest of each cluster's spikes. Predictions
   are not cached: a new model never serves old predictions.
 - **Session stability.** The model loaded at open is used until the session ends.
+- **Closing.** Closing the GUI drops the queue (a new GUI around the same controller asks
+  again); closing the controller stops the session. Clusters whose features were not computed
+  when the dataset was last saved enter the training data at a later save.
 - **Failure.** An exception while computing suggestions disables the session and logs once.
 
 ### 5.1 Actions (`phy/cluster/supervisor.py`)

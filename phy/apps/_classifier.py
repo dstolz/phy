@@ -251,9 +251,13 @@ class UnitClassifierSession:
 
     def _predict(self, cluster_ids):
         """Compute the suggestion of some clusters."""
+        self._predict_from({c: self._compute_features(c) for c in cluster_ids})
+
+    def _predict_from(self, computed_features):
+        """Set the suggestion of clusters from their `(values, waveform)` or None, with one
+        call to the model."""
         rows, features = [], []
-        for cluster_id in cluster_ids:
-            computed = self._compute_features(cluster_id)
+        for cluster_id, computed in computed_features.items():
             if computed is None:
                 self._suggestions[cluster_id] = None
             else:
@@ -319,13 +323,15 @@ class UnitClassifierSession:
             self._schedule(_BUSY_DELAY_MS)
             return
         start = time.monotonic()
-        done = []
+        computed = {}
         try:
             while self._pending and time.monotonic() - start < _TICK_BUDGET:
                 cluster_id = self._pending.pop(0)
-                self._predict([cluster_id])
-                done.append(cluster_id)
-            self.supervisor.refresh_cluster_metrics(done, [SUGGESTION_COLUMN, CONFIDENCE_COLUMN])
+                computed[cluster_id] = self._compute_features(cluster_id)
+            self._predict_from(computed)
+            self.supervisor.refresh_cluster_metrics(
+                list(computed), [SUGGESTION_COLUMN, CONFIDENCE_COLUMN]
+            )
         except Exception:
             # A failure must not come back at every GUI event.
             logger.warning('Unit classifier disabled: could not compute suggestions.', exc_info=1)
@@ -447,11 +453,16 @@ class UnitClassifierSession:
                 daemon=True,
             ).start()
 
-    def close(self):
-        """Stop computing suggestions and save the feature cache."""
-        self._closed = True
+    def pause(self):
+        """Stop computing the suggestions that were asked for, as when the GUI closes: its
+        tables can no longer show them. A new GUI asks for them again."""
         self._pending.clear()
         self._save_cache()
+
+    def close(self):
+        """Stop computing suggestions for good and save the feature cache."""
+        self._closed = True
+        self.pause()
 
 
 def has_unit_classifier(config_dir=None):

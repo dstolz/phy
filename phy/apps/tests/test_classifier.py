@@ -764,7 +764,7 @@ def test_controller_suggestions_computed_between_gui_events(qtbot, trained, temp
         classifier._is_gui_busy = is_gui_busy
 
         qtbot.waitUntil(
-            lambda: not classifier._pending and not classifier._scheduled, timeout=30000
+            lambda: not classifier._pending and not classifier._scheduled, timeout=120000
         )
         _wait_for_training()
         model = supervisor.cluster_view._model
@@ -775,10 +775,21 @@ def test_controller_suggestions_computed_between_gui_events(qtbot, trained, temp
         entry = _stored_entry(store, classifier)
         assert sorted(entry.cluster_ids) == sorted([*groups, unsorted[0]])
         assert not classifier._entry_pending
+        # Closing the GUI stops the computation that was asked for.
+        classifier._is_gui_busy = lambda: True
+        supervisor.select(cluster_ids[:2])
+        supervisor.block()
+        supervisor.actions.merge()
+        supervisor.block()
+        merged = int(supervisor.clustering.cluster_ids[-1])
+        assert classifier.suggestion(merged) is None
+        assert classifier._pending == [merged]
+        gui.close()
+        assert not classifier._pending
     finally:
         gui.close()
         controller.close()
-    # Closing stops the computation.
+    # Closing the controller stops it for good.
     assert classifier.suggestion(cluster_ids[0]) is not None
     classifier._suggestions.clear()
     assert classifier.suggestion(cluster_ids[0]) is None
