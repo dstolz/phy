@@ -31,7 +31,11 @@ behavior they verify rather than listed separately.
   confirm or change it. Saving adds the dataset to the training data and trains
   the model again; corrected suggestions count double, unverified bulk
   acceptances are not used. `phy classifier-benchmark` measures the classifier
-  on datasets held out from training, against the sorter's `KSLabel`, and
+  on datasets held out from training, against the sorter's `KSLabel`,
+  `phy classifier-report` writes that measurement and the training data as one
+  HTML file of figures and tables, including the accuracy per dataset and the
+  clusters on which the classifier disagrees most confidently with the saved
+  group, and
   `phy classifier-status` describes the training data and the model. Without a
   trained model nothing changes. See
   [First-pass group suggestions](clustering.md#first-pass-group-suggestions).

@@ -178,7 +178,31 @@ Each rule has a regression test in `phy/apps/tests/test_classifier.py` or
 ## 7. Commands
 
 `phy classifier-train [PARAMS_PATH...] [--backend] [--feature-groups]`,
-`phy classifier-benchmark [--output]`, `phy classifier-status`. See `docs/cli.md`.
+`phy classifier-benchmark [--output]`,
+`phy classifier-report [--output] [--no-benchmark] [--benchmark-output]`,
+`phy classifier-status`. See `docs/cli.md`.
+
+### 7.1 Report (`phy/apps/_classifier_report.py`)
+
+`report_data(store)` computes every number of the report as plain data; `render_report(data)`
+draws them with matplotlib (SVG, no `pyplot`, text as outlines) into one HTML file that also
+embeds the data as JSON. The split keeps the numbers testable without reading figures.
+
+Rules:
+
+- Performance figures use only held-out predictions: `benchmark_unit_classifier(...,
+  return_predictions=True)` returns, for every cluster, the probabilities of the model fitted
+  without its dataset. Agreement inside curation sessions is a separate section and is
+  labelled as not being accuracy.
+- Every figure states its n; every figure has a table of its values, except the
+  two-dimensional view, whose coordinates are in the embedded data.
+- Histograms are counts on shared bins between the 1st and 99th percentile, divided by the
+  number of clusters of the group that have a value; clusters outside the range or without a
+  value are counted in the table. Nothing is smoothed.
+- Only the scatter is subsampled (5000 clusters per group, fixed seed), and says so.
+- The command writes only its output files.
+- Colours: the three groups take the first three slots of a categorical palette checked for
+  colour-blind separation between every pair; other marks are one hue or gray.
 
 ## 8. Benchmark and open decisions
 

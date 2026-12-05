@@ -697,6 +697,27 @@ def classifier_train(
     return classifier
 
 
+def benchmark_training_set(data, return_predictions=False, progress=None):
+    """Benchmark the classifier on a training set, as `training_set` returns it, against the
+    sorter's labels when the datasets have them."""
+    baselines = {}
+    if np.any(data.sorter_labels != ''):
+        baselines[SORTER_LABEL_FIELD] = data.sorter_labels
+    result = benchmark_unit_classifier(
+        data.X,
+        data.W,
+        data.y,
+        data.groups,
+        sample_weight=data.sample_weight,
+        baselines=baselines,
+        return_predictions=return_predictions,
+        progress=progress,
+    )
+    report = result[0] if return_predictions else result
+    report['datasets'] = data.report
+    return result
+
+
 def classifier_benchmark(config_dir=None, output=None, echo=print):
     """Benchmark the classifier on the training data, holding whole datasets out.
 
@@ -706,19 +727,7 @@ def classifier_benchmark(config_dir=None, output=None, echo=print):
     sklearn_version()
     store = store_dir(config_dir)
     entries, _ = read_dataset_entries(store)
-    data = training_set(entries)
-    baselines = {}
-    if np.any(data.sorter_labels != ''):
-        baselines[SORTER_LABEL_FIELD] = data.sorter_labels
-    report = benchmark_unit_classifier(
-        data.X,
-        data.W,
-        data.y,
-        data.groups,
-        sample_weight=data.sample_weight,
-        baselines=baselines,
-    )
-    report['datasets'] = data.report
+    report = benchmark_training_set(training_set(entries), progress=echo)
     echo(format_benchmark(report))
     if output is not None:
         Path(output).write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')

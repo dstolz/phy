@@ -248,18 +248,20 @@ def training_set(entries):
     Returns
     -------
     data : Bunch
-        `X`, `W`, `y`, `groups`, `sample_weight`, `suggestions`, `sorter_labels`, and
-        `report`: for every dataset, the number of clusters used per group and of those
-        left out.
+        `X`, `W`, `y`, `groups` (the dataset of every cluster), `cluster_ids`,
+        `sample_weight`, `suggestions`, `sorter_labels`, and `report`: for every dataset,
+        the number of clusters used per group and of those left out.
 
     """
     X, W, y, groups, suggestions, sorter_labels, report = [], [], [], [], [], [], {}
+    cluster_ids = []
     for entry in entries:
         keep = entry.trainable
         X.append(entry.X[keep])
         W.append(entry.W[keep])
         y.append(entry.labels[keep])
         groups.append(np.full(int(np.sum(keep)), entry.dataset_id))
+        cluster_ids.append(entry.cluster_ids[keep])
         suggestions.append(entry.suggestions[keep])
         sorter_labels.append(entry.sorter_labels[keep])
         labelled = np.isin(entry.labels, CLASSES)
@@ -278,6 +280,7 @@ def training_set(entries):
     if not entries:
         X, W = [np.zeros((0, N_FEATURES))], [np.zeros((0, N_CANONICAL_SAMPLES))]
         y = groups = suggestions = sorter_labels = [np.array([], dtype=str)]
+        cluster_ids = [np.array([], dtype=np.int64)]
     y = np.concatenate(y)
     suggestions = np.concatenate(suggestions)
     return Bunch(
@@ -285,6 +288,7 @@ def training_set(entries):
         W=np.vstack(W),
         y=y,
         groups=np.concatenate(groups),
+        cluster_ids=np.concatenate(cluster_ids),
         suggestions=suggestions,
         sorter_labels=np.concatenate(sorter_labels),
         sample_weight=training_weights(y, suggestions),
