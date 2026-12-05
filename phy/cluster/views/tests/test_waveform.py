@@ -17,9 +17,11 @@ from phy.gui.qt import QApplication, QEvent, QProgressDialog, QPushButton, Qt
 from phy.plot.tests import key_press, key_release, mouse_click, mouse_drag, mouse_move
 
 from ..waveform import (
+    WAVEFORM_ERROR_BANDS,
     WaveformSplitBox,
     WaveformView,
     _traces_enter_box,
+    waveform_error_bands,
     waveforms_pass_boxes,
 )
 from . import _stop_and_close
@@ -288,12 +290,9 @@ def test_waveform_view_type_shortcuts(qtbot, gui):
     _stop_and_close(qtbot, v)
 
 
-def test_waveform_view_mean_waveforms_std_band(qtbot, gui):
-    n_channels, n_samples = 3, 10
-    rng = np.random.default_rng(0)
-    raw = rng.normal(size=(5, n_samples, n_channels))
+def _band_view(qtbot, gui, raw, n_channels):
     mean = raw.mean(axis=0)[np.newaxis, ...]
-    std = raw.std(axis=0)[np.newaxis, ...]
+    bands = waveform_error_bands(raw)
 
     def get_waveforms(cluster_id):
         return Bunch(
@@ -305,7 +304,7 @@ def test_waveform_view_mean_waveforms_std_band(qtbot, gui):
     def get_mean_waveforms(cluster_id):
         return Bunch(
             data=mean,
-            std=std,
+            error_bands=bands,
             channel_ids=np.arange(n_channels),
             channel_positions=staggered_positions(n_channels),
             alpha=1.0,
@@ -318,34 +317,91 @@ def test_waveform_view_mean_waveforms_std_band(qtbot, gui):
     with qtbot.waitExposed(v.canvas):
         v.show()
     v.attach(gui)
+    return v, mean, bands
+
+
+def _band_edges_drawn(v, n_samples):
+    """Return the lower and upper edges of the first drawn band, in data units."""
+    y_ndc = v.error_band_visual._acc.pos[: 2 * n_samples + 2, 1]
+    M = v.data_bounds[3]
+    return y_ndc[1:-1:2] * M, y_ndc[2:-1:2] * M
+
+
+def test_waveform_error_bands_values():
+    rng = np.random.default_rng(1)
+    n = 7
+    raw = rng.normal(size=(n, 10, 3))
+    bands = waveform_error_bands(raw)
+    assert set(bands) == set(WAVEFORM_ERROR_BANDS) - {'none'}
+    for lower, upper in bands.values():
+        assert lower.shape == upper.shape == (1, 10, 3)
+        assert np.all(lower <= upper)
+
+    mean = raw.mean(axis=0)
+    sd = raw.std(axis=0, ddof=1)
+    sem = sd / np.sqrt(n)
+    # Two-sided 95% quantile of Student's t distribution with 6 degrees of freedom.
+    t = 2.4469118511
+    ac(bands['sd'][0][0], mean - sd)
+    ac(bands['sd'][1][0], mean + sd)
+    ac(bands['sem'][0][0], mean - sem)
+    ac(bands['sem'][1][0], mean + sem)
+    ac(bands['ci95'][0][0], mean - t * sem)
+    ac(bands['ci95'][1][0], mean + t * sem)
+    ac(bands['iqr'][0][0], np.percentile(raw, 25, axis=0))
+    ac(bands['iqr'][1][0], np.percentile(raw, 75, axis=0))
+    ac(bands['p5_p95'][0][0], np.percentile(raw, 5, axis=0))
+    ac(bands['p5_p95'][1][0], np.percentile(raw, 95, axis=0))
+    ac(bands['range'][0][0], raw.min(axis=0))
+    ac(bands['range'][1][0], raw.max(axis=0))
+
+
+def test_waveform_error_bands_few_waveforms():
+    assert waveform_error_bands(np.zeros((0, 10, 3))) == {}
+    # The spread of a single waveform around its mean is undefined: no SD, SEM or CI band.
+    one = np.arange(30.0).reshape((1, 10, 3))
+    bands = waveform_error_bands(one)
+    assert set(bands) == {'iqr', 'p5_p95', 'range'}
+    for lower, upper in bands.values():
+        ac(lower, one)
+        ac(upper, one)
+
+
+def test_waveform_view_mean_waveforms_error_band(qtbot, gui):
+    n_channels, n_samples = 3, 10
+    rng = np.random.default_rng(0)
+    raw = rng.normal(size=(5, n_samples, n_channels))
+    v, mean, bands = _band_view(qtbot, gui, raw, n_channels)
+    assert v.error_band == 'sd'
+    lower, upper = bands['sd']
+
     visuals = [b.visual for b in v.canvas.visuals]
     # The band is drawn first, behind the axes and the waveforms.
-    assert visuals.index(v.std_band_visual) < visuals.index(v.line_visual)
-    assert visuals.index(v.std_band_visual) < visuals.index(v.waveform_agg_visual)
+    assert visuals.index(v.error_band_visual) < visuals.index(v.line_visual)
+    assert visuals.index(v.error_band_visual) < visuals.index(v.waveform_agg_visual)
 
     # Individual waveforms have no band.
     v.on_select(cluster_ids=[0, 1])
-    assert v.std_band_visual._hidden
+    assert v.error_band_visual._hidden
     raw_bounds = list(v.data_bounds)
 
     v.toggle_mean_waveforms(True)
-    assert not v.std_band_visual._hidden
+    assert not v.error_band_visual._hidden
     # The mean waveforms keep the y axis of the raw waveforms.
     assert v.data_bounds == raw_bounds
     # When they set the y axis themselves, it fits the bands, not only the mean waveforms.
     v.data_bounds = None
     v.plot()
-    ac(v.data_bounds[3], np.abs(np.r_[(mean - std).ravel(), (mean + std).ravel()]).max())
+    ac(v.data_bounds[3], np.abs(np.r_[lower.ravel(), upper.ravel()]).max())
 
-    acc = v.std_band_visual._acc
+    acc = v.error_band_visual._acc
     n_vertices = 2 * n_samples + 2
     # One band per cluster and channel.
     assert acc.pos.shape == (2 * n_channels * n_vertices, 2)
     # Each band zigzags between the lower and the upper edge of its channel.
-    y_ndc = acc.pos[:n_vertices, 1]
-    M = v.data_bounds[3]
-    ac(y_ndc[1:-1:2] * M, mean[0, :, 0] - std[0, :, 0], atol=1e-6)
-    ac(y_ndc[2:-1:2] * M, mean[0, :, 0] + std[0, :, 0], atol=1e-6)
+    drawn_lower, drawn_upper = _band_edges_drawn(v, n_samples)
+    ac(drawn_lower, lower[0, :, 0], atol=1e-6)
+    ac(drawn_upper, upper[0, :, 0], atol=1e-6)
     # Its end vertices are repeated: the triangles joining two bands are degenerate.
     ac(acc.pos[0], acc.pos[1])
     ac(acc.pos[n_vertices - 1], acc.pos[n_vertices - 2])
@@ -355,13 +411,80 @@ def test_waveform_view_mean_waveforms_std_band(qtbot, gui):
     for i, bunch in enumerate(v._displayed_bunchs):
         colors = acc.color[i * n_channels * n_vertices : (i + 1) * n_channels * n_vertices]
         ac(colors[:, :3], np.tile(bunch.base_color[:3], (len(colors), 1)))
-        ac(colors[:, 3], v.std_band_alpha)
+        ac(colors[:, 3], v.error_band_alpha)
         assert bunch.base_color[3] == 1.0
-    assert v.std_band_alpha < 1.0
+    assert v.error_band_alpha < 1.0
+    assert 'error band: ±1 SD' in v.status
 
     # Back to individual waveforms: the band is hidden.
     v.toggle_mean_waveforms(False)
-    assert v.std_band_visual._hidden
+    assert v.error_band_visual._hidden
+    assert 'error band' not in v.status
+
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_change_error_band(qtbot, gui):
+    n_channels, n_samples = 3, 10
+    rng = np.random.default_rng(2)
+    raw = rng.normal(size=(20, n_samples, n_channels))
+    v, mean, bands = _band_view(qtbot, gui, raw, n_channels)
+    assert 'error_band' in v.state_attrs
+    v.on_select(cluster_ids=[0])
+    v.toggle_mean_waveforms(True)
+    bounds = list(v.data_bounds)
+    calls = []
+    v.waveforms['mean_waveforms'] = lambda cluster_id: calls.append(cluster_id)
+
+    for name in WAVEFORM_ERROR_BANDS:
+        v.error_band = name
+        # Changing the band neither reloads the waveforms nor changes the y axis.
+        assert v.data_bounds == bounds
+        if name == 'none':
+            assert v.error_band_visual._hidden
+            assert 'error band: none' in v.status
+            continue
+        assert not v.error_band_visual._hidden
+        lower, upper = _band_edges_drawn(v, n_samples)
+        ac(lower, bands[name][0][0, :, 0], atol=1e-6)
+        ac(upper, bands[name][1][0, :, 0], atol=1e-6)
+        assert f'error band: {WAVEFORM_ERROR_BANDS[name]}' in v.status
+    assert calls == []
+
+    # The actions cycle through the band types, in both directions.
+    names = list(WAVEFORM_ERROR_BANDS)
+    v.error_band = 'sd'
+    v.next_error_band()
+    assert v.error_band == names[names.index('sd') + 1]
+    v.previous_error_band()
+    v.previous_error_band()
+    assert v.error_band == names[names.index('sd') - 1]
+    v.error_band = names[-1]
+    v.next_error_band()
+    assert v.error_band == names[0]
+
+    # The menu actions select a band type.
+    v.actions.get('Show error band: min–max').trigger()
+    assert v.error_band == 'range'
+
+    # An unknown type, from a state saved by another phy version, is ignored.
+    v.error_band = 'unknown'
+    assert v.error_band == 'range'
+
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_missing_error_band_type(qtbot, gui):
+    # With a single waveform, there is no SD band to draw.
+    n_channels, n_samples = 2, 8
+    raw = np.random.default_rng(3).normal(size=(1, n_samples, n_channels))
+    v, mean, bands = _band_view(qtbot, gui, raw, n_channels)
+    v.on_select(cluster_ids=[0])
+    v.toggle_mean_waveforms(True)
+    assert v.error_band == 'sd'
+    assert v.error_band_visual._hidden
+    v.error_band = 'range'
+    assert not v.error_band_visual._hidden
 
     _stop_and_close(qtbot, v)
 

@@ -14,6 +14,7 @@ from timeit import default_timer
 import numpy as np
 from phylib.io.array import _flatten, _index_of
 from phylib.utils import Bunch, connect, emit, unconnect
+from scipy.stats import t as student_t
 
 from phy.cluster._utils import RotatingProperty
 from phy.gui.qt import QApplication, QProgressDialog, Qt, QTimer
@@ -35,6 +36,75 @@ from ._hover import _HoverEventFilter
 from .base import ManualClusteringView, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
+
+
+# -----------------------------------------------------------------------------
+# Error bands of the mean waveforms
+# -----------------------------------------------------------------------------
+
+# Error band types, in the order of the view's menu and of `next_error_band`, with their labels.
+WAVEFORM_ERROR_BANDS = {
+    'none': 'none',
+    'sd': '±1 SD',
+    'sem': '±1 SEM',
+    'ci95': '95% CI of the mean',
+    'iqr': '25th–75th percentile',
+    'p5_p95': '5th–95th percentile',
+    'range': 'min–max',
+}
+
+
+def waveform_error_bands(waveforms):
+    """Return the edges of every error band of the mean of some waveforms.
+
+    Parameters
+    ----------
+
+    waveforms : array
+        The `(n_spikes, n_samples, n_channels)` waveforms whose mean is displayed.
+
+    Returns
+    -------
+
+    bands : dict
+        Maps an error band type (a key of `WAVEFORM_ERROR_BANDS` other than `none`) to a pair
+        `(lower, upper)` of `(1, n_samples, n_channels)` arrays, computed independently at
+        every sample and channel over the `n_spikes` waveforms:
+
+        * `sd`: the mean ± the sample standard deviation (`ddof=1`),
+        * `sem`: the mean ± the standard error of the mean, `sd / sqrt(n_spikes)`,
+        * `ci95`: the mean ± `t * sem`, with `t` the 97.5th percentile of Student's t
+          distribution with `n_spikes - 1` degrees of freedom: a two-sided 95% confidence
+          interval of the mean,
+        * `iqr`: the 25th to the 75th percentile,
+        * `p5_p95`: the 5th to the 95th percentile,
+        * `range`: the minimum to the maximum.
+
+        Percentiles interpolate linearly between the waveforms (`numpy.percentile`). `sd`,
+        `sem` and `ci95` need at least two waveforms and are left out with fewer. There is no
+        band at all without waveforms.
+
+    """
+    waveforms = np.asarray(waveforms)
+    assert waveforms.ndim == 3
+    n = waveforms.shape[0]
+    bands = {}
+    if n == 0:
+        return bands
+    if n >= 2:
+        mean = waveforms.mean(axis=0)
+        sd = waveforms.std(axis=0, ddof=1)
+        sem = sd / np.sqrt(n)
+        half_ci = student_t.ppf(0.975, n - 1) * sem
+        for name, half_width in (('sd', sd), ('sem', sem), ('ci95', half_ci)):
+            bands[name] = (mean - half_width, mean + half_width)
+    for name, (q0, q1) in (('iqr', (25, 75)), ('p5_p95', (5, 95))):
+        bands[name] = tuple(np.percentile(waveforms, (q0, q1), axis=0))
+    bands['range'] = (waveforms.min(axis=0), waveforms.max(axis=0))
+    return {
+        name: (lower[np.newaxis, ...], upper[np.newaxis, ...])
+        for name, (lower, upper) in bands.items()
+    }
 
 
 # -----------------------------------------------------------------------------
@@ -306,9 +376,11 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         * `channel_positions` : a 2D array with the coordinates of the channels on the probe
         * `masks` : a 2D array `(n_spikes, n_channels)` with the waveforms masks
         * `alpha` : the alpha transparency channel
-        * `std` : optional, an array with the shape of `data`: a standard deviation drawn as
-          a band from `data - std` to `data + std` behind every waveform, in the waveform's
-          color with the opacity `std_band_alpha`. The controllers give it with the mean
+        * `error_bands` : optional, a dict mapping error band types to pairs
+          `(lower, upper)` of arrays with the shape of `data`, as returned by
+          `waveform_error_bands()`. The band of the current `error_band` type, if the dict
+          has it, is drawn from `lower` to `upper` behind every waveform, in the waveform's
+          color with the opacity `error_band_alpha`. The controllers give them with the mean
           waveforms.
 
         The keys of the dictionary are called **waveform types**. The `next_waveforms_type`
@@ -351,9 +423,11 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     split_preview_color = (1.0, 0.4, 0.1, 1.0)
     split_box_color = (1.0, 0.4, 0.1, 1.0)
     split_box_fill_color = (1.0, 0.4, 0.1, 0.12)
-    # Opacity of the standard deviation band behind the mean waveforms, which keeps the band
-    # fainter than the opaque mean line of the same color.
-    std_band_alpha = 0.3
+    # Opacity of the error band behind the mean waveforms, which keeps the band fainter than
+    # the opaque mean line of the same color.
+    error_band_alpha = 0.3
+    # Default error band type: a key of `WAVEFORM_ERROR_BANDS`.
+    default_error_band = 'sd'
     # Distance in pixels within which an edge of a box can be grabbed.
     split_box_grab_distance = 5
     # Smaller drags do not create a box.
@@ -389,6 +463,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         'next_waveforms_type': 'w',
         'previous_waveforms_type': 'shift+w',
         'toggle_mean_waveforms': 'm',
+        'next_error_band': 'e',
+        'previous_error_band': 'shift+e',
         # Box scaling.
         'widen': 'ctrl+right',
         'narrow': 'ctrl+left',
@@ -417,6 +493,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         **kwargs,
     ):
         self._overlap = False
+        self._error_band = self.default_error_band
         self.do_show_labels = True
         self.channel_ids = None
         self.filtered_tags = ()
@@ -458,6 +535,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             'overlap',
             'do_show_labels',
             'highlight_waveform_on_hover',
+            'error_band',
         )
         self.local_state_attrs += ('box_scaling', 'probe_scaling')
 
@@ -480,11 +558,11 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.text_visual = TextVisual()
         self.canvas.add_visual(self.text_visual)
 
-        # Standard deviation bands. Visuals are drawn in the order they are added, so the
-        # bands are behind the axes and the waveforms.
-        self.std_band_visual = PatchVisual(primitive_type='triangle_strip')
-        self.std_band_visual.hide()
-        self.canvas.add_visual(self.std_band_visual)
+        # Error bands. Visuals are drawn in the order they are added, so the bands are behind
+        # the axes and the waveforms.
+        self.error_band_visual = PatchVisual(primitive_type='triangle_strip')
+        self.error_band_visual.hide()
+        self.canvas.add_visual(self.error_band_visual)
 
         self.line_visual = LineVisual()
         self.canvas.add_visual(self.line_visual)
@@ -541,22 +619,24 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         else:
             return self.waveform_agg_visual
 
-    @staticmethod
-    def _std_band(bunch):
-        """Return the lower and upper edges of a bunch's standard deviation band, or None."""
-        std = bunch.get('std', None)
+    def _error_band_edges(self, bunch):
+        """Return the lower and upper edges of a bunch's current error band, or None."""
+        bands = bunch.get('error_bands', None)
         data = bunch.data
-        if std is None or data is None or not data.size:
+        if not bands or data is None or not data.size:
             return None
-        std = np.asarray(std)
-        assert std.shape == data.shape
-        return data - std, data + std
+        band = bands.get(self.error_band, None)
+        if band is None:
+            return None
+        lower, upper = (np.asarray(e) for e in band)
+        assert lower.shape == upper.shape == data.shape
+        return lower, upper
 
     def _get_data_bounds(self, bunchs):
-        # Standard deviation bands must fit in the boxes too.
+        # Error bands must fit in the boxes too.
         extents = []
         for b in bunchs:
-            band = self._std_band(b)
+            band = self._error_band_edges(b)
             extents.append(band if band is not None else (b.data, b.data))
         m = min(_min(lower) for lower, _ in extents)
         M = max(_max(upper) for _, upper in extents)
@@ -667,7 +747,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             return
 
         self._current_visual.reset_batch()
-        self.std_band_visual.reset_batch()
+        self.error_band_visual.reset_batch()
         self.line_visual.reset_batch()
         self.tick_visual.reset_batch()
         for bunch in bunchs:
@@ -675,11 +755,11 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.canvas.update_visual(self.tick_visual)
         self.canvas.update_visual(self.line_visual)
         self.canvas.update_visual(self._current_visual)
-        if self.std_band_visual._acc.items:
-            self.canvas.update_visual(self.std_band_visual)
-            self.std_band_visual.show()
+        if self.error_band_visual._acc.items:
+            self.canvas.update_visual(self.error_band_visual)
+            self.error_band_visual.show()
         else:
-            self.std_band_visual.hide()
+            self.error_band_visual.hide()
 
         self._plot_labels(self.channel_ids, len(self.cluster_ids), self._channel_labels)
 
@@ -759,7 +839,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             box_index=box_index,
             data_bounds=self.data_bounds,
         )
-        self._plot_std_band(bunch)
+        self._plot_error_band(bunch)
 
         # Waveform axes.
         # --------------
@@ -803,9 +883,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             box_index=box_index,
         )
 
-    def _plot_std_band(self, bunch):
-        """Add the standard deviation bands of a bunch, if it has any, to the band visual."""
-        band = self._std_band(bunch)
+    def _plot_error_band(self, bunch):
+        """Add the current error bands of a bunch, if it has any, to the band visual."""
+        band = self._error_band_edges(bunch)
         if band is None:
             return
         n_traces, n_samples, n_channels = bunch.data.shape
@@ -830,8 +910,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         pos = np.c_[np.tile(x, n_bands), y.ravel()]
         box_index = _index_of(bunch.channel_ids, self.channel_ids)
         box_index = np.repeat(np.tile(box_index, n_traces), n_vertices)
-        color = tuple(bunch.base_color[:3]) + (self.std_band_alpha,)
-        self.std_band_visual.add_batch_data(
+        color = tuple(bunch.base_color[:3]) + (self.error_band_alpha,)
+        self.error_band_visual.add_batch_data(
             pos=Range(self.data_bounds, NDC).apply(pos),
             color=color,
             box_index=box_index,
@@ -914,6 +994,27 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.actions.add(self.next_waveforms_type)
         self.actions.add(self.previous_waveforms_type)
         self.actions.add(self.toggle_mean_waveforms, checkable=True)
+
+        # Error band actions.
+        def _make_error_band_action(name):
+            def callback():
+                self.error_band = name
+
+            return callback
+
+        for name, label in WAVEFORM_ERROR_BANDS.items():
+            self.actions.add(
+                _make_error_band_action(name),
+                show_shortcut=False,
+                name=f'Show error band: {label}',
+                alias=f'error_band_{name}',
+                docstring=f'Draw the {label} error band behind the mean waveforms.'
+                if name != 'none'
+                else 'Draw no error band behind the mean waveforms.',
+                view_submenu='Error band of the mean waveforms',
+            )
+        self.actions.add(self.next_error_band)
+        self.actions.add(self.previous_error_band)
         self.actions.add(
             self.toggle_highlight_waveform_on_hover,
             checkable=True,
@@ -955,6 +1056,10 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     @property
     def status(self):
         parts = [self.waveforms_type]
+        if self._displayed_bunchs and any(
+            b.get('error_bands', None) for b in self._displayed_bunchs
+        ):
+            parts.append(f'error band: {WAVEFORM_ERROR_BANDS[self.error_band]}')
         if self.split_boxes and self._split_boxes_visible():
             n_boxes = len(self.split_boxes)
             n_pass, n_shown = self._preview_counts
@@ -970,6 +1075,43 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             spike_id, cluster_id = hovered
             parts.append(f'spike {spike_id:,} (cluster {cluster_id})')
         return ' · '.join(parts)
+
+    # Error band
+    # -------------------------------------------------------------------------
+
+    @property
+    def error_band(self):
+        """Type of the error band drawn behind the mean waveforms, a key of
+        `WAVEFORM_ERROR_BANDS`."""
+        return self._error_band
+
+    @error_band.setter
+    def error_band(self, value):
+        if value not in WAVEFORM_ERROR_BANDS:
+            # A state saved by another version of phy may hold an unknown type.
+            logger.warning(
+                'Unknown waveform error band %r, use one of %s.',
+                value,
+                ', '.join(WAVEFORM_ERROR_BANDS),
+            )
+            return
+        self._error_band = value
+        logger.debug('Set the waveform error band to %s.', value)
+        # Redraw the displayed waveforms with the band they already hold: the y axis is kept.
+        if self._displayed_bunchs:
+            self._render_bunchs()
+
+    def _neighbor_error_band(self, step):
+        names = list(WAVEFORM_ERROR_BANDS)
+        self.error_band = names[(names.index(self.error_band) + step) % len(names)]
+
+    def next_error_band(self):
+        """Switch to the next type of error band behind the mean waveforms."""
+        self._neighbor_error_band(+1)
+
+    def previous_error_band(self):
+        """Switch to the previous type of error band behind the mean waveforms."""
+        self._neighbor_error_band(-1)
 
     # Overlap
     # -------------------------------------------------------------------------
