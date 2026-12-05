@@ -478,6 +478,31 @@ def test_controller_with_column_of_the_same_name(qtbot, trained, tempdir):
         assert supervisor.get_label_suggestion(2) is None
 
 
+def test_controller_with_metric_of_the_same_name(qtbot, trained, tempdir, caplog):
+    # A plugin's metric keeps its column.
+    class Controller(TemplateController):
+        def _set_cluster_metrics(self):
+            super()._set_cluster_metrics()
+            self.cluster_metrics[CONFIDENCE_COLUMN] = lambda cluster_id: 7
+
+    with caplog.at_level(logging.WARNING, logger='phy.apps.base'):
+        controller = Controller(
+            config_dir=tempdir / 'config',
+            clear_cache=True,
+            clear_state=True,
+            enable_threading=False,
+            **get_template_params(trained),
+        )
+    try:
+        assert f'there is already a column named `{CONFIDENCE_COLUMN}`' in caplog.text
+        assert controller.unit_classifier is None
+        assert SUGGESTION_COLUMN not in controller.cluster_metrics
+        assert controller.cluster_metrics[CONFIDENCE_COLUMN](0) == 7
+        assert controller.supervisor.label_suggestions is None
+    finally:
+        controller.close()
+
+
 def test_controller_with_unreadable_model(qtbot, trained, tempdir, monkeypatch, caplog):
     def fail(*args, **kwargs):
         raise RuntimeError('broken model')
