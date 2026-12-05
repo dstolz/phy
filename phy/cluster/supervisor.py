@@ -1088,7 +1088,9 @@ class Supervisor:
             # NOTE: update the cluster meta of new clusters, depending on the values of the
             # ancestor clusters. In case of a conflict between the values of the old clusters,
             # the largest cluster wins and its value is set to its descendants.
-            if up.added:
+            # Undoing an action restores clusters that already have their own metadata: they
+            # must not inherit from the clusters that the undo removes.
+            if up.added and up.history != 'undo':
                 self.cluster_meta.set_from_descendants(
                     up.descendants, largest_old_cluster=up.largest_old_cluster
                 )

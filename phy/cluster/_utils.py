@@ -134,6 +134,9 @@ class ClusterMeta:
     def _reset_data(self):
         self._data = {}
         self._data_base = {}
+        # Values that new clusters inherited from their parents: `(cluster, field, value)`.
+        # They are set outside the undo stack, so undo() has to restore them explicitly.
+        self._inherited = []
         # The stack contains (clusters, field, value, update_info, undo_state)
         # tuples.
         self._undo_stack = History((None, None, None, None, None))
@@ -264,6 +267,7 @@ class ClusterMeta:
             for new in new_clusters:
                 if self.get(field, new) == default:
                     self.set(field, new, new_value, add_to_stack=False)
+                    self._inherited.append((new, field, new_value))
 
     def undo(self):
         """Undo the last metadata change.
@@ -278,6 +282,10 @@ class ClusterMeta:
         if args is None:
             return
         self._data = deepcopy(self._data_base)
+        # A cluster id is never reused, so an inherited value holds for the whole session. It
+        # precedes every change recorded on that cluster, which the stack then replays.
+        for cluster, field, value in self._inherited:
+            self._data.setdefault(cluster, {})[field] = value
         for clusters, field, value, up, undo_state in self._undo_stack:
             if clusters is not None:
                 self.set(field, clusters, value, add_to_stack=False)

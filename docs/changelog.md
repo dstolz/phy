@@ -213,6 +213,13 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- A cluster made by a merge or a split keeps the group and labels it inherited
+  from its parents when a later label change is undone. Undo used to rebuild the
+  labels without the inherited values, so the new cluster silently became
+  unsorted and was saved that way.
+- Undoing a merge or a split no longer gives the restored clusters the group or
+  labels of the cluster that the undo removes. Undoing the merge of a `good` and
+  an unsorted cluster used to leave both marked `good`.
 - `Control+Alt+Space` resets the wizard to the first cluster, as the shortcut
   reference has long said; no action had that shortcut.
 - Cluster View and Similarity View scroll to keep the selected row in view

@@ -3848,3 +3848,42 @@ def test_never_settling_selection_observer_blocks_curation(supervisor):
     finally:
         unconnect(selected)
         view.debouncer.flush()
+
+
+def test_supervisor_inherited_group_survives_later_label_undo(supervisor):
+    # A merged cluster inherits its parents' group outside the undo stack. Undoing a later,
+    # unrelated label change must not drop the inherited group.
+    _select(supervisor, [1, 11])  # both good
+    up = supervisor.merge()
+    supervisor.block()
+    merged = up.added[0]
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+    supervisor.label('group', 'mua', cluster_ids=[30])
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 30) == 'mua'
+
+    supervisor.undo()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 30) is None
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+    supervisor.redo()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 30) == 'mua'
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+
+def test_supervisor_merge_undo_does_not_label_unlabeled_parent(supervisor):
+    # Undoing a merge restores the parents. An unlabeled parent must stay unlabeled rather
+    # than inherit the group that the merged cluster took from the other parent.
+    _select(supervisor, [1, 30])  # good, unlabeled
+    up = supervisor.merge()
+    supervisor.block()
+    merged = up.added[0]
+    assert supervisor.cluster_meta.get('group', merged) == 'good'
+
+    supervisor.undo()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', 1) == 'good'
+    assert supervisor.cluster_meta.get('group', 30) is None
