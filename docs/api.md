@@ -10338,6 +10338,33 @@ When this component is attached to a GUI, the following events are emitted:
 
 ---
 
+#### Supervisor.accept_suggestion
+
+
+**`Supervisor.accept_suggestion(self, cluster_ids=None, callback=None)`**
+
+Give the selected clusters the group that the unit classifier suggests.
+
+Clusters without a suggestion are left as they are. The change is one undo step.
+
+---
+
+#### Supervisor.accept_suggestions_above
+
+
+**`Supervisor.accept_suggestions_above(self, threshold, callback=None)`**
+
+Give every unsorted cluster shown in the cluster view the group that the unit
+classifier suggests, if the confidence of the suggestion is at least `threshold`
+(between 0 and 1).
+
+Clusters that already have a group are never changed. The accepted group is also
+recorded in the `bulk_accepted` label: a cluster whose `bulk_accepted` equals its
+`group` has not been verified by a person, and is not used to train the classifier.
+The change is one undo step.
+
+---
+
 #### Supervisor.add_to_merge
 
 
@@ -10409,6 +10436,16 @@ Select the first cluster in the cluster view.
 **`Supervisor.get_cluster_info(self, cluster_id, exclude=())`**
 
 Return the data associated to a given cluster.
+
+---
+
+#### Supervisor.get_label_suggestion
+
+
+**`Supervisor.get_label_suggestion(self, cluster_id)`**
+
+Return the `(group, confidence)` that the unit classifier suggests for a cluster,
+or None.
 
 ---
 
@@ -10537,6 +10574,16 @@ Cancel the current workspace and review the previous pending proposition.
 **`Supervisor.redo(self)`**
 
 Undo the last undone action.
+
+---
+
+#### Supervisor.refresh_cluster_metrics
+
+
+**`Supervisor.refresh_cluster_metrics(self, cluster_ids, names)`**
+
+Show the current value of some computed columns for some clusters, after these
+values changed. Other columns and clusters are left as they are.
 
 ---
 

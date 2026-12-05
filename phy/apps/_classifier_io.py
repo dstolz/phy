@@ -324,8 +324,8 @@ def write_settings(store, backend=None, feature_groups=None):
         unknown = set(feature_groups) - set(FEATURE_GROUPS)
         if unknown or not feature_groups:
             raise ValueError(
-                f'Unknown feature groups {sorted(unknown)}: use some of '
-                f'{", ".join(FEATURE_GROUPS)}.'
+                f'The feature groups must be some of {", ".join(FEATURE_GROUPS)}'
+                + (f' (unknown: {", ".join(sorted(unknown))}).' if unknown else '.')
             )
         settings['feature_groups'] = [g for g in FEATURE_GROUPS if g in feature_groups]
     Path(store).mkdir(parents=True, exist_ok=True)

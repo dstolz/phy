@@ -1551,6 +1551,10 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
+classifier = [
+    { name = "scikit-learn", version = "1.7.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11' or extra == 'extra-3-phy-kwik'" },
+    { name = "scikit-learn", version = "1.9.1", source = { registry = "https://pypi.org/simple" }, marker = "(python_full_version >= '3.11' and extra != 'extra-3-phy-kwik') or (extra == 'extra-3-phy-kwik' and extra == 'group-3-phy-dev')" },
+]
 dev = [
     { name = "coverage" },
     { name = "coveralls" },
@@ -1621,6 +1625,7 @@ requires-dist = [
     { name = "requests" },
     { name = "responses" },
     { name = "ruff", marker = "extra == 'dev'" },
+    { name = "scikit-learn", marker = "extra == 'classifier'", specifier = ">=1.7" },
     { name = "scikit-learn", marker = "extra == 'recluster'", specifier = ">=1.7" },
     { name = "scipy" },
     { name = "setuptools", marker = "extra == 'kwik'", specifier = "<81" },
@@ -1628,7 +1633,7 @@ requires-dist = [
     { name = "tqdm" },
     { name = "traitlets" },
 ]
-provides-extras = ["recluster", "kwik", "dev"]
+provides-extras = ["recluster", "classifier", "kwik", "dev"]
 
 [package.metadata.requires-dev]
 dev = [

@@ -7,11 +7,13 @@ import sys
 import threading
 
 import numpy as np
+from click.testing import CliRunner
 from phylib.io.model import get_template_params
 from phylib.io.tests.conftest import _make_dataset
 from phylib.utils._misc import read_tsv, write_tsv
 from pytest import fixture, importorskip, raises
 
+from phy.apps import phycli
 from phy.cluster._unit_classifier import CLASSES, CORRECTION_WEIGHT
 from phy.cluster.supervisor import BULK_ACCEPTED_FIELD
 
@@ -335,6 +337,59 @@ def test_classifier_benchmark_needs_two_datasets(tempdir):
     assert 'at least two datasets' in str(e.value)
 
 
+def test_cli(tempdir, monkeypatch):
+    store = store_dir(tempdir / 'config')
+    monkeypatch.setattr(classifier_module, 'store_dir', lambda config_dir=None: store)
+    first = _dataset(tempdir, 'first')
+    second = _dataset(tempdir, 'second', shift=1)
+    before = _snapshot(first.parent)
+
+    def run(*args, exit_code=0):
+        result = CliRunner().invoke(phycli, [str(arg) for arg in args])
+        assert result.exit_code == exit_code, result.output
+        return result.output
+
+    assert 'Model: none' in run('classifier-status')
+    output = run('classifier-benchmark', exit_code=1)
+    assert 'Error: ' in output
+
+    output = run('classifier-train', first, second, '--feature-groups', 'shape, scalar')
+    assert 'Training data: 92 clusters from 2 datasets' in output
+    assert 'features: shape, scalar' in output
+    assert _snapshot(first.parent) == before
+    assert model_status(store) is None
+
+    # The settings are kept when the model is trained again.
+    output = run('classifier-train', '--backend', 'logreg')
+    assert '(logreg; features: shape, scalar;' in output
+    output = run('classifier-status')
+    assert 'Settings: logreg; features: shape, scalar.' in output
+    assert 'Model status: up to date.' in output
+
+    report_path = tempdir / 'report.json'
+    output = run('classifier-benchmark', '--output', report_path)
+    assert '92 labelled clusters from 2 datasets' in output
+    assert json.loads(report_path.read_text())['n_datasets'] == 2
+
+    # Invalid settings change nothing.
+    output = run('classifier-train', '--feature-groups', 'shape,unknown', exit_code=1)
+    assert 'unknown: unknown' in output
+    run('classifier-train', '--backend', 'cnn', exit_code=2)
+    run('classifier-train', tempdir / 'missing' / 'params.py', exit_code=2)
+    assert 'Settings: logreg; features: shape, scalar.' in run('classifier-status')
+
+
+def test_cli_without_sklearn(tempdir, monkeypatch):
+    store = store_dir(tempdir / 'config')
+    monkeypatch.setattr(classifier_module, 'store_dir', lambda config_dir=None: store)
+    monkeypatch.setitem(sys.modules, 'sklearn', None)
+    result = CliRunner().invoke(phycli, ['classifier-train'])
+    assert result.exit_code == 1
+    assert 'phy[classifier]' in result.output
+    result = CliRunner().invoke(phycli, ['classifier-status'])
+    assert result.exit_code == 0, result.output
+
+
 # ------------------------------------------------------------------------------
 # When the classifier is not used
 # ------------------------------------------------------------------------------
@@ -538,6 +593,18 @@ def test_controller_bulk_accept_and_save(qtbot, trained, tempdir):
             assert meta.get('group', cluster_id) == group
             assert meta.get(BULK_ACCEPTED_FIELD, cluster_id) == expected.get(cluster_id)
         assert BULK_ACCEPTED_FIELD in supervisor.columns
+
+        # The filters given in the documentation.
+        cluster_view = supervisor.cluster_view
+        cluster_view.filter(f'group != None && {BULK_ACCEPTED_FIELD} == group')
+        assert sorted(cluster_view.get_ids()) == sorted(expected)
+        cluster_view.filter(f"group == None && {SUGGESTION_COLUMN} == 'mua'")
+        assert sorted(cluster_view.get_ids()) == [
+            c for c in unsorted if c not in expected and suggestions[c][0] == 'mua'
+        ]
+        cluster_view.filter(f'{CONFIDENCE_COLUMN} >= {threshold}')
+        assert set(expected) <= set(cluster_view.get_ids())
+        cluster_view.filter('')
 
         # One undo step.
         supervisor.undo()

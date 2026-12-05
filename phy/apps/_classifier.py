@@ -477,6 +477,8 @@ def load_unit_classifier_session(model, config_dir=None, cache_dir=None, synchro
     except ImportError as e:
         return None, str(e)
     if classifier is None:
+        if has_unit_classifier(config_dir):
+            reason += '; run `phy classifier-train` to train the model again'
         return None, reason
     taken = {SUGGESTION_COLUMN, CONFIDENCE_COLUMN} & set(getattr(model, 'metadata', {}))
     if taken:

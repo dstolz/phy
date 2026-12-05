@@ -46,6 +46,15 @@ the regression coverage and verification listed in the architecture record and
 proposition specification. Historical implementation sequences and delegation
 assignments describe the original work, not requirements to restart it.
 
+## Unit classifier
+
+The [unit classifier specification](unit-classifier.md) records the first-pass
+`good` / `mua` / `noise` suggestions for Template GUI datasets: features, model,
+training-data store, curation-session integration, and the data-fidelity rules
+with their regression tests. It is implemented on the unreleased phy 2.2 branch.
+Its accuracy has not been measured on real recordings; section 8 lists the
+decisions that `phy classifier-benchmark` on curated datasets settles.
+
 ## Amplitude-threshold splitting
 
 The [amplitude-threshold splitting implementation plan](amplitude-threshold-splitting.md)

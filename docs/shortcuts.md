@@ -13,6 +13,7 @@ Clustering
 -------------
 
 Keyboard shortcuts
+- accept_suggestion                        alt+a
 - clear_filter                             esc
 - first                                    home
 - label                                    l
@@ -49,6 +50,7 @@ Keyboard shortcuts
 - unselect_similar                         backspace
 
 Snippets
+- accept_suggestions_above                 :a
 - filter                                   :f
 - label                                    :l
 - merge                                    :g

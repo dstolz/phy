@@ -19,6 +19,22 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- Optional unit classifier for the Template GUI (`phy[classifier]`, scikit-learn).
+  `phy classifier-train` learns from curated datasets to suggest a `good`, `mua`
+  or `noise` group for every cluster, from the template shape on the peak
+  channel, the spatial footprint, the mean raw waveform when raw data are
+  available, and amplitude and firing statistics. The Cluster View shows the
+  suggestion and its confidence in the `pred` and `pred_conf` columns. A group
+  changes only when you accept a suggestion: for the selected clusters
+  (`alt+a`), or for every unsorted cluster above a confidence (`:a 0.95`), in
+  which case the `bulk_accepted` label marks the group as unverified until you
+  confirm or change it. Saving adds the dataset to the training data and trains
+  the model again; corrected suggestions count double, unverified bulk
+  acceptances are not used. `phy classifier-benchmark` measures the classifier
+  on datasets held out from training, against the sorter's `KSLabel`, and
+  `phy classifier-status` describes the training data and the model. Without a
+  trained model nothing changes. See
+  [First-pass group suggestions](clustering.md#first-pass-group-suggestions).
 - A second toolbar row holds the curation commands: Merge mode, Merge, Split,
   the Good, MUA, Noise and Unsorted groups, Label, Undo, Redo and Save. A group
   button moves the Cluster View selection; its arrow moves the Similarity View

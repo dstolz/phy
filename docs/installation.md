@@ -262,6 +262,28 @@ phy template-gui /path/to/output/params.py
 [Preparing a dataset](dataset.md) if phy cannot load the output, or
 [Quickstart](quickstart.md) for a guided first session.
 
+## Unit classifier support
+
+The [unit classifier](clustering.md#first-pass-group-suggestions), which suggests a group for
+every cluster, needs scikit-learn. It is not in a stable release yet. In a source checkout,
+install the `classifier` extra together with the development dependencies:
+
+```bash
+uv sync --dev --extra classifier
+```
+
+and reinstall the phylib source override afterwards if you use one. Once released, the extra
+installs with phy:
+
+```bash
+uv tool install --python 3.12 "phy[classifier]"
+```
+
+Without scikit-learn, phy works as before and the classifier commands say what to install. The
+model file is tied to the scikit-learn version that trained it. After an upgrade of
+scikit-learn, phy logs that the model is not used; run `phy classifier-train` without argument
+to train it again from the training data.
+
 ## Legacy Kwik support
 
 The Template GUI is the recommended workflow for current template-based sorters.

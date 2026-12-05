@@ -57,6 +57,9 @@ recluster = [
     "isosplit==0.1.4",
     "scikit-learn>=1.7",
 ]
+classifier = [
+    "scikit-learn>=1.7",
+]
 kwik = [
     "klusta",
     "klustakwik2",
