@@ -12,6 +12,19 @@ def _stop_and_close(qtbot, v):
     v.close()
 
 
+def _reference_rows(gui, scope):
+    """Rows `(action, shortcut, command, description)` of one actions group, such as a view,
+    in the GUI's reference of shortcuts and commands."""
+    reference = gui.show_shortcuts_and_commands()
+    entries = reference.entries
+    rows = [
+        tuple(entries.item(row, column).text() for column in range(entries.columnCount()))
+        for row in range(entries.rowCount())
+    ]
+    reference.close()
+    return [row[1:] for row in rows if row[0] == scope]
+
+
 def _point_to_window(v, point):
     """Pixel position of a data point of a view whose canvas shows `v.data_bounds`, through
     pan and zoom."""

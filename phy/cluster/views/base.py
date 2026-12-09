@@ -806,6 +806,18 @@ class SplitSelectionMixin:
         if self.gui is not None:
             emit('split_selection_activated', self)
 
+    def _add_lasso_gestures(self):
+        """List the lasso gestures of the canvas (`Lasso.on_mouse_click`) in the GUI's
+        reference of shortcuts and commands."""
+        self.actions.add_mouse_gesture(
+            'add_lasso_point',
+            'ctrl+left click',
+            'Add a point to the lasso, a polygon around the spikes that the split action '
+            '(K by default) splits off. In a view with subplots, the lasso stays in the '
+            'subplot of its first point.',
+        )
+        self.actions.add_mouse_gesture('clear_lasso', 'ctrl+right click', 'Clear the lasso.')
+
     def attach(self, gui):
         super().attach(gui)
 
@@ -866,6 +878,7 @@ class LassoMixin(SplitSelectionMixin):
 
     def attach(self, gui):
         super().attach(gui)
+        self._add_lasso_gestures()
         connect(self.on_request_split)
 
         @connect(event='close_view', sender=self)

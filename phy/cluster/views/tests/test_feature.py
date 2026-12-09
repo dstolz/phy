@@ -14,7 +14,7 @@ from phy.plot.tests import mouse_click
 
 from ..feature import FeatureView, _get_default_grid
 from ..scatter import ScatterView
-from . import _stop_and_close
+from . import _reference_rows, _stop_and_close
 
 # ------------------------------------------------------------------------------
 # Test feature view
@@ -122,6 +122,22 @@ def test_feature_lasso_clears_other_builtin_split_selection(qtbot, gui):
     emit('lasso_updated', feature.canvas, feature.canvas.lasso.polygon)
     assert scatter.canvas.lasso.count == 0
     assert feature.canvas.lasso.count == 1
+
+    _stop_and_close(qtbot, feature)
+    _stop_and_close(qtbot, scatter)
+
+
+def test_lasso_gestures_in_shortcut_reference(qtbot, gui):
+    feature = FeatureView(features=lambda *args, **kwargs: None)
+    scatter = ScatterView(coords=lambda *args, **kwargs: None)
+    feature.attach(gui)
+    scatter.attach(gui)
+
+    for v in (feature, scatter):
+        rows = {row[0]: row for row in _reference_rows(gui, v.name)}
+        assert rows['Add lasso point'][:3] == ('Add lasso point', 'ctrl+left click', '-')
+        assert 'split action' in rows['Add lasso point'][3]
+        assert rows['Clear lasso'][1:] == ('ctrl+right click', '-', 'Clear the lasso.')
 
     _stop_and_close(qtbot, feature)
     _stop_and_close(qtbot, scatter)

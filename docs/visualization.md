@@ -152,6 +152,11 @@ Interactivity in all graphical views:
 * **Increase or decrease marker scaling**: alt+wheel (only in some views).
     * Scatter plots: change the marker size
 
+**Help > Show shortcuts and commands** (`H`) lists the mouse gestures of the
+splitting views next to the keyboard shortcuts: the lasso (Feature, Amplitude
+and spike attribute views), the Amplitude View's time selection and split
+threshold, and the Waveform View's split boxes. Search for `click` or `drag`.
+
 
 ### Cluster scatter view
 
@@ -163,11 +168,12 @@ This view shows all clusters in a scatter plot. The x axis, y axis, marker size,
 
 You can select a cluster by clicking on it, and add a cluster to the selection by shift+clicking on it. You can change the color scheme mapping with `shift+wheel`. You can select multiple clusters by drawing a lasso with ctrl+click.
 
-**View > Toggle waveform on hover** shows the waveform of the cluster under the
-mouse cursor in a popup next to it: its templates in the Template GUI (fainter
-for the less important templates of a merged cluster), or else its mean
-waveform. The channels are laid out following the probe geometry. The popup is
-off by default, and the choice is remembered across sessions.
+Rest the mouse cursor on a cluster to see its waveform in a popup next to it:
+its templates in the Template GUI (fainter for the less important templates of
+a merged cluster), or else its mean waveform. The channels are laid out
+following the probe geometry. The popup is on by default; **Toggle waveform on
+hover** in the view menu turns it off, and the choice is remembered across
+sessions.
 
 ![screenshot_2020-01-22-13-44-40](https://user-images.githubusercontent.com/1942359/73083549-aeca5400-3ecb-11ea-93de-0351731a727d.png)
 
@@ -249,9 +255,9 @@ used when no choice has been saved.
 **View > Toggle highlight waveform on hover** draws the individual waveform
 under the mouse cursor in white over the others, and the view's status bar
 shows its spike and cluster. A waveform is under the cursor when it passes
-within a few pixels of it; among several, the one nearest to the cursor at the
-cursor's time is chosen. The highlight is off by default, and the choice is
-remembered across sessions.
+within a few pixels of it, on any channel; among several, the one nearest to the
+cursor at the cursor's time is chosen. The highlight is off by default, and the
+choice is remembered across sessions.
 
 #### Splitting with waveform boxes
 
@@ -262,6 +268,13 @@ discriminator:
 * **Alt+left-drag** on a channel draws a box on that channel. Draw as many
   boxes as you need, on one or several channels.
 * **Alt+left-drag** inside a box moves it; on an edge or a corner, it resizes it.
+
+When the waveforms are scaled up (`Control+wheel`), the plots of neighboring
+channels overlap, and a box may be drawn over the waveforms of several channels.
+It then applies to the channel with the most displayed waveforms passing through
+it, or else to the channel whose zero line is nearest, and it changes channel
+when you move it onto the waveforms of another one. The waveforms that turn
+orange show which spikes the box selects.
 * **Alt+right-click** on a box deletes it. **View > Clear waveform split boxes**
   deletes them all.
 

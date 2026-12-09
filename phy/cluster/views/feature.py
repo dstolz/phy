@@ -398,6 +398,7 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
         )
         self.actions.add(self.clear_channels)
         self.actions.separator()
+        self._add_lasso_gestures()
 
     def toggle_automatic_channel_selection(self, checked):
         """Toggle the automatic selection of channels when the cluster selection changes."""

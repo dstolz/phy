@@ -33,6 +33,7 @@ from .qt import (
     Qt,
     QTableWidget,
     QTableWidgetItem,
+    QTimer,
     QToolBar,
     QVBoxLayout,
     QWidget,
@@ -45,6 +46,9 @@ from .qt import screenshot as make_screenshot
 from .state import GUIState, _get_default_state_path, _gui_state_path
 
 logger = logging.getLogger(__name__)
+
+# How long a restored dock layout waits for the window to get the size it was saved at, in ms.
+_DOCK_STATE_SETTLE_MS = 2000
 
 
 # -----------------------------------------------------------------------------
@@ -524,6 +528,15 @@ def _get_dock_position(position):
     }[position or 'right']
 
 
+def _saved_window_size(gs):
+    """Return the window size of a saved geometry state, or None if a phy that did not record
+    it saved the state."""
+    size = gs.get('size', None)
+    if not size or len(size) != 2:
+        return None
+    return int(size[0]), int(size[1])
+
+
 def _prompt_save():  # pragma: no cover
     """Show a prompt asking the user whether he wants to save or not.
 
@@ -617,6 +630,14 @@ class GUI(QMainWindow):
         super().__init__()
         self.setDockOptions(QMainWindow.AllowTabbedDocks | QMainWindow.AllowNestedDocks)
         self.setAnimated(False)
+
+        # A restored dock layout waiting for the window to get its restored size (see
+        # `restore_geometry_state()`), and the timer that stops the wait.
+        self._pending_dock_state = None
+        self._dock_state_timer = QTimer(self)
+        self._dock_state_timer.setSingleShot(True)
+        self._dock_state_timer.setInterval(_DOCK_STATE_SETTLE_MS)
+        self._dock_state_timer.timeout.connect(self._settle_dock_state)
 
         logger.debug('Creating GUI.')
 
@@ -809,6 +830,19 @@ class GUI(QMainWindow):
         """Show the window."""
         super().show()
         emit('show', self)
+
+    def resizeEvent(self, e):
+        """Qt slot when the window is resized."""
+        super().resizeEvent(e)
+        gs = self._pending_dock_state
+        if gs is None:
+            return
+        # The dock layout already has the new size. Fit the docks into it from their saved
+        # sizes, not from the sizes that the previous window size squeezed them into.
+        self._restore_dock_state(gs)
+        # The event may carry a size older than the window's (the layout uses the window's).
+        if _saved_window_size(gs) == (self.width(), self.height()):
+            self._settle_dock_state()
 
     # Views
     # -------------------------------------------------------------------------
@@ -1052,6 +1086,8 @@ class GUI(QMainWindow):
             'geometry': self.saveGeometry(),
             'state': self.saveState(),
             'toolbars': [toolbar.objectName() for toolbar in self._toolbars],
+            # The dock sizes in the state are those of a window of this size.
+            'size': [self.width(), self.height()],
         }
 
     def restore_geometry_state(self, gs):
@@ -1059,7 +1095,9 @@ class GUI(QMainWindow):
 
         The GUI widgets need to be recreated first.
 
-        This function can be called in `on_show()`.
+        This function can be called in `on_show()`. A window restored maximized or full screen
+        gets its size from the window system after this function returns: until the window has
+        the size it was saved at, every resize restores the dock sizes again.
 
         """
         if not gs:
@@ -1067,10 +1105,29 @@ class GUI(QMainWindow):
         if gs.get('geometry', None):
             self.restoreGeometry(gs['geometry'])
         if gs.get('state', None):
-            self.restoreState(gs['state'])
-            # Qt appends a toolbar that the state does not know to an existing row. A toolbar
-            # added since the state was saved goes back to a row of its own.
-            saved = gs.get('toolbars', ())
-            for toolbar in self._toolbars[1:]:
-                if toolbar.objectName() not in saved:
-                    self.insertToolBarBreak(toolbar)
+            self._restore_dock_state(gs)
+            # `restoreState()` fits the saved dock sizes into the window as it is now. When the
+            # window gets its restored size later, Qt shares the difference out among the
+            # docks, some of them already squeezed to their minimum size, and the docks come
+            # back with other sizes than those saved.
+            size = _saved_window_size(gs)
+            if size is None or size != (self.width(), self.height()):
+                self._pending_dock_state = gs
+                self._dock_state_timer.start()
+            else:
+                self._settle_dock_state()
+
+    def _restore_dock_state(self, gs):
+        """Restore the docks and toolbars of a saved geometry state."""
+        self.restoreState(gs['state'])
+        # Qt appends a toolbar that the state does not know to an existing row. A toolbar
+        # added since the state was saved goes back to a row of its own.
+        saved = gs.get('toolbars', ())
+        for toolbar in self._toolbars[1:]:
+            if toolbar.objectName() not in saved:
+                self.insertToolBarBreak(toolbar)
+
+    def _settle_dock_state(self):
+        """Keep the dock sizes when the window is resized, instead of restoring them."""
+        self._pending_dock_state = None
+        self._dock_state_timer.stop()

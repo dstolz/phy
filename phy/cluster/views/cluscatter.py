@@ -30,9 +30,9 @@ class ClusterScatterView(
 ):
     """This view shows all clusters in a customizable scatter plot.
 
-    With `toggle_waveform_on_hover` checked in the view menu, a popup shows the waveform of the
-    cluster under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a cluster
-    id to its waveform (see `HoverWaveformMixin`).
+    A popup shows the waveform of the cluster under the mouse cursor. It is on by default, and
+    `toggle_waveform_on_hover` in the view menu turns it off. The GUI sets `hover_waveform`, a
+    function mapping a cluster id to its waveform (see `HoverWaveformMixin`).
 
     Constructor
     -----------
@@ -62,6 +62,9 @@ class ClusterScatterView(
     x_axis_log_scale = False
     y_axis_log_scale = False
     size_log_scale = False
+
+    # A cluster's template is cheap to load, so its popup is on until the user turns it off.
+    show_waveform_on_hover = True
 
     default_shortcuts = {
         'change_marker_size': 'alt+wheel',

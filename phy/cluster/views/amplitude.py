@@ -369,6 +369,21 @@ class AmplitudeView(
         self.actions.add(self.previous_amplitudes_type, set_busy=True)
         self.actions.add(self.clear_amplitude_split_threshold, show_shortcut=False)
 
+        # Mouse gestures, listed in the GUI's reference of shortcuts and commands. The lasso
+        # gestures come from `LassoMixin`; Control+right-click clears the threshold too.
+        self.actions.add_mouse_gesture(
+            'select_time', 'alt+left click', 'Show the time under the cursor in the Trace View.'
+        )
+        self.actions.add_mouse_gesture(
+            'set_split_threshold',
+            'alt+right drag',
+            'Place a horizontal amplitude threshold, with one cluster selected. The split '
+            'action (K by default) splits off the spikes strictly below it.',
+        )
+        self.actions.add_mouse_gesture(
+            'clear_lasso', 'ctrl+right click', 'Clear the lasso and the amplitude split threshold.'
+        )
+
         @connect(event='lasso_updated', sender=self.canvas)
         def on_lasso_updated(sender, polygon):
             if len(polygon):

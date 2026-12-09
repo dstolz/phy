@@ -112,7 +112,10 @@ behavior they verify rather than listed separately.
 - Split one selected cluster with voltage/time boxes drawn on its individual
   waveforms in the Waveform View, like a window discriminator: `Alt`-left-drag
   draws, moves, or resizes a box on any displayed channel and `Alt`-right-click
-  deletes it. Waveforms passing through every box are previewed in orange as the
+  deletes it. Where the plots of channels overlap, as when the waveforms are
+  scaled up, a box applies to the channel with the most displayed waveforms
+  passing through it, or else to the channel whose zero line is nearest.
+  Waveforms passing through every box are previewed in orange as the
   boxes change, and `K` splits every matching spike of the cluster, not only the
   displayed ones. The split loads and filters waveforms only on the channels
   that have a box. When it takes more than a second, a progress dialog shows
@@ -133,9 +136,12 @@ behavior they verify rather than listed separately.
   Controllers give the bands as `error_bands`, computed by
   `phy.cluster.views.waveform_error_bands()`.
 - **Help > Show shortcuts and commands** lists mouse gestures as well as
-  actions. The Waveform View adds its split box gestures (draw, move or resize,
-  delete) with the configured modifier key, such as `alt+left drag`. Plugins can
-  list their own with `Actions.add_mouse_gesture()`.
+  actions: the lasso (`ctrl+left click`, `ctrl+right click`) in the Feature,
+  Amplitude and spike attribute views, the Amplitude View's time selection
+  (`alt+left click`) and split threshold (`alt+right drag`), and the Waveform
+  View's split boxes (draw, move or resize, delete) with the configured
+  modifier key, such as `alt+left drag`. Plugins can list their own with
+  `Actions.add_mouse_gesture()`.
 - Waveform View split boxes show how many spikes of the cluster they capture,
   and what proportion of the cluster that is, such as
   `412 of 5,310 spikes captured (7.8%)`. Shortly after the boxes last change,
@@ -148,10 +154,12 @@ behavior they verify rather than listed separately.
 - Show the waveform of the point under the mouse cursor in a popup: the spike's
   waveform in the Amplitude View, on the best channels of its cluster, and the
   cluster's templates, or else its mean waveform, in the Cluster Scatter View.
-  Turn it on with **View > Toggle waveform on hover** in each view.
+  The popup is on by default in the Cluster Scatter View and off in the
+  Amplitude View; **Toggle waveform on hover** in each view's menu switches it.
 - **View > Toggle highlight waveform on hover** in the Waveform View draws the
   individual waveform under the mouse cursor in white over the others, and the
-  view's status bar names its spike and cluster.
+  view's status bar names its spike and cluster. It finds the waveform on any
+  channel, including where the plots of channels overlap.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands
@@ -243,6 +251,11 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- Views keep the widths and heights you gave them from one session to the next
+  when the window was maximized or full screen. phy restored the view layout
+  before the window had its full size, so the views came back squeezed and then
+  stretched out of proportion, differently in each session. A layout saved by
+  an earlier phy is restored correctly too.
 - A cluster made by a merge or a split keeps the group and labels it inherited
   from its parents when a later label change is undone. Undo used to rebuild the
   labels without the inherited values, so the new cluster silently became

@@ -225,13 +225,15 @@ class HoverWaveformMixin:
     The view implements `_hover_target(pos)`, and the GUI sets `hover_waveform`, a function
     mapping the id that `_hover_target()` returns (a spike or a cluster) to a Bunch with the
     attributes `data`, `channel_ids`, `channel_positions` and optionally `channel_labels`,
-    `cluster_id`, `label` and `masks`, or to None. The popup is off by default; the
-    `toggle_waveform_on_hover` action of the view menu switches it on.
+    `cluster_id`, `label` and `masks`, or to None. The `toggle_waveform_on_hover` action of the
+    view menu switches the popup on or off. It is off by default; a view sets
+    `show_waveform_on_hover = True` to turn it on by default.
 
     """
 
     # Function mapping an id to the waveform shown in the popup, set by the GUI.
     hover_waveform = None
+    # Default of the popup, before the user's saved choice.
     show_waveform_on_hover = False
     # Distance in pixels beyond the edge of a marker within which the marker is hovered.
     hover_distance = 4
@@ -258,6 +260,8 @@ class HoverWaveformMixin:
             checked=self.show_waveform_on_hover,
             show_shortcut=False,
         )
+        # Keep the toggle apart from the view's own actions that follow it.
+        self.actions.separator()
 
         @connect(event='close_view', sender=self)
         def on_close_view(view, gui):

@@ -1351,6 +1351,15 @@ Remove a menu.
 
 ---
 
+#### GUI.resizeEvent
+
+
+**`GUI.resizeEvent(self, e)`**
+
+Qt slot when the window is resized.
+
+---
+
 #### GUI.restore_geometry_state
 
 
@@ -1360,7 +1369,9 @@ Restore the position of the main window and the docks.
 
 The GUI widgets need to be recreated first.
 
-This function can be called in `on_show()`.
+This function can be called in `on_show()`. A window restored maximized or full screen
+gets its size from the window system after this function returns: until the window has
+the size it was saved at, every resize restores the dock sizes again.
 
 ---
 
@@ -6401,9 +6412,9 @@ List of fields.
 
 This view shows all clusters in a customizable scatter plot.
 
-With `toggle_waveform_on_hover` checked in the view menu, a popup shows the waveform of the
-cluster under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a cluster
-id to its waveform (see `HoverWaveformMixin`).
+A popup shows the waveform of the cluster under the mouse cursor. It is on by default, and
+`toggle_waveform_on_hover` in the view menu turns it off. The GUI sets `hover_waveform`, a
+function mapping a cluster id to its waveform (see `HoverWaveformMixin`).
 
 **Constructor**
 
@@ -12385,7 +12396,11 @@ following the probe geometry.
 
 With one cluster selected, voltage/time boxes drawn on the individual waveforms
 (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
-and the split action (`K`) moves those spikes to a new cluster. The displayed waveforms
+and the split action (`K`) moves those spikes to a new cluster. A box applies to the
+waveforms of one channel. When channel subplots overlap, as when the waveforms are scaled
+up, a box drawn, moved or resized there applies to the channel with the most displayed
+waveforms passing through it. On a tie, it keeps its channel, or else takes the channel
+whose zero line is nearest. The displayed waveforms
 that pass through every box turn orange at once. Shortly after the boxes last change, the
 view tests every spike of the cluster in the background, shows how many pass (the
 captured spikes) and what proportion of the cluster they are, and draws the captured

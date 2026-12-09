@@ -348,7 +348,11 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
 
     With one cluster selected, voltage/time boxes drawn on the individual waveforms
     (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
-    and the split action (`K`) moves those spikes to a new cluster. The displayed waveforms
+    and the split action (`K`) moves those spikes to a new cluster. A box applies to the
+    waveforms of one channel. When channel subplots overlap, as when the waveforms are scaled
+    up, a box drawn, moved or resized there applies to the channel with the most displayed
+    waveforms passing through it. On a tie, it keeps its channel, or else takes the channel
+    whose zero line is nearest. The displayed waveforms
     that pass through every box turn orange at once. Shortly after the boxes last change, the
     view tests every spike of the cluster in the background, shows how many pass (the
     captured spikes) and what proportion of the cluster they are, and draws the captured
@@ -1303,16 +1307,34 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         channel_ids = list(self.channel_ids or ())
         return channel_ids.index(channel_id) if channel_id in channel_ids else None
 
-    def _channel_index_at(self, ndc):
-        """Index of the channel subplot containing a position in NDC, or None."""
+    def _ndc_per_pixel(self):
+        """Width and height of a window pixel in NDC, through pan and zoom."""
+        return np.abs(self._window_to_ndc((1.0, 1.0)) - self._window_to_ndc((0.0, 0.0)))
+
+    def _channels_under(self, ndc0, ndc1=None):
+        """Return the indices of the channel subplots that contain a position in NDC, or that
+        overlap the rectangle with corners `ndc0` and `ndc1`, nearest first.
+
+        Subplots overlap when the waveforms are scaled up. The distance is in pixels, from the
+        position or the rectangle center to the center of the subplot, on its zero line.
+
+        """
         if not self.channel_ids:
-            return None
+            return []
+        ndc0 = np.asarray(ndc0, dtype=np.float64)
+        ndc1 = ndc0 if ndc1 is None else np.asarray(ndc1, dtype=np.float64)
+        lo, hi = np.minimum(ndc0, ndc1), np.maximum(ndc0, ndc1)
         bounds = self._channel_box_bounds()
-        center = 0.5 * (bounds[:, :2] + bounds[:, 2:])
-        half = 0.5 * (bounds[:, 2:] - bounds[:, :2])
-        distance = np.max(np.abs(ndc - center) / half, axis=1)
-        index = int(np.argmin(distance))
-        return index if distance[index] <= 1 else None
+        under = np.flatnonzero(np.all((bounds[:, :2] <= hi) & (bounds[:, 2:] >= lo), axis=1))
+        offset = 0.5 * (bounds[under, :2] + bounds[under, 2:]) - 0.5 * (lo + hi)
+        distance = np.hypot(*(offset / self._ndc_per_pixel()).T)
+        return [int(i) for i in under[np.argsort(distance, kind='stable')]]
+
+    def _channel_index_at(self, ndc):
+        """Index of the channel subplot containing a position in NDC, or None. Among
+        overlapping subplots, this is the one whose zero line is nearest."""
+        under = self._channels_under(ndc)
+        return under[0] if under else None
 
     def _ndc_to_data(self, ndc, channel_index):
         """Convert a position in NDC into data coordinates in a channel subplot."""
@@ -1325,6 +1347,48 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         x0, y0, x1, y1 = self._channel_box_bounds()[channel_index]
         local = Range(self.data_bounds, NDC).apply(np.atleast_2d(point).astype(np.float64))[0]
         return (x0, y0) + (local + 1) * 0.5 * (x1 - x0, y1 - y0)
+
+    def _box_ndc(self, box):
+        """Return the corners `[[x0, y0], [x1, y1]]` in NDC of a split box, in its channel
+        subplot."""
+        channel_index = self._channel_index(box.channel_id)
+        return np.array(
+            [
+                self._data_to_ndc((box.x0, box.y0), channel_index),
+                self._data_to_ndc((box.x1, box.y1), channel_index),
+            ]
+        )
+
+    def _n_displayed_in_box(self, box):
+        """Number of displayed waveforms that pass through a split box."""
+        bunch = self._displayed_bunchs[0] if self._displayed_bunchs else None
+        if bunch is None or bunch.data is None:
+            return 0
+        return int(waveforms_pass_boxes(bunch.data, bunch.channel_ids, [box]).sum())
+
+    def _split_box_from_ndc(self, corners, current):
+        """Return `(channel_index, box)`, the split box drawn on a rectangle in NDC.
+
+        `corners` holds two opposite corners of the rectangle, and `current` the index of the
+        channel that the box has, or that the drawing started on. When channel subplots overlap,
+        as when the waveforms are scaled up, the rectangle may be on several of them. The box
+        then goes to the channel with the most displayed waveforms passing through it, then to
+        `current`, then to the channel whose zero line is nearest.
+
+        """
+        ndc0, ndc1 = corners
+        candidates = self._channels_under(ndc0, ndc1) or [current]
+        best = None
+        for rank, index in enumerate(candidates):
+            box = WaveformSplitBox.from_corners(
+                self.channel_ids[index],
+                self._ndc_to_data(ndc0, index),
+                self._ndc_to_data(ndc1, index),
+            )
+            key = (self._n_displayed_in_box(box), index == current, -rank)
+            if best is None or key > best[0]:
+                best = (key, index, box)
+        return best[1:]
 
     def _split_box_at(self, pos):
         """Return `(index, edges)` for the topmost split box at a mouse position, or None.
@@ -1341,11 +1405,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         x, y = ndc
         for index in reversed(range(len(self.split_boxes))):
             box = self.split_boxes[index]
-            channel_index = self._channel_index(box.channel_id)
-            if channel_index is None:
+            if self._channel_index(box.channel_id) is None:
                 continue
-            bx0, by0 = self._data_to_ndc((box.x0, box.y0), channel_index)
-            bx1, by1 = self._data_to_ndc((box.x1, box.y1), channel_index)
+            (bx0, by0), (bx1, by1) = self._box_ndc(box)
             if not (bx0 - tol_x <= x <= bx1 + tol_x and by0 - tol_y <= y <= by1 + tol_y):
                 continue
             edges = set()
@@ -1481,55 +1543,56 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             box = self.split_boxes[index]
             channel_index = self._channel_index(box.channel_id)
             mode = 'resize' if edges else 'move'
+            corners = self._box_ndc(box)
         else:
             channel_index = self._channel_index_at(ndc)
             if channel_index is None:
                 return
-            index, edges, box, mode = None, frozenset(), None, 'create'
+            index, edges, corners, mode = None, frozenset(), None, 'create'
+        # The box is dragged in NDC, as drawn: its channel is chosen again at every step.
         self._split_box_drag = Bunch(
             mode=mode,
             index=index,
             edges=edges,
-            box=box,
+            corners=corners,
             channel_index=channel_index,
-            channel_id=self.channel_ids[channel_index],
-            origin=self._ndc_to_data(ndc, channel_index),
+            origin=ndc,
             press_pos=np.asarray(e.pos, dtype=np.float64),
         )
 
     def _drag_split_box(self, pos):
         drag = self._split_box_drag
-        point = self._ndc_to_data(self._window_to_ndc(pos), drag.channel_index)
+        ndc = self._window_to_ndc(pos)
         if drag.mode == 'create':
             if drag.index is None:
                 distance = np.abs(np.asarray(pos, dtype=np.float64) - drag.press_pos).max()
                 if distance < self.split_box_min_drag:
                     return
-                box = WaveformSplitBox.from_corners(drag.channel_id, drag.origin, point)
-                drag.index = self.add_split_box(box)
-                return
-            box = WaveformSplitBox.from_corners(drag.channel_id, drag.origin, point)
+            corners = np.array([drag.origin, ndc])
         elif drag.mode == 'move':
-            dx, dy = point - drag.origin
-            old = drag.box
-            # Keep the whole box inside the waveform window without changing its width.
-            width = old.x1 - old.x0
-            x0 = float(np.clip(old.x0 + dx, -1.0, 1.0 - width))
-            box = WaveformSplitBox(old.channel_id, x0, x0 + width, old.y0 + dy, old.y1 + dy)
+            corners = drag.corners + (ndc - drag.origin)
         else:
-            old = drag.box
-            x0, x1, y0, y1 = old.x0, old.x1, old.y0, old.y1
-            x, y = point
+            # The first corner is the bottom left one, the second the top right one.
+            corners = drag.corners.copy()
+            x, y = ndc
             if 'left' in drag.edges:
-                x0 = x
+                corners[0, 0] = x
             if 'right' in drag.edges:
-                x1 = x
+                corners[1, 0] = x
             if 'bottom' in drag.edges:
-                y0 = y
+                corners[0, 1] = y
             if 'top' in drag.edges:
-                y1 = y
-            box = WaveformSplitBox.from_corners(old.channel_id, (x0, y0), (x1, y1))
-        self._replace_split_box(drag.index, box)
+                corners[1, 1] = y
+        drag.channel_index, box = self._split_box_from_ndc(corners, drag.channel_index)
+        if drag.mode == 'move':
+            # Keep the whole box inside the waveform window without changing its width.
+            width = box.x1 - box.x0
+            x0 = float(np.clip(box.x0, -1.0, 1.0 - width))
+            box = WaveformSplitBox(box.channel_id, x0, x0 + width, box.y0, box.y1)
+        if drag.index is None:
+            drag.index = self.add_split_box(box)
+        else:
+            self._replace_split_box(drag.index, box)
 
     def on_mouse_move(self, e):
         """Draw, move or resize the split box being dragged, or highlight the waveform under
@@ -1603,24 +1666,35 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         """Return `(trace set index, trace index)` of the individual waveform under a mouse
         position, or None.
 
-        A waveform is under the cursor when it passes within `hover_distance` pixels of it.
-        Among those, the nearest one at the cursor's time is chosen, and the one drawn last
-        when they are equally near.
+        A waveform is under the cursor when it passes within `hover_distance` pixels of it, on
+        any of the channel subplots under the cursor, which overlap when the waveforms are
+        scaled up. Among those, the nearest one at the cursor's time is chosen, and the one
+        drawn last when they are equally near.
 
         """
         if self.waveforms_type != 'waveforms' or self.data_bounds is None or not self.channel_ids:
             return None
         ndc = self._window_to_ndc(pos)
-        channel_index = self._channel_index_at(ndc)
-        if channel_index is None:
-            return None
+        corner = self._window_to_ndc(np.asarray(pos, dtype=np.float64) + self.hover_distance)
+        sets = self._hoverable_traces()
+        best = None
+        # The subplots are sorted nearest first, and keep an exact tie.
+        for channel_index in self._channels_under(ndc):
+            hit = self._trace_at_channel(sets, ndc, corner, channel_index)
+            if hit is not None and (best is None or hit[0] < best[0]):
+                best = hit
+        return None if best is None else best[1:]
+
+    def _trace_at_channel(self, sets, ndc, corner, channel_index):
+        """Return `(distance, trace set index, trace index)` of the individual waveform under
+        the cursor in one channel subplot, or None. `corner` is the cursor position moved by
+        `hover_distance` pixels, in NDC like the cursor position `ndc`."""
         channel_id = int(self.channel_ids[channel_index])
         x, y = self._ndc_to_data(ndc, channel_index)
-        corner = self._window_to_ndc(np.asarray(pos, dtype=np.float64) + self.hover_distance)
         x2, y2 = self._ndc_to_data(corner, channel_index)
         tol_x, tol_y = abs(x2 - x), abs(y2 - y)
         best = None
-        for k, traces in enumerate(self._hoverable_traces()):
+        for k, traces in enumerate(sets):
             channels = [int(c) for c in traces.channel_ids]
             if channel_id not in channels:
                 continue
@@ -1644,7 +1718,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             j = len(distance) - 1 - int(np.argmin(distance[::-1]))
             if best is None or distance[j] <= best[0]:
                 best = (distance[j], k, int(hit[j]))
-        return None if best is None else best[1:]
+        return best
 
     def _update_hovered_trace(self, e):
         if not self.highlight_waveform_on_hover:

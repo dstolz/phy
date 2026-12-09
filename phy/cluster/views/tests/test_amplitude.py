@@ -15,7 +15,7 @@ from phy.plot.tests import mouse_click, mouse_drag, mouse_move
 from phy.plot.transform import Range
 
 from ..amplitude import AmplitudeView
-from . import _point_to_window, _stop_and_close
+from . import _point_to_window, _reference_rows, _stop_and_close
 
 # ------------------------------------------------------------------------------
 # Test amplitude view
@@ -34,6 +34,31 @@ def test_amplitude_view_0(qtbot, gui):
     v.increase_marker_size()
     v.decrease_marker_size()
     v.reset_marker_size()
+
+    _stop_and_close(qtbot, v)
+
+
+def test_amplitude_view_mouse_gestures_in_shortcut_reference(qtbot, gui):
+    v = AmplitudeView(amplitudes=lambda cluster_ids, load_all=False: None)
+    v.attach(gui)
+
+    reference_rows = _reference_rows(gui, v.name)
+    rows = {row[0]: row[1:] for row in reference_rows}
+    assert rows['Select time'] == (
+        'alt+left click',
+        '-',
+        'Show the time under the cursor in the Trace View.',
+    )
+    assert rows['Set split threshold'][:2] == ('alt+right drag', '-')
+    assert 'strictly below' in rows['Set split threshold'][2]
+    assert rows['Add lasso point'][0] == 'ctrl+left click'
+    # Control+right-click clears the threshold too: one row says so.
+    assert [row[0] for row in reference_rows].count('Clear lasso') == 1
+    assert rows['Clear lasso'] == (
+        'ctrl+right click',
+        '-',
+        'Clear the lasso and the amplitude split threshold.',
+    )
 
     _stop_and_close(qtbot, v)
 

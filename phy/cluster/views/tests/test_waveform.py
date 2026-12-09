@@ -24,7 +24,7 @@ from ..waveform import (
     waveform_error_bands,
     waveforms_pass_boxes,
 )
-from . import _stop_and_close
+from . import _reference_rows, _stop_and_close
 
 # ------------------------------------------------------------------------------
 # Test waveform view
@@ -600,6 +600,11 @@ def _previewed(v):
     return np.all(_trace_colors(v) == v.split_preview_color, axis=1)
 
 
+def _hover(v, point, channel_id=0):
+    """Move the mouse, without a pressed button, over a data point of a channel subplot."""
+    mouse_move(None, v.canvas, _data_to_window(v, point, channel_id))
+
+
 def _data_to_window(v, point, channel_id=0):
     """Pixel position of a data point in a channel subplot, through pan and zoom."""
     ndc = v._data_to_ndc(point, v._channel_index(channel_id))
@@ -732,24 +737,18 @@ def test_waveform_view_split_box_modifier(qtbot, gui, monkeypatch):
     _stop_and_close(qtbot, v)
 
 
-def _gesture_rows(gui):
-    """Rows of the split box gestures in the GUI's reference of shortcuts and commands."""
-    reference = gui.show_shortcuts_and_commands()
-    entries = reference.entries
-    rows = [
-        [entries.item(row, column).text() for column in range(3)]
-        for row in range(entries.rowCount())
-    ]
-    reference.close()
-    return [row for row in rows if row[1].endswith(' split box')]
+def _gesture_rows(gui, v):
+    """Rows `(action, shortcut)` of the split box gestures in the GUI's reference of
+    shortcuts and commands."""
+    return [row[:2] for row in _reference_rows(gui, v.name) if row[0].endswith(' split box')]
 
 
 def test_waveform_view_split_box_gestures_in_shortcut_reference(qtbot, gui):
     v = _box_view(qtbot, gui, split_waveforms=lambda cluster_id: [])
-    assert _gesture_rows(gui) == [
-        [v.name, 'Delete split box', 'alt+right click on a box'],
-        [v.name, 'Draw split box', 'alt+left drag'],
-        [v.name, 'Move or resize split box', 'alt+left drag on a box'],
+    assert _gesture_rows(gui, v) == [
+        ('Delete split box', 'alt+right click on a box'),
+        ('Draw split box', 'alt+left drag'),
+        ('Move or resize split box', 'alt+left drag on a box'),
     ]
     _stop_and_close(qtbot, v)
 
@@ -757,7 +756,7 @@ def test_waveform_view_split_box_gestures_in_shortcut_reference(qtbot, gui):
 def test_waveform_view_split_box_gestures_follow_modifier(qtbot, gui, monkeypatch):
     monkeypatch.setattr(WaveformView, 'split_box_modifier', 'Shift')
     v = _box_view(qtbot, gui, split_waveforms=lambda cluster_id: [])
-    assert [row[2] for row in _gesture_rows(gui)] == [
+    assert [row[1] for row in _gesture_rows(gui, v)] == [
         'shift+right click on a box',
         'shift+left drag',
         'shift+left drag on a box',
@@ -768,7 +767,7 @@ def test_waveform_view_split_box_gestures_follow_modifier(qtbot, gui, monkeypatc
 def test_waveform_view_split_box_gestures_need_split_waveforms(qtbot, gui):
     # Without `split_waveforms` the view cannot split, so the reference does not list the boxes.
     v = _box_view(qtbot, gui)
-    assert _gesture_rows(gui) == []
+    assert _gesture_rows(gui, v) == []
     _stop_and_close(qtbot, v)
 
 
@@ -801,6 +800,100 @@ def test_waveform_view_split_box_mouse_follows_zoom_and_scaling(qtbot, gui):
     ac([v.split_boxes[0].x0, v.split_boxes[0].x1], [-0.2, 0.2], atol=0.05)
     np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 1])
     _stop_and_close(qtbot, v)
+
+
+def _overlapping_view(qtbot, gui):
+    """A box view with 4 channels in one column, peaks of 10, 20, 30 and 40 on channel 1 and
+    flat waveforms elsewhere, and an amplitude scaling so large that the channel subplots
+    overlap: the peaks reach above the zero lines of channels 2 and 3."""
+    spike_ids = np.array([100, 101, 102, 103])
+    data = np.zeros((4, N_SAMPLES, 4))
+    data[:, PEAK, 1] = [10, 20, 30, 40]
+    channel_positions = np.c_[np.zeros(4), 10.0 * np.arange(4)]
+
+    v = WaveformView(
+        waveforms=lambda cluster_id: Bunch(
+            data=data,
+            spike_ids=spike_ids,
+            channel_ids=np.arange(4),
+            channel_positions=channel_positions,
+        ),
+        sample_rate=10000.0,
+    )
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    v.on_select(cluster_ids=[0])
+    v._set_scaling_value(4.3)
+    return v
+
+
+def _zero_line(v, channel_id, in_channel_id):
+    """The height of a channel's zero line in the data coordinates of another channel."""
+    bounds = v._channel_box_bounds()[v._channel_index(channel_id)]
+    center = 0.5 * (bounds[:2] + bounds[2:])
+    return v._ndc_to_data(center, v._channel_index(in_channel_id))[1]
+
+
+def test_waveform_view_split_box_on_overlapping_channels(qtbot, gui):
+    v = _overlapping_view(qtbot, gui)
+    try:
+        # The tips of the peaks of channel 1 are drawn between the zero lines of channels 2
+        # and 3, nearer to that of channel 2 than to their own.
+        zero_2, zero_3 = _zero_line(v, 2, 1), _zero_line(v, 3, 1)
+        assert 5 < zero_2 < 25
+        assert zero_3 > 42
+        assert 30 - zero_2 < 30
+
+        # A box drawn around the tips of the peaks applies to channel 1, whose waveforms it
+        # encloses.
+        p0, p1 = _data_to_window(v, (-0.1, 25), 1), _data_to_window(v, (0.1, 35), 1)
+        mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+        assert len(v.split_boxes) == 1
+        box = v.split_boxes[0]
+        assert box.channel_id == 1
+        ac([box.x0, box.x1, box.y0, box.y1], [-0.1, 0.1, 25, 35], atol=1.0)
+        np.testing.assert_array_equal(_previewed(v), [0, 0, 1, 1])
+
+        # A box moved within these waveforms stays on their channel.
+        p0, p1 = _data_to_window(v, (0.0, 30), 1), _data_to_window(v, (0.0, 37), 1)
+        mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+        assert v.split_boxes[0].channel_id == 1
+        np.testing.assert_array_equal(_previewed(v), [0, 0, 0, 1])
+
+        # A box moved, after the peaks, onto the zero line of channel 2 applies to channel 2:
+        # the waveforms of channel 1 are far below it there.
+        y = v.split_boxes[0].y0 + 5
+        p0, p1 = _data_to_window(v, (0.0, y), 1), _data_to_window(v, (0.6, zero_2), 1)
+        mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+        box = v.split_boxes[0]
+        assert box.channel_id == 2
+        ac([box.x0, box.x1, box.y0, box.y1], [0.5, 0.7, -5, 5], atol=1.0)
+        np.testing.assert_array_equal(_previewed(v), [1, 1, 1, 1])
+
+        # The box is deleted where it is drawn.
+        pos = _data_to_window(v, (0.6, 0.0), 2)
+        mouse_click(qtbot, v.canvas, pos, button='right', modifiers=('Alt',))
+        assert not v.split_boxes
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_highlights_the_waveform_under_the_cursor_on_overlapping_channels(
+    qtbot, gui
+):
+    v = _overlapping_view(qtbot, gui)
+    try:
+        v.toggle_highlight_waveform_on_hover(True)
+        # The tip of the peak of spike 102 is nearer to the zero line of channel 2 than to that
+        # of channel 1.
+        _hover(v, (0.0, 30), channel_id=1)
+        assert v._hovered_spike() == (102, 0)
+        # On the zero line of channel 2, the waveform drawn last is under the cursor.
+        _hover(v, (-0.5, 0.0), channel_id=2)
+        assert v._hovered_spike() == (103, 0)
+    finally:
+        _stop_and_close(qtbot, v)
 
 
 def test_waveform_view_split_box_eligibility(qtbot, gui):
@@ -1288,11 +1381,6 @@ def test_waveform_view_box_split_count_follows_the_waveforms(qtbot, gui):
         assert len(v.split_boxes) == 1
     finally:
         _stop_and_close(qtbot, v)
-
-
-def _hover(v, point, channel_id=0):
-    """Move the mouse, without a pressed button, over a data point of a channel subplot."""
-    mouse_move(None, v.canvas, _data_to_window(v, point, channel_id))
 
 
 def test_waveform_view_highlights_the_waveform_under_the_cursor(qtbot, gui):

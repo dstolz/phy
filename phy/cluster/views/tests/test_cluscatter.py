@@ -145,9 +145,12 @@ def test_cluster_scatter_view_shows_the_waveform_under_the_cursor(qtbot, gui):
         return v._hover_popup is not None and v._hover_popup.isVisible()
 
     try:
-        assert not v.show_waveform_on_hover
+        # The popup is on by default; turned off, hovering loads nothing.
+        assert v.show_waveform_on_hover
+        v.toggle_waveform_on_hover(False)
         hover(2)
         assert not requested
+        assert not shown()
 
         v.toggle_waveform_on_hover(True)
         hover(2)
@@ -177,5 +180,51 @@ def test_cluster_scatter_view_shows_the_waveform_under_the_cursor(qtbot, gui):
         v.marker_size = 3 * v.marker_size
         hover(2, offset=(far, 0))
         assert shown()
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_cluster_scatter_view_waveform_on_hover_menu(qtbot, gui):
+    """The popup is on by default, its view menu item stands apart, and turning it off is
+    remembered when the view is opened again."""
+    info = {c: Bunch(x=float(c), y=float(c), size=1.0) for c in range(3)}
+
+    def open_view():
+        v = ClusterScatterView(
+            cluster_info=lambda c: info[c],
+            cluster_ids=np.arange(3),
+            bindings=Bunch({'x_axis': 'x', 'y_axis': 'y', 'size': 'size'}),
+        )
+        v.hover_waveform = lambda cluster_id: None
+        v.show()
+        with qtbot.waitExposed(v.canvas):
+            v.plot()
+        v.attach(gui)
+        assert v.name == 'ClusterScatterView'
+        return v
+
+    v = open_view()
+    try:
+        action = v.actions.get('toggle_waveform_on_hover')
+        assert v.show_waveform_on_hover
+        assert action.isCheckable() and action.isChecked()
+
+        # The item is in the view menu, with a separator after it, so that it is not read as
+        # one of the axis actions that follow.
+        v._organize_menu_actions()
+        items = v.dock._menu.actions()
+        assert action in items
+        assert items[items.index(action) + 1].isSeparator()
+
+        action.trigger()
+        assert not v.show_waveform_on_hover
+    finally:
+        _stop_and_close(qtbot, v)
+    assert gui.state['ClusterScatterView'].show_waveform_on_hover is False
+
+    v = open_view()
+    try:
+        assert not v.show_waveform_on_hover
+        assert not v.actions.get('toggle_waveform_on_hover').isChecked()
     finally:
         _stop_and_close(qtbot, v)

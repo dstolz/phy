@@ -7,7 +7,7 @@
 import logging
 
 from phylib.utils import connect, emit, unconnect
-from pytest import raises
+from pytest import mark, raises
 
 from phy.plot import BaseCanvas
 
@@ -18,6 +18,7 @@ from ..gui import (
     _try_get_opengl_canvas,
 )
 from ..qt import QApplication, QLabel, QMessageBox, QSizePolicy, Qt, QWidget
+from ..state import GUIState, _gui_state_path
 from . import show_and_wait
 
 logger = logging.getLogger(__name__)
@@ -457,4 +458,47 @@ def test_gui_geometry_state(tempdir, qtbot):
     assert len(gui.list_views(BaseCanvas)) == 3
 
     gui.show()
+    gui.close()
+
+
+@mark.parametrize('saved_size', [True, False])
+def test_gui_geometry_state_maximized_dock_sizes(tempdir, qtbot, saved_size):
+    # A GUI is shown at its initial size and restores its saved geometry state then. A window
+    # restored maximized gets its size from the window system only after the dock layout was
+    # restored, and the docks must keep their saved sizes through that resize.
+
+    def create_gui():
+        gui = GUI(size=(400, 300), config_dir=tempdir)
+        qtbot.addWidget(gui)
+        for position in ('left', 'right', 'right'):
+            widget = QWidget()
+            widget.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+            gui.add_view(widget, position=position)
+        return gui, [view.dock for view in gui.views]
+
+    gui, docks = create_gui()
+    show_and_wait(qtbot, gui)
+    gui.showMaximized()
+    qtbot.waitUntil(lambda: gui.width() > 400)
+    gui.resizeDocks(docks, (120, 450, 180), Qt.Horizontal)
+    qtbot.wait(10)
+    size = gui.size()
+    widths = [dock.width() for dock in docks]
+    gui.close()
+
+    if not saved_size:
+        # A state saved by a phy that did not record the window size.
+        state = GUIState(_gui_state_path(gui.name, config_dir=tempdir))
+        del state.geometry_state['size']
+        state.save()
+
+    gui, docks = create_gui()
+    show_and_wait(qtbot, gui)
+    qtbot.waitUntil(lambda: gui.size() == size)
+    assert gui.isMaximized()
+    assert [dock.width() for dock in docks] == widths
+    # Once the window has the size the state was saved at, resizing it keeps the dock sizes
+    # the user chose instead of restoring the saved ones. Without a saved size, the docks
+    # are restored on resize until a timer ends the wait.
+    assert (gui._pending_dock_state is None) is saved_size
     gui.close()
