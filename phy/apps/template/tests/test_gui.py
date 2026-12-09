@@ -12,6 +12,7 @@ from pathlib import Path
 import numpy as np
 from phylib.io.model import get_template_params, load_metadata, load_model
 from phylib.io.tests.conftest import _make_dataset
+from phylib.utils import emit
 from phylib.utils.testing import captured_output
 from pytest import approx, mark, raises
 
@@ -171,6 +172,73 @@ def test_kilosort_amplitude_of_split_and_merged_clusters(tempdir, version):
         assert controller._get_sorter_metric_formula('Amplitude').__name__ == formula
         assert amplitude(merged) == approx(expected, abs=0.051)
     finally:
+        controller.close()
+
+
+def _feature_channels(controller, cluster_id):
+    """Return the channels on which the sorter stored PC features for a cluster's spikes."""
+    model = controller.model
+    spike_ids = controller.supervisor.clustering.spikes_per_cluster[cluster_id]
+    templates = np.unique(model.spike_templates[spike_ids])
+    return set(np.unique(model.sparse_features.cols[templates]).astype(int).tolist())
+
+
+def test_feature_amplitudes_use_best_channel_of_each_new_selection(qtbot, tempdir):
+    """A channel or feature dimension clicked for one selection does not carry over to the
+    next. Kilosort stores PC features on a few channels per template, so a new cluster without
+    features on the clicked channel used to show a flat Amplitude View at zero."""
+    dataset = _make_dataset(tempdir, param='dense', has_spike_attributes=False)
+    controller = _template_controller(tempdir, dataset.parent)
+    gui = controller.create_gui(
+        default_views=('WaveformView', 'FeatureView', 'AmplitudeView'), do_prompt_save=False
+    )
+    with qtbot.waitExposed(gui):
+        gui.show()
+    supervisor = controller.supervisor
+    waveform_view = gui.get_view('WaveformView')
+    feature_view = gui.get_view('FeatureView')
+    gui.get_view('AmplitudeView').amplitudes_type = 'feature'
+
+    def feature_amplitudes(cluster_id):
+        (bunch,) = controller._amplitude_getter([cluster_id], name='feature')
+        return bunch.spike_ids, bunch.amplitudes
+
+    def features_on(spike_ids, channel_id, pc):
+        return controller._get_spike_features(spike_ids, [channel_id]).data[:, 0, pc]
+
+    try:
+        # Two clusters: the best channel of the first holds no feature of the second.
+        spc = supervisor.clustering.spikes_per_cluster
+        clusters = sorted(spc, key=lambda c: -len(spc[c]))
+        first, second = next(
+            (a, b)
+            for a in clusters
+            for b in clusters
+            if b != a and controller.get_best_channel(a) not in _feature_channels(controller, b)
+        )
+        clicked = controller.get_best_channel(first)
+        best = controller.get_best_channel(second)
+
+        for click in ('waveform channel', 'feature dimension'):
+            supervisor.select([first])
+            supervisor.block()
+            if click == 'waveform channel':
+                emit('select_channel', waveform_view, channel_id=clicked, key=None, button='Left')
+                pc = 0
+            else:
+                emit('select_feature', feature_view, dim=f'{clicked}B', channel_id=clicked, pc=1)
+                pc = 1
+            # The click applies to the current selection.
+            spike_ids, amplitudes = feature_amplitudes(first)
+            np.testing.assert_array_equal(amplitudes, features_on(spike_ids, clicked, pc))
+
+            supervisor.select([second])
+            supervisor.block()
+            spike_ids, amplitudes = feature_amplitudes(second)
+            assert np.any(amplitudes != 0), click
+            np.testing.assert_array_equal(amplitudes, features_on(spike_ids, best, 0))
+    finally:
+        gui.close()
         controller.close()
 
 

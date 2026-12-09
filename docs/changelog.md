@@ -132,6 +132,10 @@ behavior they verify rather than listed separately.
   `WaveformView.error_band_alpha` in a plugin to change the band's opacity.
   Controllers give the bands as `error_bands`, computed by
   `phy.cluster.views.waveform_error_bands()`.
+- **Help > Show shortcuts and commands** lists mouse gestures as well as
+  actions. The Waveform View adds its split box gestures (draw, move or resize,
+  delete) with the configured modifier key, such as `alt+left drag`. Plugins can
+  list their own with `Actions.add_mouse_gesture()`.
 - Waveform View split boxes show how many spikes of the cluster they capture,
   and what proportion of the cluster that is, such as
   `412 of 5,310 spikes captured (7.8%)`. Shortly after the boxes last change,
@@ -309,6 +313,12 @@ behavior they verify rather than listed separately.
 - Fit the Amplitude View to every finite displayed amplitude of the selected
   clusters, with padding, instead of clipping the outer percentiles. Background
   outliers no longer compress selected traces; existing spike budgets still apply.
+- `feature` amplitudes in the Amplitude View start on the peak channel of each
+  new cluster selection. A channel picked with Control+click in the Waveform
+  View, or a dimension picked with Alt+click in the Feature View, used to stay
+  in use for every later cluster. A cluster with no PC features on that channel,
+  such as a Kilosort cluster on a distant channel, then showed a flat line at
+  zero.
 
 - Order Trace Image View channels by their physical positions, matching Trace View
   even when the recording stores channels in a different order.

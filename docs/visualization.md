@@ -265,6 +265,9 @@ discriminator:
 * **Alt+right-click** on a box deletes it. **View > Clear waveform split boxes**
   deletes them all.
 
+**Help > Show shortcuts and commands** (`H`) lists these gestures under the
+Waveform View, with the modifier key in use; search for `split box` or `drag`.
+
 `Alt` is the default modifier key. Many Linux desktops (KDE, XFCE, older GNOME)
 use Alt+drag to move windows, so the gesture never reaches phy there. Choose
 another key, `Shift` or `Meta` (`Control` is not allowed: Control+click selects
@@ -602,7 +605,7 @@ You can toggle between different types of amplitudes by pressing `a`:
 
 * `template`: the template amplitudes (stored in `amplitudes.npy`)
 * `raw`: the raw spike waveform maximum amplitude on the peak channel (at the moment, extracted on the fly from the raw data file, so this is slow).
-* `feature`: the spike amplitude on a specific dimension, by default the first PC component on the peak channel. The dimension can be changed from the feature view with `control+left click` (x axis) and `control+right click` (y axis).
+* `feature`: the spike amplitude on a specific dimension, by default the first PC component on the peak channel of the first selected cluster. **Alt+left-click** (x axis) or **Alt+right-click** (y axis) on a feature view subplot shows that dimension instead, and **Control+click** on a channel in the waveform view shows that channel. The choice applies until the next cluster selection, which starts again on the peak channel.
 
 #### Number of spikes.
 

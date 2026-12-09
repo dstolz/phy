@@ -11,7 +11,7 @@ from functools import partial
 
 from phylib.utils import connect, emit
 
-from .actions import Actions, Snippets, _get_shortcut_string
+from .actions import Actions, Snippets, _action_text, _get_shortcut_string
 from .qt import (
     QAbstractItemView,
     QApplication,
@@ -53,7 +53,7 @@ logger = logging.getLogger(__name__)
 
 
 class _ShortcutReferenceDialog(QDialog):
-    """Searchable reference for the GUI's live actions and command aliases."""
+    """Searchable reference for the GUI's live actions, command aliases and mouse gestures."""
 
     _headers = ('Scope', 'Action', 'Shortcut', 'Command', 'Description')
 
@@ -88,7 +88,7 @@ class _ShortcutReferenceDialog(QDialog):
         self._rows = ()
 
     def refresh(self):
-        """Collect the actions currently registered with the GUI."""
+        """Collect the actions and mouse gestures currently registered with the GUI."""
         rows = []
         for actions in self.gui.actions:
             for name, action in actions._actions_dict.items():
@@ -103,6 +103,17 @@ class _ShortcutReferenceDialog(QDialog):
                         shortcut,
                         command,
                         action.docstring.replace('\n', ' '),
+                    )
+                )
+            # Mouse gestures have no command: they are shown in the Shortcut column.
+            for gesture in actions._mouse_gestures.values():
+                rows.append(
+                    (
+                        actions.name,
+                        _action_text(gesture.name),
+                        gesture.gesture,
+                        '-',
+                        gesture.docstring.replace('\n', ' '),
                     )
                 )
         self._rows = tuple(sorted(rows, key=lambda row: (row[0].lower(), row[1].lower())))

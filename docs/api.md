@@ -756,6 +756,7 @@ This class attaches to a GUI and implements the following features:
 * Add and remove actions
 * Keyboard shortcuts for the actions
 * Display all shortcuts
+* Describe mouse gestures in the GUI's reference of shortcuts and commands
 
 **Constructor**
 
@@ -853,6 +854,32 @@ Add an action with a keyboard shortcut.
 
 ---
 
+#### Actions.add_mouse_gesture
+
+
+**`Actions.add_mouse_gesture(self, name, gesture, docstring)`**
+
+Describe a mouse gesture in the GUI's reference of shortcuts and commands
+(**Help > Show shortcuts and commands**).
+
+A view handles its mouse gestures in its mouse event handlers, so this only adds a row
+to the reference: it creates no action, menu item or keyboard shortcut.
+
+**Parameters**
+
+
+* `name : str`
+    Name of the gesture, shown like an action name: `draw_split_box` is shown as
+    "Draw split box".
+
+* `gesture : str`
+    The keys and mouse buttons of the gesture, for example `alt+left drag`.
+
+* `docstring : str`
+    What the gesture does.
+
+---
+
 #### Actions.disable
 
 
@@ -894,7 +921,7 @@ Remove an action.
 
 **`Actions.remove_all(self)`**
 
-Remove all actions.
+Remove all actions and mouse gestures.
 
 ---
 
@@ -12372,7 +12399,7 @@ The class attribute `split_box_modifier` sets the modifier key of the box gestur
 `'Alt'` (default), `'Shift'` or `'Meta'`. Set it before the view is created, for example
 in a plugin, when the window manager takes `Alt`+drag to move windows (many Linux
 desktops). Any other value, `'Control'` included, raises a `ValueError` when the view is
-created.
+created. **Help > Show shortcuts and commands** lists the box gestures with this key.
 
 **Constructor**
 

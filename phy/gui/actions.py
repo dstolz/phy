@@ -209,11 +209,15 @@ def _expected_args(f):
     return tuple(f_args)
 
 
+def _action_text(name):
+    """Return the text shown for an action name: capitalized, with spaces for underscores."""
+    return name[0].upper() + name[1:].replace('_', ' ')
+
+
 @require_qt
 def _create_qaction(gui, **kwargs):
     # Create the QAction instance.
-    name = kwargs.get('name', '')
-    name = name[0].upper() + name[1:].replace('_', ' ')
+    name = _action_text(kwargs.get('name', ''))
     action = QAction(name, gui)
 
     # Show an input dialog if there are args.
@@ -272,6 +276,7 @@ class Actions:
     * Add and remove actions
     * Keyboard shortcuts for the actions
     * Display all shortcuts
+    * Describe mouse gestures in the GUI's reference of shortcuts and commands
 
     Constructor
     -----------
@@ -302,6 +307,7 @@ class Actions:
         default_snippets=None,
     ):
         self._actions_dict = {}
+        self._mouse_gestures = {}
         self._aliases = {}
         self._default_shortcuts = default_shortcuts or {}
         self._default_snippets = default_snippets or {}
@@ -491,6 +497,27 @@ class Actions:
         """
         self._get_menu(**kwargs).addSeparator()
 
+    def add_mouse_gesture(self, name, gesture, docstring):
+        """Describe a mouse gesture in the GUI's reference of shortcuts and commands
+        (**Help > Show shortcuts and commands**).
+
+        A view handles its mouse gestures in its mouse event handlers, so this only adds a row
+        to the reference: it creates no action, menu item or keyboard shortcut.
+
+        Parameters
+        ----------
+
+        name : str
+            Name of the gesture, shown like an action name: `draw_split_box` is shown as
+            "Draw split box".
+        gesture : str
+            The keys and mouse buttons of the gesture, for example `alt+left drag`.
+        docstring : str
+            What the gesture does.
+
+        """
+        self._mouse_gestures[name] = Bunch(name=name, gesture=gesture, docstring=docstring)
+
     def disable(self, name=None):
         """Disable all actions, or only one if a name is passed."""
         if name is None:
@@ -535,10 +562,11 @@ class Actions:
         delattr(self, name)
 
     def remove_all(self):
-        """Remove all actions."""
+        """Remove all actions and mouse gestures."""
         names = sorted(self._actions_dict.keys())
         for name in names:
             self.remove(name)
+        self._mouse_gestures.clear()
 
     @property
     def shortcuts(self):

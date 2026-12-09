@@ -732,6 +732,46 @@ def test_waveform_view_split_box_modifier(qtbot, gui, monkeypatch):
     _stop_and_close(qtbot, v)
 
 
+def _gesture_rows(gui):
+    """Rows of the split box gestures in the GUI's reference of shortcuts and commands."""
+    reference = gui.show_shortcuts_and_commands()
+    entries = reference.entries
+    rows = [
+        [entries.item(row, column).text() for column in range(3)]
+        for row in range(entries.rowCount())
+    ]
+    reference.close()
+    return [row for row in rows if row[1].endswith(' split box')]
+
+
+def test_waveform_view_split_box_gestures_in_shortcut_reference(qtbot, gui):
+    v = _box_view(qtbot, gui, split_waveforms=lambda cluster_id: [])
+    assert _gesture_rows(gui) == [
+        [v.name, 'Delete split box', 'alt+right click on a box'],
+        [v.name, 'Draw split box', 'alt+left drag'],
+        [v.name, 'Move or resize split box', 'alt+left drag on a box'],
+    ]
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_box_gestures_follow_modifier(qtbot, gui, monkeypatch):
+    monkeypatch.setattr(WaveformView, 'split_box_modifier', 'Shift')
+    v = _box_view(qtbot, gui, split_waveforms=lambda cluster_id: [])
+    assert [row[2] for row in _gesture_rows(gui)] == [
+        'shift+right click on a box',
+        'shift+left drag',
+        'shift+left drag on a box',
+    ]
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_box_gestures_need_split_waveforms(qtbot, gui):
+    # Without `split_waveforms` the view cannot split, so the reference does not list the boxes.
+    v = _box_view(qtbot, gui)
+    assert _gesture_rows(gui) == []
+    _stop_and_close(qtbot, v)
+
+
 def test_waveform_view_split_box_modifier_invalid(qtbot, gui, monkeypatch):
     # Control selects a channel on click, and a typo would silently disable the gestures.
     for value in ('Control', 'alt', None):

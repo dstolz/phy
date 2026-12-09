@@ -2931,11 +2931,15 @@ class BaseController:
 
         @connect(sender=self.supervisor)
         def on_select(sender, cluster_ids, update_views=True):
-            # Update the amplitude view when the cluster selection changes,
-            # because the best channels change as well.
-            if update_views and view.amplitudes_type == 'raw' and len(cluster_ids):
-                # Update the channel used in the amplitude when the cluster selection changes.
-                self.selection.channel_id = self.get_best_channel(cluster_ids[0])
+            # A channel or feature dimension clicked in the waveform or feature view applies
+            # to the selection it was clicked for, as the feature view's clicked channels do.
+            # A new selection starts again on the best channel of its first cluster: another
+            # cluster may have no features on the clicked channel, which would show as zero
+            # amplitudes. This handler is connected before the view's own, so the view and a
+            # threshold split both read the new channel.
+            if update_views:
+                self.selection.pop('channel_id', None)
+                self.selection.pop('feature_pc', None)
             if not split_is_eligible():
                 view.clear_amplitude_split_threshold()
 

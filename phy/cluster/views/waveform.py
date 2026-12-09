@@ -362,7 +362,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     `'Alt'` (default), `'Shift'` or `'Meta'`. Set it before the view is created, for example
     in a plugin, when the window manager takes `Alt`+drag to move windows (many Linux
     desktops). Any other value, `'Control'` included, raises a `ValueError` when the view is
-    created.
+    created. **Help > Show shortcuts and commands** lists the box gestures with this key.
 
     Constructor
     -----------
@@ -1023,6 +1023,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         )
         self.actions.add(self.clear_waveform_split_boxes, show_shortcut=False)
         self.actions.separator()
+        self._add_split_box_gestures()
 
         connect(self.on_request_split)
 
@@ -1223,6 +1224,29 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
                 f'not {modifier!r}.'
             )
         return modifier
+
+    def _add_split_box_gestures(self):
+        """List the split box gestures, with their modifier key, in the GUI's reference of
+        shortcuts and commands, when the view can split."""
+        if self._split_waveforms is None:
+            return
+        key = self._split_box_modifier_name().lower()
+        self.actions.add_mouse_gesture(
+            'draw_split_box',
+            f'{key}+left drag',
+            'Draw a voltage/time box on a channel, with one cluster shown as individual '
+            'waveforms. The split action (K by default) splits off the spikes whose waveforms '
+            'pass through every box.',
+        )
+        self.actions.add_mouse_gesture(
+            'move_or_resize_split_box',
+            f'{key}+left drag on a box',
+            'Move a split box by dragging inside it, or resize it by dragging an edge or a '
+            'corner.',
+        )
+        self.actions.add_mouse_gesture(
+            'delete_split_box', f'{key}+right click on a box', 'Delete a split box.'
+        )
 
     def _split_boxes_visible(self):
         """Whether split boxes apply to what is displayed: the individual waveforms of the one

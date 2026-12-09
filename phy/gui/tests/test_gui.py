@@ -166,6 +166,25 @@ def test_gui_shortcut_reference_refreshes_plugin_actions(gui, qtbot):
     assert reference.entries.item(0, 4).text() == 'Run the plugin action.'
 
 
+def test_gui_shortcut_reference_lists_mouse_gestures(gui, qtbot):
+    plugin_actions = Actions(gui, name='Plugin')
+    plugin_actions.add_mouse_gesture('draw_thing', 'alt+left drag', 'Draw a thing.')
+
+    # A mouse gesture is not an action: no QAction, no menu item, no shortcut.
+    assert 'draw_thing' not in plugin_actions
+    assert plugin_actions.get('draw_thing') is None
+
+    reference = gui.show_shortcuts_and_commands()
+    qtbot.keyClicks(reference.search, 'left drag')
+    assert reference.entries.rowCount() == 1
+    row = [reference.entries.item(0, column).text() for column in range(5)]
+    assert row == ['Plugin', 'Draw thing', 'alt+left drag', '-', 'Draw a thing.']
+
+    plugin_actions.remove_all()
+    reference.refresh()
+    assert reference.entries.item(0, 0).text() == 'No matching shortcuts or commands.'
+
+
 def test_gui_creator(tempdir, qtbot):
     class MyCanvas(BaseCanvas):
         def __init__(self, *args, **kwargs):
