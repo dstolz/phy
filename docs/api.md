@@ -7897,9 +7897,12 @@ GUI is closed. To be overridden.
 This view displays a 4x4 subplot matrix with different projections of the principal
 component features. This view keeps track of which channels are currently shown.
 
-When the mouse rests on a spike, the view emits `spike_hovered`, and the GUI highlights the
-spike's waveform in the Waveform View (see `HoverSpikeMixin`). It is on by default, and
-`toggle_highlight_waveform_on_hover` in the view menu turns it off.
+When the mouse rests on a spike, the view draws it in `hovered_spike_color` in every
+subplot and emits `spike_hovered`, and the GUI highlights the spike's waveform in the
+Waveform View (see `HoverSpikeMixin`). It is on by default, and
+`toggle_highlight_waveform_on_hover` in the view menu turns it off. Conversely,
+`set_hovered_spike()` draws a spike hovered in another view, such as a waveform under the
+mouse cursor in the Waveform View, in every subplot.
 
 From its third point, the lasso is previewed: the spikes of the selected clusters inside it
 are drawn in `split_preview_color` in every subplot, and in the other views of the GUI that
@@ -8068,7 +8071,8 @@ Select a feature dimension by clicking on a box in the feature view.
 
 **`FeatureView.on_mouse_move(self, e)`**
 
-Highlight the waveform of the hovered spike in the Waveform View, if enabled.
+Highlight the hovered spike in every subplot and its waveform in the Waveform View,
+if enabled.
 
 ---
 
@@ -8172,6 +8176,21 @@ Change the grid dim dynamically.
 
 ---
 
+#### FeatureView.set_hovered_spike
+
+
+**`FeatureView.set_hovered_spike(self, spike_id=None, cluster_id=None)`**
+
+Draw a spike hovered in another view, such as a waveform in the Waveform View, in
+every subplot, in `hovered_spike_color`, or stop drawing it with `spike_id=None`.
+
+A spike that the view does not display is placed with `spike_features` and
+`spike_attributes`, and is not drawn without them. The spike under the mouse cursor in
+this view takes precedence. `cluster_id` is not used. Nothing is loaded while the view
+is hidden.
+
+---
+
 #### FeatureView.set_state
 
 
@@ -8232,7 +8251,7 @@ Toggle the automatic selection of channels when the cluster selection changes.
 
 **`FeatureView.toggle_highlight_waveform_on_hover(self, checked)`**
 
-Highlight the waveform of the spike under the mouse cursor in the Waveform View.
+Highlight the spike under the mouse cursor, and its waveform in the Waveform View.
 
 ---
 
@@ -11674,6 +11693,24 @@ are saved in `~/.phy/screenshots/`.
 
 ---
 
+#### TraceImageView.set_hovered_spike
+
+
+**`TraceImageView.set_hovered_spike(self, spike_id=None, spike_time=None, channel_ids=None, cluster_id=None)`**
+
+Emphasize a spike hovered in another view, such as a point of the Feature View or a
+waveform of the Waveform View, or stop with `spike_id=None`.
+
+The spike occurs at `spike_time`, in seconds. Its waveform on the channels
+`channel_ids`, taken from the displayed traces, is drawn over them in
+`hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
+channel, and the status bar names the spike and its cluster `cluster_id`. When the
+spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
+centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
+Nothing happens while the view is hidden.
+
+---
+
 #### TraceImageView.set_interval
 
 
@@ -11747,6 +11784,16 @@ When on, the view is automatically updated when the cluster selection changes.
 **`TraceImageView.toggle_background_prefetch(self, checked)`**
 
 Allow background lookahead for this view until the GUI is closed.
+
+---
+
+#### TraceImageView.toggle_go_to_hovered_spike
+
+
+**`TraceImageView.toggle_go_to_hovered_spike(self, checked)`**
+
+Go to the spike hovered in another view when it is outside the displayed
+interval.
 
 ---
 
@@ -11890,6 +11937,14 @@ Time at the center of the window.
 ### phy.cluster.TraceView
 
 This view shows the raw traces along with spike waveforms.
+
+`set_hovered_spike()` emphasizes a spike hovered in another view, such as a point of the
+Feature View or a waveform of the Waveform View: its waveform is drawn over the traces in
+`hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
+channel at its time, and the status bar names the spike. When the spike is outside the
+displayed interval, the view goes to it once it has stayed hovered for
+`go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
+when the GUI sets `hover_linked`, switches this off.
 
 **Constructor**
 
@@ -12202,6 +12257,24 @@ are saved in `~/.phy/screenshots/`.
 
 ---
 
+#### TraceView.set_hovered_spike
+
+
+**`TraceView.set_hovered_spike(self, spike_id=None, spike_time=None, channel_ids=None, cluster_id=None)`**
+
+Emphasize a spike hovered in another view, such as a point of the Feature View or a
+waveform of the Waveform View, or stop with `spike_id=None`.
+
+The spike occurs at `spike_time`, in seconds. Its waveform on the channels
+`channel_ids`, taken from the displayed traces, is drawn over them in
+`hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
+channel, and the status bar names the spike and its cluster `cluster_id`. When the
+spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
+centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
+Nothing happens while the view is hidden.
+
+---
+
 #### TraceView.set_interval
 
 
@@ -12275,6 +12348,16 @@ When on, the view is automatically updated when the cluster selection changes.
 **`TraceView.toggle_background_prefetch(self, checked)`**
 
 Allow background lookahead for this view until the GUI is closed.
+
+---
+
+#### TraceView.toggle_go_to_hovered_spike
+
+
+**`TraceView.toggle_go_to_hovered_spike(self, checked)`**
+
+Go to the spike hovered in another view when it is outside the displayed
+interval.
 
 ---
 
@@ -12512,6 +12595,8 @@ shows and this view does not, at most `split_preview_max_spikes` of them, loaded
 
 With `toggle_highlight_waveform_on_hover` checked in the view menu, the individual
 waveform under the mouse cursor is drawn in white and its spike is shown in the status bar.
+The view then emits `spike_hovered` with the keyword argument `spike_id`, the spike of that
+waveform or None, and the GUI highlights the spike in the Feature View.
 `set_hovered_spike()` does the same for a spike hovered in another view, such as the
 Feature View.
 

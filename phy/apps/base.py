@@ -736,7 +736,7 @@ class WaveformMixin:
             """Highlight the waveform of the spike under the mouse cursor in another view of
             this GUI, such as the Feature View."""
             gui = getattr(view, 'gui', None)
-            if gui is None or getattr(sender, 'gui', None) is not gui:
+            if sender is view or gui is None or getattr(sender, 'gui', None) is not gui:
                 return
             cluster_id = None
             if spike_id is not None:
@@ -999,8 +999,18 @@ class FeatureMixin:
         connect(view.on_select_channel)
         connect(view.on_request_split)
 
+        @connect(event='spike_hovered')
+        def on_spike_hovered(sender, spike_id=None):
+            """Highlight in every subplot the spike under the mouse cursor in another view of
+            this GUI, such as a waveform in the Waveform View."""
+            gui = getattr(view, 'gui', None)
+            if sender is view or gui is None or getattr(sender, 'gui', None) is not gui:
+                return
+            view.set_hovered_spike(spike_id)
+
         @connect(sender=view)
         def on_close_view(view_, gui):
+            unconnect(on_spike_hovered)
             unconnect(on_toggle_spike_reorder)
             unconnect(on_select_feature)
             unconnect(view.on_select_channel)
@@ -1863,6 +1873,30 @@ class TraceMixin:
         view.traces = _get_traces
         view.ex_status = self.raw_data_filter.current
         self._trace_prefetch.register(view)
+        # The hovered spike's waveform spans the spike waveforms drawn over the traces.
+        view.hovered_waveform_duration = 1e-3 * self.waveform_duration
+        view.hover_linked = True
+
+        @connect(event='spike_hovered')
+        def on_spike_hovered(sender, spike_id=None):
+            """Emphasize the spike under the mouse cursor in another view of this GUI, such as
+            the Feature View or the Waveform View."""
+            gui = getattr(view, 'gui', None)
+            if gui is None or sender is view or getattr(sender, 'gui', None) is not gui:
+                return
+            if spike_id is None:
+                view.set_hovered_spike(None)
+                return
+            # The live clustering, not the one on disk, gives the spike's cluster, and the
+            # waveform is drawn on the channels of the spike waveforms of that cluster.
+            cluster_id = int(self.supervisor.clustering.spike_clusters[spike_id])
+            channel_ids, _ = self.get_channel_amplitudes(cluster_id)
+            view.set_hovered_spike(
+                spike_id,
+                spike_time=float(self.model.spike_times[spike_id]),
+                channel_ids=channel_ids,
+                cluster_id=cluster_id,
+            )
 
         @connect(sender=view)
         def on_select_spike(sender, channel_id=None, spike_id=None, cluster_id=None):
@@ -1881,6 +1915,7 @@ class TraceMixin:
 
         @connect(sender=view)
         def on_close_view(view_, gui):
+            unconnect(on_spike_hovered)
             unconnect(on_select_spike)
             unconnect(on_time_range_selected)
             unconnect(on_select_time)

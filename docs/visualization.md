@@ -257,8 +257,10 @@ under the mouse cursor in white over the others, and the view's status bar
 shows its spike and cluster. A waveform is under the cursor when it passes
 within a few pixels of it, on any channel; among several, the one nearest to the
 cursor at the cursor's time is chosen. The highlight is off by default, and the
-choice is remembered across sessions. The waveform of a spike under the mouse
-cursor in the Feature View is highlighted the same way (see below).
+choice is remembered across sessions. The spike of the waveform under the
+cursor is also drawn as a white point in every subplot of the Feature View. The
+waveform of a spike under the mouse cursor in the Feature View is highlighted the
+same way (see below).
 
 #### Splitting with waveform boxes
 
@@ -398,8 +400,8 @@ This view shows the principal component features of a selection of spikes in the
 
 Background spikes from all clusters are shown in grey.
 
-Rest the mouse cursor on a point to highlight that spike's waveform in white in
-the Waveform View, and name the spike and its cluster in the Waveform View's
+Rest the mouse cursor on a point to draw that spike as a larger white point in
+every subplot, highlight its waveform in white in the Waveform View, and name the spike and its cluster in the Waveform View's
 status bar. The spikes of the selected clusters are found before the gray
 background spikes. A spike that the Waveform View does not display, such as a
 background spike, is loaded from the stored waveform subset or the raw data and
@@ -407,6 +409,12 @@ drawn on every displayed channel. The highlight shows over individual and mean
 waveforms, not over templates, which are in other units. It is on by default;
 **Toggle highlight waveform on hover** in the Feature View's menu turns it off,
 and the choice is remembered across sessions.
+
+Conversely, with **Toggle highlight waveform on hover** checked in the Waveform
+View, the spike of the waveform under the mouse cursor there is drawn as a white
+point in every subplot of the Feature View. A spike that the Feature View does
+not display, as the two views sample different spikes, is placed from its
+features.
 
 #### Lasso preview
 
@@ -581,6 +589,17 @@ end, and reads the current selection and threshold each time. If no pair
 qualifies, or no Correlogram View is open, the current time stays unchanged.
 Short intervals identify candidates for inspection; they do not by themselves
 establish that either spike should be excluded.
+
+The spike under the mouse cursor in another view, a point in the Feature View
+or a waveform in the Waveform View (with **Toggle highlight waveform on hover**
+checked there), is emphasized in the raw traces: its waveform is drawn in white
+on the best channels of its cluster, in front of a light band across every
+channel at its time, and the status bar names the spike and its cluster. This
+works for any spike, including spikes of clusters that are not selected. When
+the spike is outside the displayed interval, the Trace View centers on it once
+the mouse has rested on it for a moment. **Toggle go to hovered spike** in the
+Trace View's menu turns this off, so that only spikes inside the interval are
+emphasized; the choice is remembered across sessions.
 
 #### Keyboard shortcuts
 

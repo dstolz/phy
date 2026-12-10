@@ -10,9 +10,16 @@ import logging
 import numpy as np
 from phylib.utils import Bunch, emit
 
+from phy.gui.qt import QTimer
 from phy.plot.interact import Stacked
 from phy.plot.transform import NDC, Range, _fix_coordinate_in_visual
-from phy.plot.visuals import ImageVisual, PlotVisual, TextVisual, UniformPlotVisual
+from phy.plot.visuals import (
+    ImageVisual,
+    PatchVisual,
+    PlotVisual,
+    TextVisual,
+    UniformPlotVisual,
+)
 from phy.utils.color import (
     _continuous_colormap,
     add_alpha,
@@ -121,6 +128,14 @@ def _iter_spike_waveforms(
 class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
     """This view shows the raw traces along with spike waveforms.
 
+    `set_hovered_spike()` emphasizes a spike hovered in another view, such as a point of the
+    Feature View or a waveform of the Waveform View: its waveform is drawn over the traces in
+    `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
+    channel at its time, and the status bar names the spike. When the spike is outside the
+    displayed interval, the view goes to it once it has stayed hovered for
+    `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
+    when the GUI sets `hover_linked`, switches this off.
+
     Constructor
     -----------
 
@@ -157,6 +172,23 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
     default_trace_color = (0.5, 0.5, 0.5, 1)
     trace_color_0 = (0.353, 0.161, 0.443)
     trace_color_1 = (0.133, 0.404, 0.396)
+
+    # The spike hovered in another view, see `set_hovered_spike()`.
+    hovered_spike_color = (1.0, 1.0, 1.0, 1.0)
+    hovered_spike_band_color = (1.0, 1.0, 1.0, 0.15)
+    # Minimum width of the band in pixels.
+    hovered_spike_band_width = 8
+    # Duration in seconds of the hovered spike's waveform, set by the GUI to the duration of
+    # the spike waveforms drawn over the traces.
+    hovered_waveform_duration = 1e-3
+    # Whether to go to a hovered spike outside the displayed interval, and after how many
+    # seconds of hovering it.
+    go_to_hovered_spike = True
+    go_to_hovered_spike_delay = 0.3
+    # Whether the GUI sends the spikes hovered in its other views, set before attaching the
+    # view, which then shows `toggle_go_to_hovered_spike` in its menu.
+    hover_linked = False
+
     default_shortcuts = {
         'change_trace_size': 'ctrl+wheel',
         'switch_color_scheme': 'shift+wheel',
@@ -209,6 +241,12 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self._short_isi_time = None
         self._short_isi_period = None
 
+        # The spike hovered in another view, see `set_hovered_spike()`, the displayed traces
+        # from which its waveform is taken, and the timer to go to it.
+        self._hovered_spike = None
+        self._traces_data = None
+        self._go_to_hovered_timer = None
+
         # Sample rate.
         assert sample_rate > 0
         self.sample_rate = float(sample_rate)
@@ -248,6 +286,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             'do_show_labels',
             'show_all_spikes',
             'auto_scale',
+            'go_to_hovered_spike',
         )
         self.local_state_attrs += (
             'interval',
@@ -268,6 +307,12 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self.canvas.set_layout('stacked', n_plots=self.n_channels)
         self.canvas.enable_axes(show_y=False)
 
+        # The band across every channel at the time of the hovered spike, behind the traces,
+        # in the coordinates of the whole canvas rather than of one channel.
+        self.hover_band_visual = PatchVisual(primitive_type='triangle_strip')
+        self.hover_band_visual.hide()
+        self.canvas.add_visual(self.hover_band_visual, exclude_origins=(self.canvas.stacked,))
+
         self.trace_visual = UniformPlotVisual()
         # Gradient of color for the traces.
         if self.trace_color_0 and self.trace_color_1:
@@ -280,6 +325,11 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
 
         self.waveform_visual = PlotVisual()
         self.canvas.add_visual(self.waveform_visual)
+
+        # The waveform of the hovered spike, over the other waveforms.
+        self.hover_visual = PlotVisual()
+        self.hover_visual.hide()
+        self.canvas.add_visual(self.hover_visual)
 
         self.text_visual = TextVisual()
         _fix_coordinate_in_visual(self.text_visual, 'x')
@@ -424,6 +474,8 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         if update_waveforms:
             # Load the traces in the interval.
             traces = self.traces(self._interval)
+            # The waveform of a hovered spike is taken from the displayed traces.
+            self._traces_data = traces.data
 
         if update_traces:
             logger.log(5, 'Redraw the entire trace view.')
@@ -450,6 +502,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         if update_waveforms:
             self._plot_waveforms(traces.get('waveforms', []))
 
+        self._update_hovered_spike_visual()
         self._update_axes()
         self.canvas.update()
 
@@ -507,6 +560,8 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
 
     def on_select(self, cluster_ids=None, **kwargs):
         self._short_isi_time = None
+        # Do not leave the new selection's interval for a spike hovered before it.
+        self._cancel_go_to_hovered_spike()
         self.cluster_ids = cluster_ids
         if not cluster_ids:
             return
@@ -522,6 +577,13 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self.actions.add(
             self.toggle_highlighted_spikes, checkable=True, checked=self.show_all_spikes
         )
+        if self.hover_linked:
+            self.actions.add(
+                self.toggle_go_to_hovered_spike,
+                checkable=True,
+                checked=self.go_to_hovered_spike,
+                show_shortcut=False,
+            )
         self.actions.add(self.toggle_auto_scale, checkable=True, checked=self.auto_scale)
         self.actions.add(self.switch_origin)
         self.actions.separator()
@@ -554,7 +616,12 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
     @property
     def status(self):
         a, b = self._interval
-        return f'[{a:.2f}s - {b:.2f}s]. Color scheme: {self.color_scheme}.'
+        status = f'[{a:.2f}s - {b:.2f}s]. Color scheme: {self.color_scheme}.'
+        h = self._hovered_spike
+        if h is not None and self._in_interval(h.spike_time):
+            cluster = f' (cluster {h.cluster_id})' if h.cluster_id is not None else ''
+            status += f' Spike {h.spike_id:,}{cluster}.'
+        return status
 
     # Origin
     # -------------------------------------------------------------------------
@@ -714,6 +781,154 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         t, h = self.time, self.half_duration
         h /= self.scaling_coeff_x
         self.set_interval((t - h, t + h))
+
+    # Spike hovered in another view
+    # -------------------------------------------------------------------------
+
+    def set_hovered_spike(self, spike_id=None, spike_time=None, channel_ids=None, cluster_id=None):
+        """Emphasize a spike hovered in another view, such as a point of the Feature View or a
+        waveform of the Waveform View, or stop with `spike_id=None`.
+
+        The spike occurs at `spike_time`, in seconds. Its waveform on the channels
+        `channel_ids`, taken from the displayed traces, is drawn over them in
+        `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
+        channel, and the status bar names the spike and its cluster `cluster_id`. When the
+        spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
+        centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
+        Nothing happens while the view is hidden.
+
+        """
+        hovered = None
+        if (
+            spike_id is not None
+            and spike_time is not None
+            and not self._closed
+            and getattr(self, '_dock_visible', True)
+            and getattr(self, 'hover_visual', None) is not None
+        ):
+            channel_ids = np.asarray(
+                channel_ids if channel_ids is not None else (), dtype=np.int64
+            ).ravel()
+            channel_ids = channel_ids[(channel_ids >= 0) & (channel_ids < self.n_channels)]
+            hovered = Bunch(
+                spike_id=int(spike_id),
+                spike_time=float(spike_time),
+                channel_ids=channel_ids,
+                cluster_id=None if cluster_id is None else int(cluster_id),
+            )
+        self._cancel_go_to_hovered_spike()
+        if hovered is None and self._hovered_spike is None:
+            return
+        self._hovered_spike = hovered
+        self._update_hovered_spike_visual()
+        self.canvas.update()
+        self.update_status()
+        if (
+            hovered is None
+            or not self.go_to_hovered_spike
+            or self._in_interval(hovered.spike_time)
+        ):
+            return
+        if self.go_to_hovered_spike_delay <= 0:
+            self._go_to_hovered_spike()
+            return
+        if self._go_to_hovered_timer is None:
+            self._go_to_hovered_timer = QTimer()
+            self._go_to_hovered_timer.setSingleShot(True)
+            self._go_to_hovered_timer.timeout.connect(self._go_to_hovered_spike)
+        self._go_to_hovered_timer.start(int(1000 * self.go_to_hovered_spike_delay))
+
+    def toggle_go_to_hovered_spike(self, checked):
+        """Go to the spike hovered in another view when it is outside the displayed
+        interval."""
+        self.go_to_hovered_spike = bool(checked)
+        if not checked:
+            self._cancel_go_to_hovered_spike()
+
+    def _in_interval(self, time):
+        return self._interval is not None and self._interval[0] <= time < self._interval[1]
+
+    def _cancel_go_to_hovered_spike(self):
+        if self._go_to_hovered_timer is not None:
+            self._go_to_hovered_timer.stop()
+
+    def _go_to_hovered_spike(self):
+        """Center the view on the hovered spike, if it is still hovered and outside."""
+        h = self._hovered_spike
+        if (
+            h is None
+            or self._closed
+            or not self.go_to_hovered_spike
+            or not getattr(self, '_dock_visible', True)
+            or self._in_interval(h.spike_time)
+        ):
+            return
+        self.go_to(h.spike_time)
+
+    def _hovered_spike_samples(self):
+        """Return the samples `(i0, i1)` of the hovered spike's waveform in the displayed
+        traces, or None. The waveform is centered on the spike, as the spike waveforms drawn
+        over the traces, and cut at the edges of the interval."""
+        h = self._hovered_spike
+        data = self._traces_data
+        if h is None or data is None or not self._in_interval(h.spike_time):
+            return None
+        sr = self.sample_rate
+        ns = max(2, int(round(self.hovered_waveform_duration * sr)))
+        k = ns // 2
+        s = int(round(h.spike_time * sr)) - int(round(self._interval[0] * sr))
+        i0, i1 = max(s - k, 0), min(s - k + ns, len(data))
+        return (i0, i1) if i1 - i0 >= 2 else None
+
+    def _update_hovered_spike_visual(self):
+        """Draw the hovered spike's waveform and band, or hide them."""
+        band, wave = getattr(self, 'hover_band_visual', None), getattr(self, 'hover_visual', None)
+        if band is None or wave is None:
+            return
+        samples = self._hovered_spike_samples()
+        db = getattr(self, 'data_bounds', None)
+        if samples is None or db is None:
+            band.hide()
+            wave.hide()
+            return
+        i0, i1 = samples
+        t0 = self._interval[0]
+        x0, x1 = t0 + i0 * self.dt, t0 + (i1 - 1) * self.dt
+        # A waveform of a millisecond is a few pixels wide in an interval of a quarter second:
+        # the band is at least `hovered_spike_band_width` pixels wide, at the current zoom.
+        w = self.canvas.get_size()[0]
+        panzoom = getattr(self.canvas, 'panzoom', None)
+        zoom = float(np.asarray(panzoom._zoom_aspect())[0]) if panzoom is not None else 1.0
+        if w > 0 and zoom > 0:
+            half = 0.5 * self.hovered_spike_band_width * (db[2] - db[0]) / (w * zoom)
+            xm = self._hovered_spike.spike_time
+            x0, x1 = min(x0, xm - half), max(x1, xm + half)
+        # Not `canvas.update_visual()`, which would set the channel of every vertex: the band
+        # is outside the channels' layout.
+        band.set_data(
+            pos=np.array([[x0, -1.0], [x1, -1.0], [x0, 1.0], [x1, 1.0]]),
+            color=self.hovered_spike_band_color,
+            data_bounds=(db[0], -1.0, db[2], 1.0),
+        )
+        band.show()
+        channel_ids = self._hovered_spike.channel_ids
+        if not len(channel_ids):
+            wave.hide()
+            return
+        n_samples, n_channels = i1 - i0, len(channel_ids)
+        t = np.tile(t0 + self.dt * np.arange(i0, i1), (n_channels, 1))
+        y = np.asarray(self._traces_data[i0:i1, channel_ids], dtype=np.float64).T
+        box_index = np.repeat(self.channel_y_ranks[channel_ids][:, np.newaxis], n_samples, axis=0)
+        wave.reset_batch()
+        wave.add_batch_data(
+            box_index=box_index,
+            x=t,
+            y=y,
+            color=self.hovered_spike_color,
+            data_bounds=db,
+        )
+        self.canvas.update_visual(wave)
+        wave.show()
 
     # Misc
     # -------------------------------------------------------------------------

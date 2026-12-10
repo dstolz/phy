@@ -189,6 +189,16 @@ behavior they verify rather than listed separately.
   view's status bar names its spike and cluster. It finds the waveform on any
   channel, including where the plots of channels overlap and where waveforms are
   drawn outside their channel's plot.
+- The spike under the mouse cursor in the Feature View is drawn as a larger
+  white point in every subplot, and so is the spike of the waveform under the
+  mouse cursor in the Waveform View (with **Toggle highlight waveform on hover**
+  checked there), including spikes that the Feature View does not display.
+- The Trace View emphasizes the spike under the mouse cursor in the Feature View
+  or the Waveform View: its waveform is drawn in white over the raw traces, in
+  front of a light band across every channel, and the status bar names the
+  spike. When the spike is outside the displayed interval, the Trace View goes
+  to it after the mouse rests on it for 0.3 s; **Toggle go to hovered spike** in
+  the Trace View's menu turns this off.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands

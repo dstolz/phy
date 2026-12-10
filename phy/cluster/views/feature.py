@@ -70,9 +70,12 @@ class FeatureView(
     """This view displays a 4x4 subplot matrix with different projections of the principal
     component features. This view keeps track of which channels are currently shown.
 
-    When the mouse rests on a spike, the view emits `spike_hovered`, and the GUI highlights the
-    spike's waveform in the Waveform View (see `HoverSpikeMixin`). It is on by default, and
-    `toggle_highlight_waveform_on_hover` in the view menu turns it off.
+    When the mouse rests on a spike, the view draws it in `hovered_spike_color` in every
+    subplot and emits `spike_hovered`, and the GUI highlights the spike's waveform in the
+    Waveform View (see `HoverSpikeMixin`). It is on by default, and
+    `toggle_highlight_waveform_on_hover` in the view menu turns it off. Conversely,
+    `set_hovered_spike()` draws a spike hovered in another view, such as a waveform under the
+    mouse cursor in the Waveform View, in every subplot.
 
     From its third point, the lasso is previewed: the spikes of the selected clusters inside it
     are drawn in `split_preview_color` in every subplot, and in the other views of the GUI that
@@ -113,6 +116,9 @@ class FeatureView(
     # Most spike sets whose positions in the subplot of the lasso are kept until the next plot,
     # see `spikes_in_lasso()`: one per other view previewing the lasso, and spares.
     _lasso_cache_size = 4
+
+    # The spike under the mouse cursor, here or in another view, drawn in every subplot.
+    hovered_spike_color = (1.0, 1.0, 1.0, 1.0)
 
     # Whether to disable automatic selection of channels.
     fixed_channels = False
@@ -172,6 +178,13 @@ class FeatureView(
         self.split_preview_visual = ScatterVisual()
         self.split_preview_visual.hide()
         self.canvas.add_visual(self.split_preview_visual)
+
+        # The spike under the mouse cursor, here or in another view, drawn over everything
+        # in every subplot. See `set_hovered_spike()`.
+        self._linked_hover_spike_id = None
+        self.hover_visual = ScatterVisual()
+        self.hover_visual.hide()
+        self.canvas.add_visual(self.hover_visual)
 
     def set_grid_dim(self, grid_dim):
         """Change the grid dim dynamically.
@@ -440,6 +453,7 @@ class FeatureView(
         # The positions of spikes in the subplot of the lasso may have changed.
         self._lasso_cache.clear()
         self._replot_split_preview()
+        self._update_hovered_spike_visual()
         self.canvas.update()
 
     def attach(self, gui):
@@ -585,8 +599,110 @@ class FeatureView(
         return None
 
     def on_mouse_move(self, e):
-        """Highlight the waveform of the hovered spike in the Waveform View, if enabled."""
+        """Highlight the hovered spike in every subplot and its waveform in the Waveform View,
+        if enabled."""
         self._update_spike_hover(e)
+
+    # Hovered spike
+    # -------------------------------------------------------------------------
+
+    def _on_own_spike_hovered(self):
+        self._update_hovered_spike_visual()
+        if not self._closed:
+            self.canvas.update()
+
+    def set_hovered_spike(self, spike_id=None, cluster_id=None):
+        """Draw a spike hovered in another view, such as a waveform in the Waveform View, in
+        every subplot, in `hovered_spike_color`, or stop drawing it with `spike_id=None`.
+
+        A spike that the view does not display is placed with `spike_features` and
+        `spike_attributes`, and is not drawn without them. The spike under the mouse cursor in
+        this view takes precedence. `cluster_id` is not used. Nothing is loaded while the view
+        is hidden.
+
+        """
+        spike_id = None if spike_id is None else int(spike_id)
+        if spike_id == self._linked_hover_spike_id:
+            return
+        self._linked_hover_spike_id = spike_id
+        self._update_hovered_spike_visual()
+        if not self._closed:
+            self.canvas.update()
+
+    def _hovered_marker_size(self):
+        return 2 * self._marker_size + 4
+
+    def _spike_subplot_points(self, spike_id):
+        """Return the position of a spike in every subplot, a list of Bunch with `box`, `x`,
+        `y` and `data_bounds`."""
+        out = []
+        # A displayed spike: every subplot shows the same spikes of a cluster.
+        boxes = set()
+        for p in self._hover_points:
+            if p.box in boxes:
+                continue
+            found = np.flatnonzero(np.asarray(p.spike_ids) == spike_id)
+            if len(found):
+                k = int(found[0])
+                out.append(Bunch(box=p.box, x=p.x[k], y=p.y[k], data_bounds=p.data_bounds))
+                boxes.add(p.box)
+        if out or not self.channel_ids:
+            return out
+        # Another spike, placed like the lasso preview places the spikes of other views.
+        bounds = {}
+        for p in self._hover_points:
+            # The bounds of the selected clusters, else of the background spikes.
+            if p.cluster_id is not None or p.box not in bounds:
+                bounds[p.box] = p.data_bounds
+        values = {}
+        spike_ids = np.array([spike_id], dtype=np.int64)
+
+        def _value(dim):
+            if dim not in values:
+                try:
+                    v = self._spike_axis_data(spike_ids, dim)
+                except Exception as e:  # pragma: no cover
+                    logger.debug('Could not place spike %d on %s: %s', spike_id, dim, e)
+                    v = None
+                values[dim] = float(v[0]) if v is not None and np.isfinite(v[0]) else None
+            return values[dim]
+
+        for i, j, dim_x, dim_y in self._iter_subplots():
+            if (i, j) not in bounds:
+                continue
+            x, y = _value(dim_x), _value(dim_y)
+            if x is None or y is None:
+                continue
+            out.append(Bunch(box=(i, j), x=x, y=y, data_bounds=bounds[(i, j)]))
+        return out
+
+    def _update_hovered_spike_visual(self):
+        """Draw the spike under the mouse cursor, or else the spike hovered in another view,
+        in every subplot, or nothing."""
+        if self._closed:
+            return
+        visual = self.hover_visual
+        spike_id = self._hovered_spike_id
+        if spike_id is None:
+            spike_id = self._linked_hover_spike_id
+        points = []
+        if spike_id is not None and getattr(self, '_dock_visible', True):
+            points = self._spike_subplot_points(spike_id)
+        if not points:
+            visual.hide()
+            return
+        visual.reset_batch()
+        for p in points:
+            visual.add_batch_data(
+                x=np.array([p.x], dtype=np.float64),
+                y=np.array([p.y], dtype=np.float64),
+                color=self.hovered_spike_color,
+                size=self._hovered_marker_size(),
+                data_bounds=p.data_bounds,
+                box_index=p.box,
+            )
+        self.canvas.update_visual(visual)
+        visual.show()
 
     # Lasso and split preview
     # -------------------------------------------------------------------------

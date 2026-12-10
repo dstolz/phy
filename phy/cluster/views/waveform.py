@@ -371,6 +371,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
 
     With `toggle_highlight_waveform_on_hover` checked in the view menu, the individual
     waveform under the mouse cursor is drawn in white and its spike is shown in the status bar.
+    The view then emits `spike_hovered` with the keyword argument `spike_id`, the spike of that
+    waveform or None, and the GUI highlights the spike in the Feature View.
     `set_hovered_spike()` does the same for a spike hovered in another view, such as the
     Feature View.
 
@@ -557,6 +559,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self._preview_wave_timer.timeout.connect(self._preview_waves_step)
         # `(trace set index, trace index)` of the waveform under the mouse cursor.
         self._hovered_trace = None
+        # The spike of the waveform under the mouse cursor sent to the other views.
+        self._sent_hover_spike_id = None
         # The waveform of the spike hovered in another view, see `set_hovered_spike()`.
         self._linked_hover = None
         # Fail when the view is created rather than on the first mouse event.
@@ -1239,6 +1243,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             self._preview_wave_cache = {}
             self._capture = None
             self._capture_cache = None
+            # The other views stop highlighting the spike of the waveform under the cursor.
+            self._hovered_trace = None
+            self._send_hovered_trace()
             unconnect(self.on_request_split)
             unconnect(on_close_view)
 
@@ -1963,9 +1970,25 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             return
         self._hovered_trace = hit
         self._update_hover_visual()
+        self._send_hovered_trace()
         if redraw:
             self.canvas.update()
             self.update_status()
+
+    def _send_hovered_trace(self):
+        """Emit `spike_hovered` with the spike of the waveform under the mouse cursor when it
+        changes, or with `spike_id=None` when there is none, so that the other views of the GUI,
+        such as the Feature View, highlight that spike."""
+        spike_id = None
+        if self._hovered_trace is not None and not self._closed:
+            k, i = self._hovered_trace
+            sets = self._hoverable_traces()
+            if k < len(sets) and sets[k].spike_ids is not None and i < len(sets[k].spike_ids):
+                spike_id = int(sets[k].spike_ids[i])
+        if spike_id == self._sent_hover_spike_id:
+            return
+        self._sent_hover_spike_id = spike_id
+        emit('spike_hovered', self, spike_id=spike_id)
 
     def _clear_hover(self):
         """Forget the waveform under the mouse cursor and the spike hovered in another view,
@@ -1973,6 +1996,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self._hovered_trace = None
         self._linked_hover = None
         self.hover_visual.hide()
+        self._send_hovered_trace()
 
     def _update_hover_visual(self):
         """Draw the waveform under the mouse cursor, or else the waveform of the spike hovered

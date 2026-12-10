@@ -252,7 +252,8 @@ class HoverSpikeMixin(_HoverTargetMixin):
     Once the mouse rests on a spike for `hover_delay` seconds, the view emits `spike_hovered`
     with the keyword argument `spike_id`. When the mouse leaves the spike or the canvas, acts on
     the canvas, or the selection changes, it emits `spike_hovered` with `spike_id=None`. The GUI
-    highlights the waveform of the hovered spike in the Waveform View. The
+    highlights the waveform of the hovered spike in the Waveform View, and the view can
+    highlight the spike itself in `_on_own_spike_hovered()`. The
     `toggle_highlight_waveform_on_hover` action of the view menu switches this on or off; it is
     on by default.
 
@@ -288,7 +289,7 @@ class HoverSpikeMixin(_HoverTargetMixin):
             unconnect(on_close_view)
 
     def toggle_highlight_waveform_on_hover(self, checked):
-        """Highlight the waveform of the spike under the mouse cursor in the Waveform View."""
+        """Highlight the spike under the mouse cursor, and its waveform in the Waveform View."""
         self.highlight_waveform_on_hover = bool(checked)
         if not checked:
             self._end_spike_hover()
@@ -337,6 +338,7 @@ class HoverSpikeMixin(_HoverTargetMixin):
         if spike_id is None or self._closed or spike_id == self._hovered_spike_id:
             return
         self._hovered_spike_id = spike_id
+        self._on_own_spike_hovered()
         emit('spike_hovered', self, spike_id=spike_id)
 
     def _end_spike_hover(self):
@@ -344,7 +346,12 @@ class HoverSpikeMixin(_HoverTargetMixin):
         self._cancel_pending_hover()
         if self._hovered_spike_id is not None:
             self._hovered_spike_id = None
+            self._on_own_spike_hovered()
             emit('spike_hovered', self, spike_id=None)
+
+    def _on_own_spike_hovered(self):
+        """Called when `_hovered_spike_id`, the spike sent to the other views, changes, so that
+        the view can highlight it too. To override."""
 
 
 class HoverWaveformMixin(_HoverTargetMixin):
