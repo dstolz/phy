@@ -750,6 +750,9 @@ class MarkerSizeMixin(BaseWheelMixin):
         assert val > 0
         self._marker_size = val
         self.visual.set_marker_size(val)
+        # The spikes of a split preview are drawn over the others, at the same size.
+        if len(getattr(self, '_split_preview_spike_ids', ())):
+            self._show_split_preview()
         self.canvas.update()
 
     def attach(self, gui):
@@ -785,13 +788,182 @@ class MarkerSizeMixin(BaseWheelMixin):
                 self.decrease_marker_size()
 
 
+_NO_SPIKES = np.array([], dtype=np.int64)
+
+
 class SplitSelectionMixin:
     """Coordinate transient built-in split selections between views in one GUI.
 
-    Split selections are deliberately view-local and transient.  This mixin only
+    Split selections are deliberately view-local and transient.  This mixin
     makes them mutually exclusive; it does not participate in the
     ``request_split`` commit event.
+
+    It also previews a split selection in every view of the GUI that has this mixin: every
+    view draws the spikes it displays that the split action (`K`) would split off in
+    `split_preview_color`, over the other spikes. Each view shows its own sample of spikes, so
+    the view of the split selection, the source, publishes a function telling which spikes it
+    would split off, and the other views call it on the spikes they display. The source emits
+    `split_preview_changed(view, contains)`, where `contains(spike_ids)` returns a boolean
+    array or None if the source cannot tell, and emits it again with `contains=None` when the
+    preview stops.
+
+    A lasso is previewed from its third point and again after every new point, with the
+    `spikes_in_lasso` method of its view, which tests the points it shows itself. The waveform
+    view previews its split boxes with `spikes_in_split_boxes`, from its count of the spikes
+    passing through every box. A view takes part through the hooks
+    `_displayed_spikes_in_lasso()`, `_split_preview_candidates()` and `_show_split_preview()`.
+
     """
+
+    # Color of the spikes that the split selection would split off, in every view.
+    split_preview_color = (1.0, 0.4, 0.1, 1.0)
+    # The split selection previewed in this view, `(view, contains)`, of this view or of
+    # another view of the GUI, or None.
+    _split_preview = None
+    # The displayed spikes that the previewed split selection would split off.
+    _split_preview_spike_ids = _NO_SPIKES
+
+    # Hooks
+    # -------------------------------------------------------------------------
+
+    def spikes_in_lasso(self, spike_ids):
+        """Return a boolean array telling which of these spikes are inside the lasso of this
+        view, or None if the view cannot tell.
+
+        The other views of the GUI call it on the spikes they display, to preview the lasso.
+        Views whose lasso selects spikes override it.
+
+        """
+        return None
+
+    def _displayed_spikes_in_lasso(self):
+        """Return the ids of the spikes this view displays inside its own lasso. To override."""
+        return _NO_SPIKES
+
+    def _displayed_spikes_by_cluster(self):
+        """Return `(cluster_id, spike_ids)` pairs, the displayed spikes of the selected clusters
+        that a split selection can take. To override."""
+        return ()
+
+    def _split_preview_candidates(self):
+        """Return the ids of the displayed spikes that the split preview of another view can
+        draw, or None."""
+        spike_ids = [np.asarray(ids) for _, ids in self._displayed_spikes_by_cluster()]
+        return np.unique(np.concatenate(spike_ids)) if spike_ids else None
+
+    def _show_split_preview(self):
+        """Redraw the displayed spikes, those in `_split_preview_spike_ids` in the preview color.
+        To override."""
+
+    def _own_split_preview_spikes(self):
+        """Return the displayed spikes that the split selection of this view would split off,
+        as a dict `{cluster_id: sorted spike ids}`, or an empty dict if this view does not
+        own the split preview.
+
+        The waveform view draws the waveforms of these spikes when it does not display them.
+
+        """
+        if not self._owns_split_preview() or not len(self._split_preview_spike_ids):
+            return {}
+        out = {}
+        for cluster_id, spike_ids in self._displayed_spikes_by_cluster():
+            spike_ids = np.asarray(spike_ids, dtype=np.int64)
+            spike_ids = spike_ids[np.isin(spike_ids, self._split_preview_spike_ids)]
+            if len(spike_ids):
+                out.setdefault(cluster_id, []).append(spike_ids)
+        return {cluster_id: np.unique(np.concatenate(ids)) for cluster_id, ids in out.items()}
+
+    # Split preview
+    # -------------------------------------------------------------------------
+
+    def _owns_split_preview(self):
+        return self._split_preview is not None and self._split_preview[0] is self
+
+    def _in_lasso(self, pos):
+        """Return which positions, in the coordinates of the lasso polygon, are inside the
+        lasso of this view; a position with a non-finite coordinate is not."""
+        pos = np.asarray(pos, dtype=np.float64).reshape((-1, 2))
+        inside = np.zeros(len(pos), dtype=bool)
+        finite = np.isfinite(pos).all(axis=1)
+        if finite.any():
+            inside[finite] = self.canvas.lasso.in_polygon(pos[finite])
+        return inside
+
+    def _find_split_preview_spike_ids(self):
+        """Return the ids of the displayed spikes that the previewed split selection would
+        split off."""
+        if self._split_preview is None:
+            return _NO_SPIKES
+        source, contains = self._split_preview
+        if source is self:
+            spike_ids = self._displayed_spikes_in_lasso()
+        else:
+            candidates = self._split_preview_candidates()
+            if candidates is None or not len(candidates):
+                return _NO_SPIKES
+            candidates = np.asarray(candidates, dtype=np.int64)
+            inside = contains(candidates)
+            if inside is None:
+                return _NO_SPIKES
+            spike_ids = candidates[np.asarray(inside, dtype=bool)]
+        return np.unique(np.asarray(spike_ids, dtype=np.int64))
+
+    def _update_split_preview(self, redraw=True):
+        """Find the displayed spikes that the previewed split selection would split off, and
+        redraw them if they have changed. Return whether they have changed.
+
+        A view calls it with `redraw=False` while it plots new data, before drawing them.
+
+        """
+        spike_ids = self._find_split_preview_spike_ids()
+        changed = not np.array_equal(spike_ids, self._split_preview_spike_ids)
+        self._split_preview_spike_ids = spike_ids
+        if changed and redraw:
+            self._show_split_preview()
+        return changed
+
+    def _emit_split_preview(self):
+        """Let the other views of the GUI preview the split selection of this view, with the
+        function in `_split_preview`, or stop previewing it."""
+        if self.gui is not None:
+            contains = self._split_preview[1] if self._owns_split_preview() else None
+            emit('split_preview_changed', self, contains=contains)
+
+    def _on_own_lasso_changed(self):
+        """Preview the lasso of this view in every view, from its third point, or stop."""
+        lasso = getattr(self.canvas, 'lasso', None)
+        if lasso is not None and lasso.count >= 3:
+            self._split_preview = (self, self.spikes_in_lasso)
+        elif self._owns_split_preview():
+            self._split_preview = None
+        else:
+            return
+        self._update_split_preview()
+        self._emit_split_preview()
+
+    def _replot_split_preview(self):
+        """Find and draw the displayed spikes of the split preview after this view has
+        plotted new data. If the preview is the lasso of this view, the other views test their
+        spikes again, as the coordinates of the lasso may have changed with the data."""
+        self._update_split_preview(redraw=False)
+        self._show_split_preview()
+        if self._owns_split_preview():
+            self._emit_split_preview()
+
+    def _on_split_preview_changed(self, sender, contains=None):
+        """Preview the split selection of another view of the GUI, or stop previewing it."""
+        if sender is self or getattr(sender, 'gui', None) is not self.gui:
+            return
+        if contains is not None:
+            self._split_preview = (sender, contains)
+        elif self._split_preview is not None and self._split_preview[0] is sender:
+            self._split_preview = None
+        else:
+            return
+        self._update_split_preview()
+
+    # Split selection
+    # -------------------------------------------------------------------------
 
     def clear_split_selection(self):
         """Clear this view's transient split selection.
@@ -823,8 +995,13 @@ class SplitSelectionMixin:
 
         @connect(event='lasso_updated')
         def on_lasso_updated(sender, polygon):
-            if sender == self.canvas and len(polygon):
+            if sender != self.canvas:
+                return
+            # Clear the split selections of the other views before previewing this lasso,
+            # so that clearing them cannot clear the preview.
+            if len(polygon):
                 self.activate_split_selection()
+            self._on_own_lasso_changed()
 
         @connect(event='split_selection_activated')
         def on_split_selection_activated(sender):
@@ -832,16 +1009,88 @@ class SplitSelectionMixin:
                 return
             self.clear_split_selection()
 
+        @connect(event='split_preview_changed')
+        def on_split_preview_changed(sender, contains=None):
+            self._on_split_preview_changed(sender, contains=contains)
+
         @connect(event='close_view')
         def on_close_view(view, sender):
             if view is not self:
                 return
+            if self._owns_split_preview():
+                self._split_preview = None
+                self._emit_split_preview()
             unconnect(on_lasso_updated)
             unconnect(on_split_selection_activated)
+            unconnect(on_split_preview_changed)
             unconnect(on_close_view)
 
 
 class LassoMixin(SplitSelectionMixin):
+    """Lasso split of the spikes of the selected clusters, in a view whose `plot()` keeps the
+    plotted Bunch instances, with attributes `pos`, `spike_ids` and `cluster_id` (None for
+    background spikes), in `_displayed_bunchs`, and draws them with `self.data_bounds`."""
+
+    _displayed_bunchs = ()
+
+    def _lasso_bunchs(self):
+        """The displayed bunches of the selected clusters, with a spike id for every point."""
+        out = []
+        for bunch in self._displayed_bunchs or ():
+            # Skip background points.
+            if 'cluster_id' in bunch and bunch.cluster_id is None:
+                continue
+            spike_ids = bunch.get('spike_ids', None)
+            pos = bunch.get('pos', None)
+            if spike_ids is None or pos is None or len(spike_ids) != len(pos):
+                continue
+            out.append(bunch)
+        return out
+
+    def _lasso_ndc(self, pos):
+        """Normalize data positions like the plot, the lasso polygon is in these coordinates."""
+        pos = np.asarray(pos, dtype=np.float64).reshape((-1, 2))
+        with np.errstate(all='ignore'):
+            return range_transform([self.data_bounds], [NDC], pos)
+
+    def _displayed_spikes_in_lasso(self):
+        if self.canvas.lasso.count < 3 or getattr(self, 'data_bounds', None) is None:
+            return _NO_SPIKES
+        spike_ids = [
+            np.asarray(bunch.spike_ids)[self._in_lasso(self._lasso_ndc(bunch.pos))]
+            for bunch in self._lasso_bunchs()
+        ]
+        return np.concatenate(spike_ids) if spike_ids else _NO_SPIKES
+
+    def _displayed_spikes_by_cluster(self):
+        return [(bunch.get('cluster_id'), bunch.spike_ids) for bunch in self._lasso_bunchs()]
+
+    def _show_split_preview(self):
+        """Draw the displayed spikes of the split preview in the preview color, with
+        `self.split_preview_visual`, a scatter visual added after the others."""
+        visual = getattr(self, 'split_preview_visual', None)
+        if visual is None:
+            return
+        visual.reset_batch()
+        shown = False
+        if len(self._split_preview_spike_ids) and getattr(self, 'data_bounds', None) is not None:
+            for bunch in self._lasso_bunchs():
+                inside = np.isin(bunch.spike_ids, self._split_preview_spike_ids)
+                if inside.any():
+                    visual.add_batch_data(
+                        pos=np.asarray(bunch.pos)[inside],
+                        color=self.split_preview_color,
+                        size=getattr(self, '_marker_size', 5.0),
+                        data_bounds=self.data_bounds,
+                    )
+                    shown = True
+        if shown:
+            self.canvas.update_visual(visual)
+            visual.show()
+        else:
+            visual.hide()
+        self.canvas.update()
+
     def on_request_split(self, sender=None):
         """Return the spikes enclosed by the lasso."""
         if self.canvas.lasso.count < 3 or not len(self.cluster_ids):  # pragma: no cover

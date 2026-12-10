@@ -257,7 +257,8 @@ under the mouse cursor in white over the others, and the view's status bar
 shows its spike and cluster. A waveform is under the cursor when it passes
 within a few pixels of it, on any channel; among several, the one nearest to the
 cursor at the cursor's time is chosen. The highlight is off by default, and the
-choice is remembered across sessions.
+choice is remembered across sessions. The waveform of a spike under the mouse
+cursor in the Feature View is highlighted the same way (see below).
 
 #### Splitting with waveform boxes
 
@@ -269,12 +270,15 @@ discriminator:
   boxes as you need, on one or several channels.
 * **Alt+left-drag** inside a box moves it; on an edge or a corner, it resizes it.
 
-When the waveforms are scaled up (`Control+wheel`), the plots of neighboring
-channels overlap, and a box may be drawn over the waveforms of several channels.
-It then applies to the channel with the most displayed waveforms passing through
-it, or else to the channel whose zero line is nearest, and it changes channel
-when you move it onto the waveforms of another one. The waveforms that turn
-orange show which spikes the box selects.
+Waveforms can be drawn outside their channel's plot: when they are scaled up
+(`Control+wheel`), the plots of neighboring channels overlap, and the y axis is
+set by the first selection shown, so the waveforms of a larger cluster overflow
+their plot, over other plots or between them. You can draw a box wherever
+waveforms are drawn, and it may cover the waveforms of several channels. It
+applies to the channel with the most displayed waveforms passing through it, or
+else to the channel whose zero line is nearest, and it changes channel when you
+move it onto the waveforms of another one. The waveforms that turn orange show
+which spikes the box selects.
 * **Alt+right-click** on a box deletes it. **View > Clear waveform split boxes**
   deletes them all.
 
@@ -321,6 +325,18 @@ count covers every spike. The view keeps the tested waveforms of the box
 channels, up to 256 MB, so that a box moved or added on these channels is
 counted again at once. Changing the raw data filter starts the count again, and
 showing mean or template waveforms hides it with the boxes.
+
+The other views show the captured spikes too. In every subplot of the Feature
+View, in the Amplitude View and in the template feature and spike attribute
+views, the captured spikes among those the view shows are drawn in orange, over
+the others, so you can see where the spikes passing through the boxes lie in
+feature space and in time. These views update as the count finds spikes, at
+most four times a second (`WaveformView.split_preview_publish_interval`), and at
+once when it ends: the orange spikes are then exactly those that `K` splits off.
+When you edit the boxes, the orange spikes disappear from these views until the
+next count. As with the [lasso preview](#lasso-preview), the preview ends with
+the boxes: when they are cleared, when you select other clusters, after a split,
+or when you start a lasso or an amplitude threshold in another view.
 
 Press `K` to split the selected spikes into a new cluster; the remaining spikes
 go to another new cluster, as with any split. The split tests every spike in the
@@ -381,6 +397,46 @@ Snippets
 This view shows the principal component features of a selection of spikes in the selected clusters, on the relevant channels. The exact channels can be changed by control-clicking in the waveform view. A, B, C... refer to the first, second, third... principal components.
 
 Background spikes from all clusters are shown in grey.
+
+Rest the mouse cursor on a point to highlight that spike's waveform in white in
+the Waveform View, and name the spike and its cluster in the Waveform View's
+status bar. The spikes of the selected clusters are found before the gray
+background spikes. A spike that the Waveform View does not display, such as a
+background spike, is loaded from the stored waveform subset or the raw data and
+drawn on every displayed channel. The highlight shows over individual and mean
+waveforms, not over templates, which are in other units. It is on by default;
+**Toggle highlight waveform on hover** in the Feature View's menu turns it off,
+and the choice is remembered across sessions.
+
+#### Lasso preview
+
+Draw a lasso with `ctrl+click` in one subplot to select spikes for a split (`K`).
+From its third point, the spikes of the selected clusters inside the lasso are
+drawn in orange, over the others, in every subplot of the Feature View, in the
+Amplitude View, in the Waveform View (individual waveforms only) and in the
+template feature and spike attribute views. Every view updates at each new
+point. Each view shows its own sample of spikes, so each one places the spikes
+it shows by their features in the lasso's subplot: the orange spikes of every
+view are the shown spikes that `K` would split off. The lasso of the Amplitude
+View is previewed in the same way, from the times and amplitudes of the spikes.
+
+The Waveform View shows only 100 waveforms per cluster by default, so few of
+them may be inside a small lasso. It therefore also draws, in translucent
+orange over the others, the waveforms of the spikes inside the lasso that the
+view of the lasso shows and the Waveform View does not: up to 1,000 of them
+(`WaveformView.split_preview_max_spikes`), evenly spread. They are loaded in
+the background, 100 at a time, from the stored waveform subset or the raw data,
+with the view's filter. Each new point of the lasso loads only the waveforms of
+the spikes it adds.
+
+The preview stays while the lasso does, including when you select other
+clusters, and ends when the lasso is cleared: `ctrl+right click`, a split, or a
+lasso, amplitude threshold or split box started in another view. Some lassos
+cannot be tested on the spikes other views show: a lasso in a view other than
+the Feature and Amplitude views, on raw amplitudes, or on features computed
+from a subset of the waveforms. Such a lasso is previewed in its own view and
+in the Waveform View, which draws the waveforms of the spikes inside it but
+does not recolor its own.
 
 The parameter `controller.n_spikes_features=2500`, by default, specifies the maximum number of spikes per cluster to pick for visualization in the feature view. The parameter `controller.n_spikes_features_background=2500`, by default, specifies the maximum number of spikes to pick for the background features. These background spikes are uniformly spaced in time across the entire recording, and across all clusters indistinctively.
 
@@ -632,7 +688,7 @@ effect immediately and are saved as global controller preferences.
 
 *Note*: currently, this number is divided by 5 for the `raw` amplitudes, so as to keep loading delays reasonable.
 
-This view supports splitting like in the feature view. When splitting, all spikes (and not just displayed spikes) are loaded before computing the spikes that belong to the lasso polygon.
+This view supports splitting like in the feature view. When splitting, all spikes (and not just displayed spikes) are loaded before computing the spikes that belong to the lasso polygon. The lasso is previewed in orange in this view and the others, as in the feature view (see [Lasso preview](#lasso-preview)).
 
 With exactly one cluster selected in Normal mode, you can also split by amplitude:
 hold **Alt** and right-drag to place a horizontal threshold. Spikes with a

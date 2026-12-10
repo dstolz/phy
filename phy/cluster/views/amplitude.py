@@ -37,6 +37,12 @@ class AmplitudeView(
     spike under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a spike id
     to its waveform (see `HoverWaveformMixin`).
 
+    From its third point, the lasso is previewed: the spikes of the selected clusters inside it
+    are drawn in `split_preview_color`, here and in the other views of the GUI that show them
+    (see `SplitSelectionMixin`). The other views find these spikes among the spikes they show
+    with `spikes_in_lasso()`, which needs `spike_amplitudes`. The lasso of another view is
+    previewed here in the same way.
+
     Constructor
     -----------
 
@@ -46,6 +52,10 @@ class AmplitudeView(
         Each function maps `cluster_ids` to a list
         `[Bunch(amplitudes, spike_ids, spike_times), ...]` for each cluster.
         Use `cluster_id=None` for background amplitudes.
+    spike_amplitudes : function
+        Optional function `(spike_ids, amplitudes_type) => Bunch(spike_times, amplitudes)`,
+        the times and amplitudes of any spikes as the view shows them for the selected
+        clusters, or None.
 
     """
 
@@ -90,9 +100,14 @@ class AmplitudeView(
         split_is_eligible=None,
         split_amplitudes=None,
         split_spike_ids_unique=False,
+        spike_amplitudes=None,
     ):
         super().__init__()
         self.state_attrs += ('amplitudes_type',)
+
+        self._spike_amplitudes = spike_amplitudes
+        # Normalized positions of spikes, see `spikes_in_lasso()`.
+        self._lasso_cache = {}
 
         # The split preview is deliberately transient and is not part of view state.
         self.split_threshold = None
@@ -171,6 +186,11 @@ class AmplitudeView(
         self.visual = ScatterVisual()
         self.canvas.add_visual(self.visual)
         self.canvas.panzoom.set_constrain_bounds((-2, -2, +2, +2))
+
+        # The spikes of the split preview, drawn over the others.
+        self.split_preview_visual = ScatterVisual()
+        self.split_preview_visual.hide()
+        self.canvas.add_visual(self.split_preview_visual)
 
     def _get_data_bounds(self, bunchs):
         """Compute the data bounds."""
@@ -339,6 +359,10 @@ class AmplitudeView(
         self.canvas.update_visual(self.visual)
         self.canvas.update_visual(self.hist_visual)
         self._update_split_threshold_visual()
+
+        # The normalized positions of spikes may have changed.
+        self._lasso_cache.clear()
+        self._replot_split_preview()
 
         self._update_axes()
         self.canvas.update()
@@ -512,6 +536,42 @@ class AmplitudeView(
                 color = np.asarray(bunch.color, dtype=np.float64).ravel()[:4]
                 return spike_id, f'spike {spike_id:,}', tuple(color[:3]) + (1.0,)
         return None
+
+    # Most spike sets whose normalized positions are kept until the next plot, see
+    # `spikes_in_lasso()`: one per other view previewing the lasso, and spares.
+    _lasso_cache_size = 4
+
+    def spikes_in_lasso(self, spike_ids):
+        """Return a boolean array telling which of these spikes are inside the lasso, or None.
+
+        The spikes are placed with `spike_amplitudes`, and None is returned without it, or if
+        it returns None for the current amplitudes type. The positions of the last few spike
+        sets are kept until the next plot, so that the lasso can change without loading them
+        again.
+
+        """
+        if (
+            self.canvas.lasso.count < 3
+            or self._spike_amplitudes is None
+            or getattr(self, 'data_bounds', None) is None
+        ):
+            return None
+        spike_ids = np.asarray(spike_ids, dtype=np.int64)
+        key = (self.amplitudes_type, spike_ids.tobytes())
+        pos = self._lasso_cache.get(key, None)
+        if pos is None:
+            bunch = self._spike_amplitudes(spike_ids, self.amplitudes_type)
+            if bunch is None:
+                return None
+            times = np.asarray(bunch.spike_times, dtype=np.float64).ravel()
+            amplitudes = np.asarray(bunch.amplitudes, dtype=np.float64).ravel()
+            if not (len(times) == len(amplitudes) == len(spike_ids)):
+                return None
+            pos = self._lasso_ndc(np.c_[times, amplitudes])
+            while len(self._lasso_cache) >= self._lasso_cache_size:
+                self._lasso_cache.pop(next(iter(self._lasso_cache)))
+            self._lasso_cache[key] = pos
+        return self._in_lasso(pos)
 
     def on_mouse_release(self, e):
         if not self._split_threshold_dragging:

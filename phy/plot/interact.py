@@ -483,10 +483,13 @@ class Lasso:
         return out
 
     def clear(self):
-        """Reset the lasso."""
+        """Reset the lasso. Emit `lasso_updated` with an empty polygon if it had points."""
+        had_points = bool(self._points)
         self._points = []
         self.box = None
         self.update_lasso_visual()
+        if had_points and self.canvas is not None:
+            emit('lasso_updated', self.canvas, self.polygon)
 
     @property
     def count(self):

@@ -45,6 +45,7 @@ from phy.cluster.views import (
     TraceView,
     WaveformView,
 )
+from phy.cluster.views.tests import _subplot_point_to_window
 from phy.cluster.views.waveform import (
     WAVEFORM_ERROR_BANDS,
     WaveformSplitBox,
@@ -52,9 +53,19 @@ from phy.cluster.views.waveform import (
     waveforms_pass_boxes,
 )
 from phy.gui import GUI
-from phy.gui.qt import Debouncer, QProgressDialog, QPushButton, Qt, create_app
+from phy.gui.qt import (
+    Debouncer,
+    QApplication,
+    QEvent,
+    QProgressDialog,
+    QPushButton,
+    Qt,
+    create_app,
+)
 from phy.gui.widgets import Barrier
-from phy.plot.tests import mouse_click
+from phy.plot import NDC
+from phy.plot.tests import mouse_click, mouse_move
+from phy.plot.transform import Range
 
 from ..base import (
     BaseController,
@@ -850,6 +861,198 @@ def test_amplitude_threshold_split_commits_exact_partition_and_undo_redo(qtbot, 
         controller.close()
 
 
+def _ndc_to_window(view, ndc):
+    """Pixel position of a point in NDC, through the pan and zoom of a view."""
+    panzoom = view.canvas.panzoom
+    position = (np.asarray(ndc) + np.asarray(panzoom.pan)) * np.asarray(panzoom._zoom_aspect())
+    w, h = view.canvas.get_size()
+    return ((position[0] + 1) * w / 2.0, (1 - position[1]) * h / 2.0)
+
+
+@mark.parametrize('source', ['feature', 'amplitude'])
+def test_lasso_preview_shows_in_every_view_the_spikes_the_split_takes(qtbot, tempdir, source):
+    """A lasso in the Feature or Amplitude View is previewed in the Feature, Amplitude and
+    Waveform views, each on the spikes it shows: these are the shown spikes that the split
+    moves to the new cluster."""
+    controller = _mock_controller(tempdir, MyControllerFull)
+    # The mock model draws new random features at every call: make them stable.
+    features = MyModel.features
+
+    def get_features(spike_ids, channel_ids):
+        return features[np.asarray(spike_ids)][:, np.asarray(channel_ids), :].copy()
+
+    controller.model.get_features = get_features
+    # So do its waveforms.
+    controller.model.get_waveforms = _parity_waveforms
+    # The Feature View shows a sample of the cluster, the Amplitude View every spike of it.
+    controller.n_spikes_features = 100
+    supervisor = controller.supervisor
+    cluster_id = 0
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor.select([cluster_id])
+        supervisor.block()
+        feature = gui.list_views(FeatureView)[0]
+        amplitude = gui.list_views(AmplitudeView)[0]
+        waveform = gui.list_views(WaveformView)[0]
+        amplitude.amplitudes_type = 'template'
+        amplitude.plot()
+        waveform.waveforms_type = 'waveforms'
+        waveform.plot()
+
+        if source == 'feature':
+            # The lower left half of the subplot of 1A (x) and 0A (y).
+            corners = [(-0.95, -0.95), (0.95, -0.95), (-0.95, 0.95)]
+            for corner in corners:
+                pos = _subplot_point_to_window(feature, (0, 1), corner, NDC)
+                mouse_click(qtbot, feature.canvas, pos, modifiers=('Control',))
+            assert feature.canvas.lasso.count == 3
+        else:
+            # The middle half of the recording.
+            corners = [(-0.5, -0.95), (0.5, -0.95), (0.5, 0.95), (-0.5, 0.95)]
+            for corner in corners:
+                pos = _ndc_to_window(amplitude, corner)
+                mouse_click(qtbot, amplitude.canvas, pos, modifiers=('Control',))
+            assert amplitude.canvas.lasso.count == 4
+
+        displayed = {
+            'feature': np.unique(
+                np.concatenate(
+                    [p.spike_ids for p in feature._hover_points if p.cluster_id == cluster_id]
+                )
+            ),
+            'amplitude': next(
+                b.spike_ids for b in amplitude._displayed_bunchs if b.cluster_id == cluster_id
+            ),
+            'waveform': waveform._displayed_bunchs[0].spike_ids,
+        }
+        views = {'feature': feature, 'amplitude': amplitude, 'waveform': waveform}
+        previewed = {name: v._split_preview_spike_ids.copy() for name, v in views.items()}
+        for name, spike_ids in previewed.items():
+            # Each view previews some, but not all, of the spikes it shows.
+            assert 0 < len(spike_ids) < len(displayed[name]), name
+            assert np.all(np.isin(spike_ids, displayed[name]))
+        # Each view shows its own sample of the spikes.
+        assert len(np.setdiff1d(displayed['amplitude'], displayed['feature']))
+        bunch = waveform._displayed_bunchs[0]
+        np.testing.assert_array_equal(
+            np.sort(bunch.spike_ids[waveform._trace_preview_mask(bunch)]), previewed['waveform']
+        )
+        # The Waveform View also draws the waveforms of the spikes inside the lasso that the
+        # view of the lasso shows and it does not.
+        qtbot.waitUntil(lambda: not waveform._preview_wave_timer.isActive())
+        (drawn,) = waveform._preview_waves
+        not_shown = np.setdiff1d(previewed[source], displayed['waveform'])
+        assert len(drawn.spike_ids) == min(len(not_shown), waveform.split_preview_max_spikes)
+        assert np.all(np.isin(drawn.spike_ids, not_shown))
+        np.testing.assert_array_equal(
+            drawn.data, controller._get_spike_waveforms(drawn.spike_ids, bunch.channel_ids)
+        )
+        assert not waveform.split_preview_waveform_visual._hidden
+
+        supervisor.actions.split()
+        supervisor.block()
+        after = supervisor.clustering.spike_clusters
+        # The spikes of the drawn waveforms are split off with the previewed ones.
+        assert len(np.unique(after[np.r_[drawn.spike_ids, previewed[source]]])) == 1
+        split_off = np.concatenate(list(previewed.values()))
+        kept = np.concatenate(
+            [np.setdiff1d(displayed[name], spike_ids) for name, spike_ids in previewed.items()]
+        )
+        # The previewed spikes of every view are in one new cluster, and the other shown
+        # spikes in the other.
+        assert len(np.unique(after[split_off])) == 1
+        assert len(np.unique(after[kept])) == 1
+        assert after[split_off][0] != after[kept][0]
+        assert cluster_id not in after[np.concatenate([split_off, kept])]
+        # The split clears the lasso and its preview.
+        for v in views.values():
+            assert v._split_preview is None
+            assert not len(v._split_preview_spike_ids)
+    finally:
+        gui.close()
+        controller.close()
+
+
+def test_waveform_box_preview_shows_in_every_view_the_spikes_the_split_takes(qtbot, tempdir):
+    """The spikes passing through the split boxes of the Waveform View are previewed in the
+    Feature and Amplitude views, on the spikes each shows, once the Waveform View has counted
+    them: these are the shown spikes that the split moves to the new cluster."""
+    controller = _mock_controller(tempdir, MyControllerFull)
+    controller.model.get_waveforms = _parity_waveforms
+    controller.batch_size_split_waveforms = 50
+    # The Feature View shows a sample of the cluster.
+    controller.n_spikes_features = 100
+    supervisor = controller.supervisor
+    cluster_id = 0
+    cluster_spikes = np.flatnonzero(controller.model.spike_clusters == cluster_id)
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor.select([cluster_id])
+        supervisor.block()
+        feature = gui.list_views(FeatureView)[0]
+        amplitude = gui.list_views(AmplitudeView)[0]
+        waveform = gui.list_views(WaveformView)[0]
+        amplitude.amplitudes_type = 'template'
+        amplitude.plot()
+        waveform.waveforms_type = 'waveforms'
+        waveform.plot()
+        waveform.split_preview_delay = 0
+        shown_waveforms = waveform._displayed_bunchs[0].spike_ids
+
+        # The large peaks of the even spikes cross this box; the small ones stay below it.
+        channel_id = waveform._displayed_bunchs[0].channel_ids[0]
+        waveform.add_split_box(WaveformSplitBox(channel_id, -0.05, 0.05, 300.0, 5000.0))
+        qtbot.waitUntil(
+            lambda: waveform._capture is not None and waveform._capture.state == 'done'
+        )
+
+        displayed = {
+            'feature': np.unique(
+                np.concatenate(
+                    [p.spike_ids for p in feature._hover_points if p.cluster_id == cluster_id]
+                )
+            ),
+            'amplitude': next(
+                b.spike_ids for b in amplitude._displayed_bunchs if b.cluster_id == cluster_id
+            ),
+        }
+        views = {'feature': feature, 'amplitude': amplitude}
+        previewed = {name: v._split_preview_spike_ids.copy() for name, v in views.items()}
+        for name, spike_ids in previewed.items():
+            np.testing.assert_array_equal(spike_ids, displayed[name][displayed[name] % 2 == 0])
+            assert 0 < len(spike_ids) < len(displayed[name]), name
+        # The other views preview spikes that the Waveform View does not show.
+        assert len(np.setdiff1d(previewed['feature'], shown_waveforms))
+
+        supervisor.actions.split()
+        supervisor.block()
+        after = supervisor.clustering.spike_clusters
+        split_off = np.concatenate(list(previewed.values()))
+        kept = np.concatenate(
+            [np.setdiff1d(displayed[name], spike_ids) for name, spike_ids in previewed.items()]
+        )
+        # The previewed spikes of every view are in one new cluster, and the other shown
+        # spikes in the other, as every spike of the cluster.
+        assert len(np.unique(after[split_off])) == 1
+        assert len(np.unique(after[kept])) == 1
+        np.testing.assert_array_equal(
+            np.unique(after[cluster_spikes[cluster_spikes % 2 == 0]]), after[split_off][:1]
+        )
+        assert after[split_off][0] != after[kept][0]
+        assert not waveform.split_boxes
+        for v in (feature, amplitude, waveform):
+            assert v._split_preview is None
+            assert not len(v._split_preview_spike_ids)
+    finally:
+        gui.close()
+        controller.close()
+
+
 def _parity_waveforms(spike_ids, channel_ids):
     """Deterministic waveforms: even spikes peak at 1000, odd spikes at 10, on every channel."""
     spike_ids = np.asarray(spike_ids)
@@ -1021,6 +1224,80 @@ def test_hover_waveforms_of_the_views(qtbot, tempdir, cls, label):
         assert bunch.data.shape[-1] == len(bunch.channel_ids)
         assert scatter.hover_waveform == controller._get_hover_cluster_waveform
         assert scatter.actions.get('toggle_waveform_on_hover') is not None
+    finally:
+        gui.close()
+        controller.close()
+
+
+@mark.parametrize('cls', [MyControllerF, MyControllerFull])
+def test_feature_view_highlights_the_hovered_spike_in_the_waveform_view(qtbot, tempdir, cls):
+    """Resting the mouse on a point of the Feature View highlights that spike's waveform in
+    the Waveform View."""
+    controller = _mock_controller(tempdir, cls)
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        feature = gui.list_views(FeatureView)[0]
+        assert not hasattr(feature, 'hover_waveform')
+        action = feature.actions.get('toggle_highlight_waveform_on_hover')
+        assert action is not None and action.isChecked()
+
+        cluster_id = 2
+        controller.supervisor.select([cluster_id])
+        controller.supervisor.block()
+        qtbot.wait(50)
+        feature.hover_delay = 0
+        waveforms = gui.list_views(WaveformView)
+        waveform = waveforms[0] if waveforms else None
+        if waveform is not None:
+            waveform.waveforms_type = 'waveforms'
+            waveform.plot()
+            assert waveform._dock_visible
+        # The most isolated spike of the selected cluster in a subplot of two features, away
+        # from the edges, so that no other spike is nearer to the mouse cursor, whose position
+        # is rounded to whole pixels.
+        entry = next(
+            p for p in feature._hover_points if p.cluster_id == cluster_id and p.box == (0, 1)
+        )
+        points = Range(entry.data_bounds, NDC).apply(np.c_[entry.x, entry.y])
+        distances = np.sqrt(((points[:, np.newaxis] - points[np.newaxis]) ** 2).sum(axis=-1))
+        np.fill_diagonal(distances, np.inf)
+        isolation = distances.min(axis=1)
+        isolation[np.abs(points).max(axis=1) > 0.8] = -1
+        k = int(np.argmax(isolation))
+        spike_id = int(entry.spike_ids[k])
+        assert controller.supervisor.clustering.spike_clusters[spike_id] == cluster_id
+        pos = _subplot_point_to_window(feature, (0, 1), points[k], NDC)
+        mouse_move(qtbot, feature.canvas, pos)
+        assert feature._hovered_spike_id == spike_id
+        if waveform is None:
+            # Without a Waveform View, nothing else happens.
+            return
+
+        assert waveform._linked_hover.spike_id == spike_id
+        assert not waveform.hover_visual._hidden
+        assert waveform.status.endswith(f' · spike {spike_id:,} (cluster {cluster_id})')
+
+        # Leaving the Feature View clears the highlight.
+        QApplication.sendEvent(feature.canvas, QEvent(QEvent.Leave))
+        assert waveform._linked_hover is None
+        assert waveform.hover_visual._hidden
+
+        # A spike of another cluster, such as a background spike, is loaded on the displayed
+        # channels, and its cluster comes from the live clustering.
+        other = int(np.flatnonzero(controller.supervisor.clustering.spike_clusters == 5)[0])
+        emit('spike_hovered', feature, spike_id=other)
+        assert waveform._linked_hover.cluster_id == 5
+        assert waveform._linked_hover.wave.shape == (
+            MyModel.n_samples_waveforms,
+            len(waveform.channel_ids),
+        )
+        assert waveform.status.endswith(f' · spike {other:,} (cluster 5)')
+
+        # A view of another GUI does not change it.
+        emit('spike_hovered', object(), spike_id=None)
+        assert waveform._linked_hover.spike_id == other
     finally:
         gui.close()
         controller.close()

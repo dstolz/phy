@@ -731,6 +731,19 @@ class WaveformMixin:
         def on_amplitude_split_preview_changed(sender, cluster_id, amplitudes_type, threshold):
             update_amplitude_split_preview(sender, cluster_id, amplitudes_type, threshold)
 
+        @connect(event='spike_hovered')
+        def on_spike_hovered(sender, spike_id=None):
+            """Highlight the waveform of the spike under the mouse cursor in another view of
+            this GUI, such as the Feature View."""
+            gui = getattr(view, 'gui', None)
+            if gui is None or getattr(sender, 'gui', None) is not gui:
+                return
+            cluster_id = None
+            if spike_id is not None:
+                # The live clustering, not the one on disk, gives the spike's cluster.
+                cluster_id = int(self.supervisor.clustering.spike_clusters[spike_id])
+            view.set_hovered_spike(spike_id, cluster_id=cluster_id)
+
         @connect(sender=self.supervisor)
         def on_select(sender, cluster_ids, **kwargs):
             # A new waveform selection has different displayed identities and
@@ -805,6 +818,7 @@ class WaveformMixin:
             unconnect(on_select_channel)
             unconnect(on_view_attached)
             unconnect(on_amplitude_split_preview_changed)
+            unconnect(on_spike_hovered)
             unconnect(on_select)
             unconnect(on_cluster)
             unconnect(on_selected_channel_changed)
@@ -936,6 +950,27 @@ class FeatureMixin:
             channel_ids = self.get_best_channels(cluster_id)
         return self._get_spike_features(spike_ids, channel_ids)
 
+    def _get_lasso_spike_features(self, spike_ids, channel_ids):
+        """Return the features of any spikes on some channels, as a split with the Feature View
+        lasso takes them, with NaN for the spikes that have no features. This places the spikes
+        shown in other views in the lasso preview.
+
+        Return None when the features are computed from the waveforms of a subset of the spikes:
+        their principal components depend on the spikes computed together.
+
+        """
+        if self.model.features is None:
+            return None
+        spike_ids = np.asarray(spike_ids, dtype=np.int64)
+        channel_ids = np.asarray(channel_ids, dtype=np.int64)
+        data = np.array(self.model.get_features(spike_ids, channel_ids), dtype=np.float64)
+        # Missing features are zeros in the Feature View, as in `_get_spike_features()`.
+        data[np.isnan(data)] = 0
+        rows = getattr(self.model, 'features_rows', None)
+        if rows is not None:  # pragma: no cover
+            data[~np.isin(spike_ids, rows)] = np.nan
+        return data
+
     def create_feature_view(self):
         if self.model.features is None and getattr(self.model, 'spike_waveforms', None) is None:
             # NOTE: we can still construct the feature view when there are spike waveforms.
@@ -943,6 +978,9 @@ class FeatureMixin:
         view = FeatureView(
             features=self._get_features,
             attributes={'time': self._get_feature_view_spike_times},
+            # Place the spikes shown in other views in the lasso preview.
+            spike_features=self._get_lasso_spike_features,
+            spike_attributes={'time': self._get_spike_times_reordered},
         )
 
         @connect
@@ -2899,6 +2937,22 @@ class BaseController:
                 and view.amplitudes_type != 'raw'
             )
 
+        def spike_amplitudes(spike_ids, amplitudes_type):
+            """Return the times and amplitudes of any spikes as the view shows them, to place
+            the spikes shown in other views in the lasso preview."""
+            # Raw amplitudes would load the raw data of every spike.
+            if amplitudes_type == 'raw' or not len(view.cluster_ids):
+                return None
+            spike_ids = np.asarray(spike_ids, dtype=np.int64)
+            amplitudes = self._resolve_spike_amplitudes(
+                spike_ids, amplitudes_type, view.cluster_ids[0]
+            )
+            if amplitudes is None:
+                return None
+            return Bunch(
+                spike_times=self._get_spike_times_reordered(spike_ids), amplitudes=amplitudes
+            )
+
         view = AmplitudeView(
             amplitudes=amplitudes_dict,
             amplitudes_type=None,  # TODO: GUI state
@@ -2906,6 +2960,7 @@ class BaseController:
             split_is_eligible=split_is_eligible,
             split_amplitudes=split_amplitudes_dict,
             split_spike_ids_unique=True,
+            spike_amplitudes=spike_amplitudes,
         )
         view._controller = self
         # Only GUIs that load spike waveforms (WaveformMixin) show them in a popup.

@@ -15,6 +15,7 @@ from phy.plot.transform import Range
 from phy.plot.visuals import LineVisual, ScatterVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
+from ._hover import HoverSpikeMixin
 from .base import ManualClusteringView, MarkerSizeMixin, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -63,9 +64,20 @@ def _uniq(seq):
     return [x for x in seq if not (x in seen or seen_add(x))]
 
 
-class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClusteringView):
+class FeatureView(
+    HoverSpikeMixin, MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClusteringView
+):
     """This view displays a 4x4 subplot matrix with different projections of the principal
     component features. This view keeps track of which channels are currently shown.
+
+    When the mouse rests on a spike, the view emits `spike_hovered`, and the GUI highlights the
+    spike's waveform in the Waveform View (see `HoverSpikeMixin`). It is on by default, and
+    `toggle_highlight_waveform_on_hover` in the view menu turns it off.
+
+    From its third point, the lasso is previewed: the spikes of the selected clusters inside it
+    are drawn in `split_preview_color` in every subplot, and in the other views of the GUI that
+    show them (see `SplitSelectionMixin`). The other views find these spikes among the spikes
+    they show with `spikes_in_lasso()`, which needs `spike_features` and `spike_attributes`.
 
     Constructor
     -----------
@@ -83,6 +95,13 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
 
     attributes : dict
         Maps an attribute name to a 1D array with `n_spikes` numbers (for example, spike times).
+    spike_features : function
+        Optional function `(spike_ids, channel_ids) => array (n_spikes, n_channels,
+        n_features)`, the features of any spikes as `features` gives them, with NaN for the
+        spikes without features, or None.
+    spike_attributes : dict
+        Optional, maps an attribute name to a function `spike_ids => array (n_spikes,)`, the
+        values of the attribute for any spikes.
 
     """
 
@@ -91,6 +110,9 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
 
     _default_position = 'right'
     cluster_ids = ()
+    # Most spike sets whose positions in the subplot of the lasso are kept until the next plot,
+    # see `spikes_in_lasso()`: one per other view previewing the lasso, and spares.
+    _lasso_cache_size = 4
 
     # Whether to disable automatic selection of channels.
     fixed_channels = False
@@ -105,12 +127,18 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
         'toggle_automatic_channel_selection': 'c',
     }
 
-    def __init__(self, features=None, attributes=None, **kwargs):
+    def __init__(
+        self, features=None, attributes=None, spike_features=None, spike_attributes=None, **kwargs
+    ):
         super().__init__(**kwargs)
         self.state_attrs += ('fixed_channels', 'feature_scaling')
 
         assert features
         self.features = features
+        self.spike_features = spike_features
+        self.spike_attributes = spike_attributes or {}
+        # Positions of spikes in the subplot of the lasso, see `spikes_in_lasso()`.
+        self._lasso_cache = {}
         self._lim = 1
 
         self.grid_dim = _get_default_grid()  # 2D array where every item a string like `0A,1B`
@@ -120,6 +148,11 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
 
         # Channels being shown.
         self.channel_ids = None
+
+        # The points of the last plot, to find the spike under the mouse cursor: one Bunch per
+        # subplot and cluster, with `box`, `x`, `y`, `data_bounds`, `spike_ids`, `color` and
+        # `cluster_id`.
+        self._hover_points = []
 
         # Attributes: extra features. This is a dictionary
         # {name: array}
@@ -134,6 +167,11 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
 
         self.line_visual = LineVisual()
         self.canvas.add_visual(self.line_visual)
+
+        # The spikes of the split preview, drawn over the others.
+        self.split_preview_visual = ScatterVisual()
+        self.split_preview_visual.hide()
+        self.canvas.add_visual(self.split_preview_visual)
 
     def set_grid_dim(self, grid_dim):
         """Change the grid dim dynamically.
@@ -232,16 +270,28 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
             assert ymin <= ymax
             data_bounds = (xmin, ymin, xmax, ymax)
             masks = _get_masks_max(px, py)
+            color = _get_point_color(
+                self.cluster_color_index(cluster_id, clu_idx) if cluster_id is not None else None
+            )
+            spike_ids = bunch.get('spike_ids', None)
+            if spike_ids is not None and len(spike_ids) == len(px.data):
+                self._hover_points.append(
+                    Bunch(
+                        box=(i, j),
+                        x=px.data,
+                        y=py.data,
+                        data_bounds=data_bounds,
+                        spike_ids=spike_ids,
+                        color=color,
+                        cluster_id=cluster_id,
+                    )
+                )
             # Prepare the batch visual with all subplots
             # for the selected cluster.
             self.visual.add_batch_data(
                 x=px.data,
                 y=py.data,
-                color=_get_point_color(
-                    self.cluster_color_index(cluster_id, clu_idx)
-                    if cluster_id is not None
-                    else None
-                ),
+                color=color,
                 # Reduced marker size for background features
                 size=self._marker_size,
                 masks=_get_point_masks(clu_idx=clu_idx, masks=masks),
@@ -375,6 +425,7 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
         # Plot points.
         self.visual.reset_batch()
         self.text_visual.reset_batch()
+        self._hover_points = []
 
         self._plot_points(background)  # background spikes
 
@@ -385,6 +436,10 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
         # Upload the data on the GPU.
         self.canvas.update_visual(self.visual)
         self.canvas.update_visual(self.text_visual)
+
+        # The positions of spikes in the subplot of the lasso may have changed.
+        self._lasso_cache.clear()
+        self._replot_split_preview()
         self.canvas.update()
 
     def attach(self, gui):
@@ -477,14 +532,189 @@ class FeatureView(MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClus
                 logger.debug('Click on feature dim %s.', dim)
             emit('select_feature', self, dim=dim, channel_id=channel_id, pc=pc)
 
+    def _hover_target(self, pos):
+        """Return the spike nearest to a mouse position in the subplot under it, within its
+        marker, or None.
+
+        The spikes of the selected clusters are drawn over the background spikes, so they are
+        found first.
+
+        """
+        if not self._hover_points:
+            return None
+        grid = self.canvas.grid
+        ndc = np.asarray(self.canvas.window_to_ndc(pos), dtype=np.float64).ravel()[:2]
+        box = tuple(int(k) for k in grid.get_closest_box(ndc))
+        # Mouse position in the subplot coordinates, which go from -1 to 1 across its frame.
+        # Positions in the margin between subplots are clipped, and so is a point there.
+        # Unlike `box_map()`, this does not change the active subplot that the lasso uses.
+        mouse = np.asarray(grid.imap(np.atleast_2d(ndc), box=box), dtype=np.float64)
+        mouse = mouse.reshape((-1, 2))
+        # The subplot transform is linear: two points give the canvas units per subplot unit.
+        ref = np.asarray(grid.map(np.array([[0.0, 0.0], [0.25, 0.25]]), box=box))
+        ref = ref.reshape((-1, 2))
+        if len(mouse) != 1 or len(ref) != 2:
+            return None
+        mouse = mouse[0]
+        scale = 4 * np.abs(ref[1] - ref[0]) * self._hover_pixel_scale()
+        # The grid clips each subplot to its frame.
+        extent = 1.0 / np.asarray(grid.scaling, dtype=np.float64)
+        radius = 0.5 * self._marker_size + self.hover_distance
+        entries = [entry for entry in self._hover_points if entry.box == box]
+        selected = [entry for entry in entries if entry.cluster_id is not None]
+        background = [entry for entry in entries if entry.cluster_id is None]
+        for group in (selected, background):
+            best = None
+            for entry in group:
+                if not len(entry.spike_ids):
+                    continue
+                with np.errstate(all='ignore'):
+                    points = Range(entry.data_bounds).apply(
+                        np.c_[np.asarray(entry.x, dtype=np.float64), entry.y]
+                    )
+                    d2 = (((points - mouse) * scale) ** 2).sum(axis=1)
+                d2[~np.isfinite(d2) | (np.abs(points) > extent).any(axis=1)] = np.inf
+                i = int(np.argmin(d2))
+                if d2[i] <= radius**2 and (best is None or d2[i] < best[0]):
+                    best = (d2[i], entry, i)
+            if best is not None:
+                _, entry, i = best
+                spike_id = int(entry.spike_ids[i])
+                color = tuple(np.asarray(entry.color, dtype=np.float64).ravel()[:3]) + (1.0,)
+                return spike_id, f'spike {spike_id:,}', color
+        return None
+
+    def on_mouse_move(self, e):
+        """Highlight the waveform of the hovered spike in the Waveform View, if enabled."""
+        self._update_spike_hover(e)
+
+    # Lasso and split preview
+    # -------------------------------------------------------------------------
+
+    def _lasso_box(self):
+        """Return the subplot of the lasso, the one of its first point."""
+        box = self.canvas.lasso.box
+        if box is None:
+            box = self.canvas.layout.active_box
+        return tuple(int(k) for k in box)
+
+    def _lasso_points(self):
+        """Return the displayed points of the selected clusters in the subplot of the lasso."""
+        box = self._lasso_box()
+        return [p for p in self._hover_points if p.box == box and p.cluster_id is not None]
+
+    @staticmethod
+    def _subplot_pos(x, y, data_bounds):
+        """Normalize positions like the plot: the lasso polygon is in these coordinates."""
+        with np.errstate(all='ignore'):
+            return Range(data_bounds).apply(
+                np.c_[np.asarray(x, dtype=np.float64), np.asarray(y, dtype=np.float64)]
+            )
+
+    def _displayed_spikes_in_lasso(self):
+        if self.canvas.lasso.count < 3:
+            return np.array([], dtype=np.int64)
+        spike_ids = [
+            np.asarray(p.spike_ids)[self._in_lasso(self._subplot_pos(p.x, p.y, p.data_bounds))]
+            for p in self._lasso_points()
+        ]
+        return np.concatenate(spike_ids) if spike_ids else np.array([], dtype=np.int64)
+
+    def _displayed_spikes_by_cluster(self):
+        # Every subplot shows the same spikes of a cluster.
+        spike_ids = {
+            p.cluster_id: p.spike_ids for p in self._hover_points if p.cluster_id is not None
+        }
+        return list(spike_ids.items())
+
+    def _show_split_preview(self):
+        """Draw the displayed spikes of the split preview in every subplot, over the
+        others, in the preview color."""
+        visual = self.split_preview_visual
+        visual.reset_batch()
+        shown = False
+        if len(self._split_preview_spike_ids):
+            inside_by_cluster = {}
+            for p in self._hover_points:
+                if p.cluster_id is None:
+                    continue
+                inside = inside_by_cluster.get(p.cluster_id)
+                if inside is None:
+                    inside = np.isin(p.spike_ids, self._split_preview_spike_ids)
+                    inside_by_cluster[p.cluster_id] = inside
+                if not inside.any():
+                    continue
+                visual.add_batch_data(
+                    x=np.asarray(p.x)[inside],
+                    y=np.asarray(p.y)[inside],
+                    color=self.split_preview_color,
+                    size=self._marker_size,
+                    data_bounds=p.data_bounds,
+                    box_index=p.box,
+                )
+                shown = True
+        if shown:
+            self.canvas.update_visual(visual)
+            visual.show()
+        else:
+            visual.hide()
+        self.canvas.update()
+
+    def _spike_axis_data(self, spike_ids, dim):
+        """Return the values of any spikes on a dimension of the grid, or None if unknown."""
+        if dim in self.attributes:
+            fun = self.spike_attributes.get(dim, None)
+            values = fun(spike_ids) if fun is not None else None
+        else:
+            if self.spike_features is None:
+                return None
+            channel_id, pc = self._get_channel_and_pc(dim)
+            data = self.spike_features(spike_ids, [channel_id])
+            values = None if data is None else self.feature_scaling * np.asarray(data)[:, 0, pc]
+        if values is None:
+            return None
+        values = np.asarray(values, dtype=np.float64).ravel()
+        return values if len(values) == len(spike_ids) else None
+
+    def spikes_in_lasso(self, spike_ids):
+        """Return a boolean array telling which of these spikes are inside the lasso, or None.
+
+        The spikes are placed in the subplot of the lasso with `spike_features` and
+        `spike_attributes`, and None is returned without the function needed for one of its
+        dimensions. A spike without features is not inside. The positions of the last few spike
+        sets are kept until the next plot, so that the lasso can change without loading them
+        again.
+
+        """
+        if self.canvas.lasso.count < 3 or not self.channel_ids:
+            return None
+        points = self._lasso_points()
+        if not points:
+            return None
+        spike_ids = np.asarray(spike_ids, dtype=np.int64)
+        box = self._lasso_box()
+        key = (box, spike_ids.tobytes())
+        pos = self._lasso_cache.get(key, None)
+        if pos is None:
+            dim_x, dim_y = self.grid_dim[box[0]][box[1]].split(',')
+            x = self._spike_axis_data(spike_ids, dim_x)
+            y = self._spike_axis_data(spike_ids, dim_y) if x is not None else None
+            if y is None:
+                return None
+            pos = self._subplot_pos(x, y, points[0].data_bounds)
+            while len(self._lasso_cache) >= self._lasso_cache_size:
+                self._lasso_cache.pop(next(iter(self._lasso_cache)))
+            self._lasso_cache[key] = pos
+        return self._in_lasso(pos)
+
     def on_request_split(self, sender=None):
         """Return the spikes enclosed by the lasso."""
         if self.canvas.lasso.count < 3 or not len(self.cluster_ids):  # pragma: no cover
             return np.array([], dtype=np.int64)
         assert len(self.channel_ids)
 
-        # Get the dimensions of the lassoed subplot.
-        i, j = self.canvas.layout.active_box
+        # Get the dimensions of the lassoed subplot, the same as in the preview.
+        i, j = self._lasso_box()
         dim = self.grid_dim[i][j]
         dim_x, dim_y = dim.split(',')
 

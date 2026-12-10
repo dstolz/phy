@@ -33,3 +33,14 @@ def _point_to_window(v, point):
     position = (ndc + np.asarray(panzoom.pan)) * np.asarray(panzoom._zoom_aspect())
     w, h = v.canvas.get_size()
     return ((position[0] + 1) * w / 2.0, (1 - position[1]) * h / 2.0)
+
+
+def _subplot_point_to_window(v, box, point, data_bounds):
+    """Pixel position of a data point in a subplot of a view with a grid layout, such as the
+    Feature View, through the grid, pan and zoom."""
+    subplot = Range(data_bounds, NDC).apply(np.atleast_2d(point).astype(np.float64))
+    ndc = np.asarray(v.canvas.grid.map(subplot, box=box), dtype=np.float64).reshape(-1)[:2]
+    panzoom = v.canvas.panzoom
+    position = (ndc + np.asarray(panzoom.pan)) * np.asarray(panzoom._zoom_aspect())
+    w, h = v.canvas.get_size()
+    return ((position[0] + 1) * w / 2.0, (1 - position[1]) * h / 2.0)

@@ -1,4 +1,5 @@
-"""Waveform popup shown next to the mouse cursor over a data point."""
+"""The data point under the mouse cursor: its waveform in a popup next to the cursor, or the
+spike sent to the other views."""
 
 # -----------------------------------------------------------------------------
 # Imports
@@ -7,7 +8,7 @@
 import logging
 
 import numpy as np
-from phylib.utils import connect, unconnect
+from phylib.utils import connect, emit, unconnect
 from phylib.utils.geometry import get_non_overlapping_boxes
 
 from phy.gui.qt import (
@@ -219,7 +220,134 @@ class _HoverEventFilter(QObject):
         return False
 
 
-class HoverWaveformMixin:
+class _HoverTargetMixin:
+    """Find the data point under the mouse cursor. Views implement `_hover_target(pos)`."""
+
+    # Distance in pixels beyond the edge of a marker within which the marker is hovered.
+    hover_distance = 4
+    # Seconds the mouse rests on a point before its waveform is loaded.
+    hover_delay = 0.08
+
+    def _hover_target(self, pos):
+        """Return `(id, label, color)` for the data point at a mouse position, or None.
+
+        To override.
+
+        """
+        return None
+
+    def _hover_pixel_scale(self):
+        """Return the number of pixels per NDC unit along x and y, with the current zoom."""
+        w, h = self.canvas.get_size()
+        panzoom = getattr(self.canvas, 'panzoom', None)
+        zoom = np.asarray(panzoom._zoom_aspect(), dtype=np.float64) if panzoom else np.ones(2)
+        return zoom * (0.5 * w, 0.5 * h)
+
+
+class HoverSpikeMixin(_HoverTargetMixin):
+    """Tell the other views of the GUI which spike is under the mouse cursor.
+
+    The view implements `_hover_target(pos)`, which returns `(spike_id, label, color)` for the
+    spike under a mouse position, or None, and calls `_update_spike_hover(e)` on mouse moves.
+    Once the mouse rests on a spike for `hover_delay` seconds, the view emits `spike_hovered`
+    with the keyword argument `spike_id`. When the mouse leaves the spike or the canvas, acts on
+    the canvas, or the selection changes, it emits `spike_hovered` with `spike_id=None`. The GUI
+    highlights the waveform of the hovered spike in the Waveform View. The
+    `toggle_highlight_waveform_on_hover` action of the view menu switches this on or off; it is
+    on by default.
+
+    """
+
+    # Default, before the user's saved choice.
+    highlight_waveform_on_hover = True
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.state_attrs += ('highlight_waveform_on_hover',)
+        # The spike sent to the other views, and the spike waiting for the mouse to rest on it.
+        self._hovered_spike_id = None
+        self._hover_pending = None
+        self._hover_timer = None
+        self._hover_filter = _HoverEventFilter(self._end_spike_hover)
+        self.canvas.installEventFilter(self._hover_filter)
+
+    def attach(self, gui):
+        super().attach(gui)
+        self.actions.add(
+            self.toggle_highlight_waveform_on_hover,
+            checkable=True,
+            checked=self.highlight_waveform_on_hover,
+            show_shortcut=False,
+        )
+        # Keep the toggle apart from the view's own actions that follow it.
+        self.actions.separator()
+
+        @connect(event='close_view', sender=self)
+        def on_close_view(view, gui):
+            self._end_spike_hover()
+            unconnect(on_close_view)
+
+    def toggle_highlight_waveform_on_hover(self, checked):
+        """Highlight the waveform of the spike under the mouse cursor in the Waveform View."""
+        self.highlight_waveform_on_hover = bool(checked)
+        if not checked:
+            self._end_spike_hover()
+
+    def on_select(self, *args, **kwargs):
+        self._end_spike_hover()
+        return super().on_select(*args, **kwargs)
+
+    def _update_spike_hover(self, e):
+        """Send the spike under the mouse cursor once the mouse rests on it, or stop sending
+        it. Views call this from `on_mouse_move()`."""
+        if not self.highlight_waveform_on_hover or self._closed:
+            return
+        target = self._hover_target(e.pos) if e.get('button', None) is None else None
+        # A drag (pan, lasso) or no spike.
+        if target is None:
+            self._end_spike_hover()
+            return
+        spike_id = int(target[0])
+        if spike_id == self._hovered_spike_id:
+            # Back on the spike already sent, before the delay of another one.
+            self._cancel_pending_hover()
+            return
+        if spike_id == self._hover_pending:
+            return
+        # The spike already sent stays highlighted until this one replaces it.
+        self._hover_pending = spike_id
+        if self.hover_delay <= 0:
+            self._send_pending_hover()
+            return
+        if self._hover_timer is None:
+            self._hover_timer = QTimer()
+            self._hover_timer.setSingleShot(True)
+            self._hover_timer.timeout.connect(self._send_pending_hover)
+        self._hover_timer.start(int(1000 * self.hover_delay))
+
+    def _cancel_pending_hover(self):
+        self._hover_pending = None
+        if self._hover_timer is not None:
+            self._hover_timer.stop()
+
+    def _send_pending_hover(self):
+        """Send the spike the mouse rests on to the other views."""
+        spike_id = self._hover_pending
+        self._hover_pending = None
+        if spike_id is None or self._closed or spike_id == self._hovered_spike_id:
+            return
+        self._hovered_spike_id = spike_id
+        emit('spike_hovered', self, spike_id=spike_id)
+
+    def _end_spike_hover(self):
+        """Stop sending the spike under the mouse cursor."""
+        self._cancel_pending_hover()
+        if self._hovered_spike_id is not None:
+            self._hovered_spike_id = None
+            emit('spike_hovered', self, spike_id=None)
+
+
+class HoverWaveformMixin(_HoverTargetMixin):
     """Show the waveform of the data point under the mouse cursor in a popup.
 
     The view implements `_hover_target(pos)`, and the GUI sets `hover_waveform`, a function
@@ -235,10 +363,6 @@ class HoverWaveformMixin:
     hover_waveform = None
     # Default of the popup, before the user's saved choice.
     show_waveform_on_hover = False
-    # Distance in pixels beyond the edge of a marker within which the marker is hovered.
-    hover_distance = 4
-    # Seconds the mouse rests on a point before its waveform is loaded.
-    hover_delay = 0.08
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -281,21 +405,6 @@ class HoverWaveformMixin:
     def on_select(self, *args, **kwargs):
         self.hide_hover_waveform()
         return super().on_select(*args, **kwargs)
-
-    def _hover_target(self, pos):
-        """Return `(id, label, color)` for the data point at a mouse position, or None.
-
-        To override.
-
-        """
-        return None
-
-    def _hover_pixel_scale(self):
-        """Return the number of pixels per NDC unit along x and y, with the current zoom."""
-        w, h = self.canvas.get_size()
-        panzoom = getattr(self.canvas, 'panzoom', None)
-        zoom = np.asarray(panzoom._zoom_aspect(), dtype=np.float64) if panzoom else np.ones(2)
-        return zoom * (0.5 * w, 0.5 * h)
 
     def _update_hover(self, e):
         """Show or hide the popup after a mouse move. Views call this from `on_mouse_move()`."""

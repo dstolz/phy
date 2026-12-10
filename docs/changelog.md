@@ -112,9 +112,11 @@ behavior they verify rather than listed separately.
 - Split one selected cluster with voltage/time boxes drawn on its individual
   waveforms in the Waveform View, like a window discriminator: `Alt`-left-drag
   draws, moves, or resizes a box on any displayed channel and `Alt`-right-click
-  deletes it. Where the plots of channels overlap, as when the waveforms are
-  scaled up, a box applies to the channel with the most displayed waveforms
-  passing through it, or else to the channel whose zero line is nearest.
+  deletes it. A box applies to the channel with the most displayed waveforms
+  passing through it, wherever they are drawn: over the plots of other channels
+  when the waveforms are scaled up, or outside every plot when they are larger
+  than the y axis set by the first selection shown. A box through no waveform
+  applies to the channel whose zero line is nearest.
   Waveforms passing through every box are previewed in orange as the
   boxes change, and `K` splits every matching spike of the cluster, not only the
   displayed ones. The split loads and filters waveforms only on the channels
@@ -135,6 +137,26 @@ behavior they verify rather than listed separately.
   `WaveformView.error_band_alpha` in a plugin to change the band's opacity.
   Controllers give the bands as `error_bands`, computed by
   `phy.cluster.views.waveform_error_bands()`.
+- A lasso in the Feature View or the Amplitude View is previewed in every view
+  from its third point, and updated at each new point: the spikes of the
+  selected clusters inside it are drawn in orange, over the others, in every
+  subplot of the Feature View, in the Amplitude View, in the Waveform View
+  (individual waveforms) and in the template feature and spike attribute views.
+  Each view places the spikes it shows in the lasso by their features, or their
+  times and amplitudes, so the views agree although they show different
+  samples, and the orange spikes are those that `K` splits off. The Waveform
+  View also draws, in translucent orange, the waveforms of up to 1,000 spikes
+  inside the lasso that it does not display, loaded in the background, so that
+  a small lasso shows its waveforms although few of them are in the view's own
+  sample. The preview ends with the lasso (`ctrl+right click`, a split, or
+  another split selection). The Waveform View's split boxes are previewed in the
+  same views:
+  as the view counts the spikes of the cluster passing through every box, the
+  other views draw the spikes it has found among those they show, and once the
+  count ends, the orange spikes are those that `K` splits off, including spikes
+  that the Waveform View does not display. The Feature View split now uses the
+  subplot of the lasso's first point, which the preview uses too, even after an
+  `alt+click` on another subplot.
 - **Help > Show shortcuts and commands** lists mouse gestures as well as
   actions: the lasso (`ctrl+left click`, `ctrl+right click`) in the Feature,
   Amplitude and spike attribute views, the Amplitude View's time selection
@@ -156,10 +178,17 @@ behavior they verify rather than listed separately.
   cluster's templates, or else its mean waveform, in the Cluster Scatter View.
   The popup is on by default in the Cluster Scatter View and off in the
   Amplitude View; **Toggle waveform on hover** in each view's menu switches it.
+- Resting the mouse cursor on a spike in the Feature View highlights its
+  waveform in white in the Waveform View, which names the spike and its cluster
+  in its status bar. A spike the Waveform View does not display, such as a
+  background spike, is loaded and drawn on every displayed channel. On by
+  default; **Toggle highlight waveform on hover** in the Feature View's menu
+  switches it.
 - **View > Toggle highlight waveform on hover** in the Waveform View draws the
   individual waveform under the mouse cursor in white over the others, and the
   view's status bar names its spike and cluster. It finds the waveform on any
-  channel, including where the plots of channels overlap.
+  channel, including where the plots of channels overlap and where waveforms are
+  drawn outside their channel's plot.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands

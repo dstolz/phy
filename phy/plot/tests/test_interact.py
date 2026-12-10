@@ -10,6 +10,7 @@ from itertools import product
 import numpy as np
 from numpy.testing import assert_allclose as ac
 from numpy.testing import assert_equal as ae
+from phylib.utils import connect, unconnect
 from pytest import mark
 
 from ..base import BaseCanvas, BaseVisual
@@ -258,6 +259,34 @@ def test_lasso_simple(qtbot):
 
     # qtbot.stop()
     view.close()
+
+
+def test_lasso_clear_emits_lasso_updated(qtbot):
+    view = BaseCanvas()
+    l = Lasso()
+    l.attach(view)
+    polygons = []
+
+    @connect(event='lasso_updated', sender=view)
+    def on_lasso_updated(sender, polygon):
+        polygons.append(polygon)
+
+    try:
+        # Clearing an empty lasso changes nothing, so it emits nothing.
+        l.clear()
+        assert polygons == []
+        l.add((-0.5, -0.5))
+        l.add((+0.5, -0.5))
+        # Clearing a lasso tells the views that previewed it.
+        l.clear()
+        assert len(polygons) == 1
+        assert polygons[0].shape == (0, 2)
+        assert l.count == 0
+        l.clear()
+        assert len(polygons) == 1
+    finally:
+        unconnect(on_lasso_updated)
+        view.close()
 
 
 def test_lasso_grid(qtbot, canvas):

@@ -896,6 +896,93 @@ def test_waveform_view_highlights_the_waveform_under_the_cursor_on_overlapping_c
         _stop_and_close(qtbot, v)
 
 
+def _spilling_view(qtbot, gui):
+    """A box view with 4 channels in one column, where the peaks of channel 1 are drawn far
+    above their channel subplot.
+
+    The view keeps the y axis of its first selection: cluster 0 has small peaks, up to 10,
+    and cluster 1, selected next, peaks of 5, 10, ..., 100 on channel 1, flat elsewhere.
+
+    """
+    spike_ids = np.arange(100, 120)
+    peaks = {0: np.linspace(1, 10, 20), 1: np.linspace(5, 100, 20)}
+    channel_positions = np.c_[np.zeros(4), 10.0 * np.arange(4)]
+
+    def get_waveforms(cluster_id):
+        data = np.zeros((20, N_SAMPLES, 4))
+        data[:, PEAK, 1] = peaks[cluster_id]
+        return Bunch(
+            data=data,
+            spike_ids=spike_ids,
+            channel_ids=np.arange(4),
+            channel_positions=channel_positions,
+        )
+
+    v = WaveformView(waveforms=get_waveforms, sample_rate=10000.0)
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    v.on_select(cluster_ids=[0])
+    v.on_select(cluster_ids=[1])
+    return v, peaks[1]
+
+
+def test_waveform_view_split_box_on_waveforms_drawn_outside_their_channel(qtbot, gui):
+    v, peaks = _spilling_view(qtbot, gui)
+    try:
+        bounds = v._channel_box_bounds()
+        # Heights, in the data coordinates of channel 1, of the top of its subplot, and of
+        # the bottom and the zero line of the subplot of channel 2 above it.
+        top_1 = v._ndc_to_data(bounds[1, 2:], 1)[1]
+        bottom_2 = v._ndc_to_data(bounds[2, :2], 1)[1]
+        zero_2 = _zero_line(v, 2, 1)
+        # The y axis is that of cluster 0.
+        ac(top_1, 10)
+        assert top_1 < bottom_2 < zero_2 < 60
+
+        def passing(y):
+            return peaks >= y
+
+        # A box drawn around the peaks between the subplots of channels 1 and 2 applies to
+        # channel 1, although it is in no channel subplot.
+        y0, y1 = top_1 + 0.25 * (bottom_2 - top_1), top_1 + 0.75 * (bottom_2 - top_1)
+        assert not v._channels_under(v._data_to_ndc((0.0, y0), 1))
+        p0, p1 = _data_to_window(v, (-0.1, y0), 1), _data_to_window(v, (0.1, y1), 1)
+        mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+        assert len(v.split_boxes) == 1
+        box = v.split_boxes[0]
+        assert box.channel_id == 1
+        ac([box.y0, box.y1], [y0, y1], atol=1.0)
+        np.testing.assert_array_equal(_previewed(v), passing(box.y0))
+
+        # A box drawn around the peaks over the subplot of channel 2, above its zero line,
+        # applies to channel 1 too: the flat waveforms of channel 2 do not pass through it.
+        v.clear_waveform_split_boxes()
+        y0, y1 = zero_2 + 5, zero_2 + 15
+        assert v._channels_under(v._data_to_ndc((0.0, y0), 1)) == [2]
+        p0, p1 = _data_to_window(v, (-0.1, y0), 1), _data_to_window(v, (0.1, y1), 1)
+        mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+        assert len(v.split_boxes) == 1
+        box = v.split_boxes[0]
+        assert box.channel_id == 1
+        np.testing.assert_array_equal(_previewed(v), passing(box.y0))
+
+        # A box drawn where no waveform passes goes to the channel whose zero line is nearest.
+        v.clear_waveform_split_boxes()
+        p0, p1 = _data_to_window(v, (-0.9, -6), 0), _data_to_window(v, (-0.7, -2), 0)
+        mouse_drag(qtbot, v.canvas, p0, p1, button='left', modifiers=('Alt',))
+        assert [b.channel_id for b in v.split_boxes] == [0]
+        assert not _previewed(v).any()
+
+        # The waveform under the cursor is found on the peaks drawn over channel 2.
+        v.clear_waveform_split_boxes()
+        v.toggle_highlight_waveform_on_hover(True)
+        _hover(v, (0.0, peaks[-1]), channel_id=1)
+        assert v._hovered_spike() == (119, 1)
+    finally:
+        _stop_and_close(qtbot, v)
+
+
 def test_waveform_view_split_box_eligibility(qtbot, gui):
     eligible = [False]
     v = _box_view(qtbot, gui, split_is_eligible=lambda: eligible[0])
@@ -1453,6 +1540,85 @@ def test_waveform_view_highlights_a_captured_waveform_under_the_cursor(qtbot, gu
         # Another count replaces the captured waveforms.
         v.add_split_box(_box(-0.1, 0.1, 30.5, 50))
         assert v._hovered_trace is None
+        assert v.hover_visual._hidden
+    finally:
+        _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_highlights_a_spike_hovered_in_another_view(qtbot, gui):
+    loaded = []
+
+    def spike_waveforms(spike_ids, channel_ids):
+        loaded.append((list(spike_ids), list(channel_ids)))
+        if spike_ids[0] == 999:
+            # For example, without raw data.
+            return None
+        return _peak_waveforms([25] * len(spike_ids), len(channel_ids))
+
+    v = _box_view(qtbot, gui, spike_waveforms=spike_waveforms)
+    try:
+        # A displayed waveform is drawn without loading anything.
+        v.set_hovered_spike(102, cluster_id=0)
+        assert not loaded
+        assert not v.hover_visual._hidden
+        np.testing.assert_array_equal(v._linked_hover.wave, v._displayed_bunchs[0].data[2])
+        assert v.status == 'waveforms · spike 102 (cluster 0)'
+
+        # Another spike, such as a background spike of the Feature View, is loaded on every
+        # displayed channel.
+        v.set_hovered_spike(500, cluster_id=3)
+        assert loaded == [([500], [0, 1, 2])]
+        assert v._linked_hover.wave[PEAK, 0] == 25
+        assert v.status == 'waveforms · spike 500 (cluster 3)'
+        v.set_hovered_spike(501)
+        assert v.status == 'waveforms · spike 501'
+        # Without its waveform, nothing is drawn.
+        v.set_hovered_spike(999, cluster_id=3)
+        assert v._linked_hover is None
+        assert v.hover_visual._hidden
+        assert v.status == 'waveforms'
+
+        v.set_hovered_spike(102, cluster_id=0)
+        v.set_hovered_spike(None)
+        assert v.hover_visual._hidden
+        assert v.status == 'waveforms'
+
+        # The waveform under the mouse cursor in this view takes precedence.
+        v.toggle_highlight_waveform_on_hover(True)
+        v.set_hovered_spike(101, cluster_id=0)
+        _hover(v, (0.0, 30))
+        assert v._hovered_spike() == (102, 0)
+        QApplication.sendEvent(v.canvas, QEvent(QEvent.Leave))
+        assert v._hovered_spike() == (101, 0)
+        assert not v.hover_visual._hidden
+
+        # Over the mean waveforms, which are in the same units, the waveform is loaded.
+        n = len(loaded)
+        v.toggle_mean_waveforms(True)
+        # Other waveforms are displayed: the hovered spike is forgotten.
+        assert v._linked_hover is None
+        assert v.hover_visual._hidden
+        v.set_hovered_spike(102, cluster_id=0)
+        assert loaded[n:] == [([102], [0, 1, 2])]
+        assert not v.hover_visual._hidden
+        assert v.status == 'mean_waveforms · spike 102 (cluster 0)'
+
+        # Not over templates, which are in other units.
+        v.waveforms['templates'] = v.waveforms['mean_waveforms']
+        v.waveforms_types.add('templates', v.waveforms['templates'])
+        v.waveforms_type = 'templates'
+        v.plot()
+        n = len(loaded)
+        v.set_hovered_spike(500, cluster_id=3)
+        assert len(loaded) == n
+        assert v.hover_visual._hidden
+
+        # Nor while the view is hidden.
+        v.waveforms_type = 'waveforms'
+        v.plot()
+        v._dock_visible = False
+        v.set_hovered_spike(500, cluster_id=3)
+        assert len(loaded) == n
         assert v.hover_visual._hidden
     finally:
         _stop_and_close(qtbot, v)

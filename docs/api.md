@@ -3735,7 +3735,7 @@ Attach the lasso to a canvas.
 
 **`Lasso.clear(self)`**
 
-Reset the lasso.
+Reset the lasso. Emit `lasso_updated` with an empty polygon if it had points.
 
 ---
 
@@ -5949,6 +5949,12 @@ With `toggle_waveform_on_hover` checked in the view menu, a popup shows the wave
 spike under the mouse cursor. The GUI sets `hover_waveform`, a function mapping a spike id
 to its waveform (see `HoverWaveformMixin`).
 
+From its third point, the lasso is previewed: the spikes of the selected clusters inside it
+are drawn in `split_preview_color`, here and in the other views of the GUI that show them
+(see `SplitSelectionMixin`). The other views find these spikes among the spikes they show
+with `spikes_in_lasso()`, which needs `spike_amplitudes`. The lasso of another view is
+previewed here in the same way.
+
 **Constructor**
 
 
@@ -5958,6 +5964,11 @@ to its waveform (see `HoverWaveformMixin`).
     Each function maps `cluster_ids` to a list
     `[Bunch(amplitudes, spike_ids, spike_times), ...]` for each cluster.
     Use `cluster_id=None` for background amplitudes.
+
+* `spike_amplitudes : function`
+    Optional function `(spike_ids, amplitudes_type) => Bunch(spike_times, amplitudes)`,
+    the times and amplitudes of any spikes as the view shows them for the selected
+    clusters, or None.
 
 ---
 
@@ -6215,6 +6226,20 @@ Show the underlying canvas.
 **`AmplitudeView.show_time_range(self, interval=(0, 0))`**
 
 
+
+---
+
+#### AmplitudeView.spikes_in_lasso
+
+
+**`AmplitudeView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso, or None.
+
+The spikes are placed with `spike_amplitudes`, and None is returned without it, or if
+it returns None for the current amplitudes type. The positions of the last few spike
+sets are kept until the next plot, so that the lasso can change without loading them
+again.
 
 ---
 
@@ -7872,6 +7897,15 @@ GUI is closed. To be overridden.
 This view displays a 4x4 subplot matrix with different projections of the principal
 component features. This view keeps track of which channels are currently shown.
 
+When the mouse rests on a spike, the view emits `spike_hovered`, and the GUI highlights the
+spike's waveform in the Waveform View (see `HoverSpikeMixin`). It is on by default, and
+`toggle_highlight_waveform_on_hover` in the view menu turns it off.
+
+From its third point, the lasso is previewed: the spikes of the selected clusters inside it
+are drawn in `split_preview_color` in every subplot, and in the other views of the GUI that
+show them (see `SplitSelectionMixin`). The other views find these spikes among the spikes
+they show with `spikes_in_lasso()`, which needs `spike_features` and `spike_attributes`.
+
 **Constructor**
 
 
@@ -7889,6 +7923,15 @@ component features. This view keeps track of which channels are currently shown.
 
 * `attributes : dict`
     Maps an attribute name to a 1D array with `n_spikes` numbers (for example, spike times).
+
+* `spike_features : function`
+    Optional function `(spike_ids, channel_ids) => array (n_spikes, n_channels,
+    n_features)`, the features of any spikes as `features` gives them, with NaN for the
+    spikes without features, or None.
+
+* `spike_attributes : dict`
+    Optional, maps an attribute name to a function `spike_ids => array (n_spikes,)`, the
+    values of the attribute for any spikes.
 
 ---
 
@@ -8020,6 +8063,15 @@ Select a feature dimension by clicking on a box in the feature view.
 
 ---
 
+#### FeatureView.on_mouse_move
+
+
+**`FeatureView.on_mouse_move(self, e)`**
+
+Highlight the waveform of the hovered spike in the Waveform View, if enabled.
+
+---
+
 #### FeatureView.on_mouse_wheel
 
 
@@ -8041,9 +8093,9 @@ Return the spikes enclosed by the lasso.
 #### FeatureView.on_select
 
 
-**`FeatureView.on_select(self, cluster_ids=None, **kwargs)`**
+**`FeatureView.on_select(self, *args, **kwargs)`**
 
-Callback function when clusters are selected. May be overridden.
+
 
 ---
 
@@ -8142,6 +8194,21 @@ Show the underlying canvas.
 
 ---
 
+#### FeatureView.spikes_in_lasso
+
+
+**`FeatureView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso, or None.
+
+The spikes are placed in the subplot of the lasso with `spike_features` and
+`spike_attributes`, and None is returned without the function needed for one of its
+dimensions. A spike without features is not inside. The positions of the last few spike
+sets are kept until the next plot, so that the lasso can change without loading them
+again.
+
+---
+
 #### FeatureView.toggle_auto_update
 
 
@@ -8157,6 +8224,15 @@ When on, the view is automatically updated when the cluster selection changes.
 **`FeatureView.toggle_automatic_channel_selection(self, checked)`**
 
 Toggle the automatic selection of channels when the cluster selection changes.
+
+---
+
+#### FeatureView.toggle_highlight_waveform_on_hover
+
+
+**`FeatureView.toggle_highlight_waveform_on_hover(self, checked)`**
+
+Highlight the waveform of the spike under the mouse cursor in the Waveform View.
 
 ---
 
@@ -9628,6 +9704,10 @@ GUI is closed. To be overridden.
 
 This view displays a scatter plot for all selected clusters.
 
+From its third point, the lasso is previewed: the spikes inside it are drawn in
+`split_preview_color`. The lasso of another view, such as the Feature View, is previewed
+here in the same way (see `SplitSelectionMixin`).
+
 **Constructor**
 
 
@@ -9809,6 +9889,19 @@ May be overridden.
 **`ScatterView.show(self)`**
 
 Show the underlying canvas.
+
+---
+
+#### ScatterView.spikes_in_lasso
+
+
+**`ScatterView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso of this
+view, or None if the view cannot tell.
+
+The other views of the GUI call it on the spikes they display, to preview the lasso.
+Views whose lasso selects spikes override it.
 
 ---
 
@@ -12397,18 +12490,30 @@ following the probe geometry.
 With one cluster selected, voltage/time boxes drawn on the individual waveforms
 (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
 and the split action (`K`) moves those spikes to a new cluster. A box applies to the
-waveforms of one channel. When channel subplots overlap, as when the waveforms are scaled
-up, a box drawn, moved or resized there applies to the channel with the most displayed
-waveforms passing through it. On a tie, it keeps its channel, or else takes the channel
-whose zero line is nearest. The displayed waveforms
+waveforms of one channel. Waveforms can be drawn outside their channel subplot, over other
+subplots or between them: the y axis is kept across selections, so the waveforms of a
+larger cluster overflow their subplot, and subplots overlap when the waveforms are scaled
+up. A box drawn, moved or resized applies to the channel with the most displayed waveforms
+passing through it, wherever they are drawn. On a tie, it keeps its channel, or else takes
+the channel whose zero line is nearest. The displayed waveforms
 that pass through every box turn orange at once. Shortly after the boxes last change, the
 view tests every spike of the cluster in the background, shows how many pass (the
 captured spikes) and what proportion of the cluster they are, and draws the captured
 waveforms over the others, at most `split_preview_max_spikes` of them. The split then
-uses this count without loading the waveforms again.
+uses this count without loading the waveforms again. The other views of the GUI, such as
+the feature and amplitude views, draw the spikes of the count that they display in the
+split color, as the count finds them: see `spikes_in_split_boxes()`.
+
+Conversely, a lasso drawn in another view, such as the feature or amplitude view, is
+previewed here: the displayed waveforms of the spikes inside the lasso are drawn in the
+split color, and so are the waveforms of the spikes inside the lasso that the other view
+shows and this view does not, at most `split_preview_max_spikes` of them, loaded with
+`spike_waveforms` in batches of `split_preview_batch_size`.
 
 With `toggle_highlight_waveform_on_hover` checked in the view menu, the individual
 waveform under the mouse cursor is drawn in white and its spike is shown in the status bar.
+`set_hovered_spike()` does the same for a spike hovered in another view, such as the
+Feature View.
 
 The class attribute `split_box_modifier` sets the modifier key of the box gestures:
 `'Alt'` (default), `'Shift'` or `'Meta'`. Set it before the view is created, for example
@@ -12765,6 +12870,22 @@ retain their ordinary cluster color.
 
 ---
 
+#### WaveformView.set_hovered_spike
+
+
+**`WaveformView.set_hovered_spike(self, spike_id=None, cluster_id=None)`**
+
+Draw the waveform of a spike hovered in another view over the others, in white, or
+stop drawing it with `spike_id=None`.
+
+The waveform is one of the displayed individual waveforms, or else it is loaded with
+`spike_waveforms` on every displayed channel. It is drawn over the individual and mean
+waveforms, which are in the same units, but not over templates. The status bar names
+the spike and its cluster `cluster_id`. The waveform under the mouse cursor in this view
+takes precedence. Nothing is loaded while the view is hidden.
+
+---
+
 #### WaveformView.set_state
 
 
@@ -12802,6 +12923,35 @@ Decrease the horizontal scaling of the waveforms.
 **`WaveformView.shrink_vertically(self)`**
 
 Decrease the vertical scaling of the waveforms.
+
+---
+
+#### WaveformView.spikes_in_lasso
+
+
+**`WaveformView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso of this
+view, or None if the view cannot tell.
+
+The other views of the GUI call it on the spikes they display, to preview the lasso.
+Views whose lasso selects spikes override it.
+
+---
+
+#### WaveformView.spikes_in_split_boxes
+
+
+**`WaveformView.spikes_in_split_boxes(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes pass through every split box,
+or None if the view cannot tell yet.
+
+The other views of the GUI call it on the spikes they display, to preview the split.
+The answer comes from the count of the spikes passing through the boxes, which tests
+every spike of the cluster in the background shortly after the boxes last change, and
+whose spikes the split takes. While the count runs, only the spikes it has found so
+far pass.
 
 ---
 

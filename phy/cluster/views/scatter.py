@@ -26,6 +26,10 @@ logger = logging.getLogger(__name__)
 class ScatterView(MarkerSizeMixin, LassoMixin, ManualClusteringView):
     """This view displays a scatter plot for all selected clusters.
 
+    From its third point, the lasso is previewed: the spikes inside it are drawn in
+    `split_preview_color`. The lasso of another view, such as the Feature View, is previewed
+    here in the same way (see `SplitSelectionMixin`).
+
     Constructor
     -----------
 
@@ -53,6 +57,11 @@ class ScatterView(MarkerSizeMixin, LassoMixin, ManualClusteringView):
         self.coords = coords
         self.visual = ScatterVisual()
         self.canvas.add_visual(self.visual)
+
+        # The spikes of the split preview, drawn over the others.
+        self.split_preview_visual = ScatterVisual()
+        self.split_preview_visual.hide()
+        self.canvas.add_visual(self.split_preview_visual)
 
     def _plot_cluster(self, bunch):
         ms = self._marker_size
@@ -115,16 +124,20 @@ class ScatterView(MarkerSizeMixin, LassoMixin, ManualClusteringView):
         bunchs = self.get_clusters_data()
         # Hide the visual if there is no data.
         if not bunchs:
+            self._displayed_bunchs = ()
             self.visual.hide()
+            self._replot_split_preview()
             self.canvas.update()
             return
         self.data_bounds = self._get_data_bounds(bunchs)
+        self._displayed_bunchs = tuple(bunchs)
 
         self.visual.reset_batch()
         for bunch in bunchs:
             self._plot_cluster(bunch)
         self.canvas.update_visual(self.visual)
         self.visual.show()
+        self._replot_split_preview()
 
         self._update_axes()
         self.canvas.update()

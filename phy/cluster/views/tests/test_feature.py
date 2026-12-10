@@ -8,13 +8,14 @@ import numpy as np
 import pytest
 from phylib.io.array import _spikes_per_cluster
 from phylib.io.mock import artificial_features, artificial_spike_clusters
-from phylib.utils import Bunch, connect, emit
+from phylib.utils import Bunch, connect, emit, unconnect
 
-from phy.plot.tests import mouse_click
+from phy.gui.qt import QApplication, QEvent
+from phy.plot.tests import mouse_click, mouse_move
 
 from ..feature import FeatureView, _get_default_grid
 from ..scatter import ScatterView
-from . import _reference_rows, _stop_and_close
+from . import _reference_rows, _stop_and_close, _subplot_point_to_window
 
 # ------------------------------------------------------------------------------
 # Test feature view
@@ -106,6 +107,126 @@ def test_feature_view(qtbot, gui, n_channels):
     v.set_state(v.state)
 
     _stop_and_close(qtbot, v)
+
+
+def test_feature_view_sends_the_spike_under_the_cursor(qtbot, gui):
+    # Features `(n_spikes, n_channels, n_pcs)`: the first PCs of channels 3 and 4 give the
+    # positions in subplot (0, 1), x = 4A and y = 3A, and in subplot (1, 0), x = 3A, y = 4A.
+    selected = {10: [[0.5, 0], [-0.5, 0]], 11: [[-0.5, 1], [0.5, 0]], 12: [[0, 0], [0, -1]]}
+    # Background spike 1 is under the selected spike 10.
+    background = {1: [[0.5, 0], [-0.5, 0]], 2: [[-0.5, 0], [-0.5, 0]]}
+
+    def get_features(cluster_id=None, channel_ids=None, load_all=None):
+        spikes = selected if cluster_id is not None else background
+        return Bunch(
+            data=np.array(list(spikes.values()), dtype=np.float64),
+            spike_ids=np.array(list(spikes), dtype=np.int64),
+            channel_ids=np.array([3, 4]) if channel_ids is None else np.asarray(channel_ids),
+            channel_labels=['3', '4'],
+        )
+
+    def get_time(cluster_id=None, load_all=None):
+        n = len(selected if cluster_id is not None else background)
+        return Bunch(data=np.linspace(0.1, 0.9, n), lim=(0.0, 1.0))
+
+    v = FeatureView(features=get_features, attributes={'time': get_time})
+    v.hover_delay = 0
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    v.on_select(cluster_ids=[7])
+    # The GUI lays out its docks, which hides and shows the canvas once.
+    qtbot.wait(50)
+    assert v._lim == 1
+
+    # The spikes the view sends to the other views, None when it stops sending one.
+    sent = []
+
+    @connect(event='spike_hovered')
+    def on_spike_hovered(sender, spike_id=None):
+        if sender is v:
+            sent.append(spike_id)
+
+    def hover(box, point, offset=(0, 0)):
+        x, y = _subplot_point_to_window(v, box, point, (-1, -1, 1, 1))
+        mouse_move(qtbot, v.canvas, (x + offset[0], y + offset[1]))
+
+    try:
+        # It is on by default, and the menu says so.
+        assert v.highlight_waveform_on_hover
+        assert 'highlight_waveform_on_hover' in v.state_attrs
+        action = v.actions.get('toggle_highlight_waveform_on_hover')
+        assert action is not None and action.isChecked()
+        # No popup.
+        assert not hasattr(v, '_hover_popup')
+
+        # Hovering does not move the subplot that the lasso is drawn in.
+        v.canvas.grid.active_box = (3, 2)
+        hover((0, 1), (-0.5, 0.5))
+        assert sent == [10]
+        assert v.canvas.grid.active_box == (3, 2)
+
+        # Moving within the marker sends nothing new.
+        hover((0, 1), (-0.5, 0.5), offset=(2, 1))
+        assert sent == [10]
+
+        # Each subplot shows its own dimensions, and the spikes of the selected clusters are
+        # found over the background spikes. The previous spike stays until another replaces it.
+        hover((0, 1), (0.5, -0.5))
+        assert sent == [10, 11]
+        # Spike 10 is here in subplot (1, 0), with its axes swapped.
+        hover((1, 0), (0.5, -0.5))
+        assert sent == [10, 11, 10]
+        hover((0, 1), (-0.5, -0.5))
+        assert sent == [10, 11, 10, 2]
+
+        # Away from every spike, and in another subplot where no spike is at that place.
+        hover((0, 1), (0.9, 0.9))
+        assert sent == [10, 11, 10, 2, None]
+        hover((2, 3), (-0.5, 0.5))
+        assert sent == [10, 11, 10, 2, None]
+
+        # Leaving the canvas and selecting other clusters stop it.
+        del sent[:]
+        hover((0, 1), (-0.5, 0.5))
+        QApplication.sendEvent(v.canvas, QEvent(QEvent.Leave))
+        hover((0, 1), (-0.5, 0.5))
+        v.on_select(cluster_ids=[7])
+        assert sent == [10, None, 10, None]
+
+        # Zoomed in, the spikes are found where they are drawn.
+        v.canvas.panzoom.set_pan_zoom(pan=[0.2, -0.5], zoom=[2.0, 2.0])
+        hover((0, 1), (0.5, -0.5))
+        assert sent[-1] == 11
+
+        # With a delay, a spike is sent once the mouse rests on it, and not if the mouse goes
+        # back to the spike already sent before the delay.
+        v.hover_delay = 0.01
+        del sent[:]
+        hover((0, 1), (-0.5, 0.5))
+        assert sent == []
+        qtbot.waitUntil(lambda: sent == [10])
+        hover((0, 1), (0.5, -0.5))
+        hover((0, 1), (-0.5, 0.5))
+        qtbot.wait(50)
+        assert sent == [10]
+
+        # Turned off, it stops sending.
+        v.toggle_highlight_waveform_on_hover(False)
+        assert sent == [10, None]
+        hover((0, 1), (0.5, -0.5))
+        qtbot.wait(50)
+        assert sent == [10, None]
+
+        # Closing the view while a spike is sent stops it.
+        v.hover_delay = 0
+        v.toggle_highlight_waveform_on_hover(True)
+        hover((0, 1), (0.5, -0.5))
+        assert sent[-1] == 11
+    finally:
+        _stop_and_close(qtbot, v)
+        unconnect(on_spike_hovered)
+    assert sent[-1] is None
 
 
 def test_feature_lasso_clears_other_builtin_split_selection(qtbot, gui):
