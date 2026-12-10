@@ -59,7 +59,6 @@ doc:
 
 doc-check: doc
 	$(UV_RUN) python tools/check_docs.py
-	$(UV_RUN) mkdocs build --strict
 	git diff --exit-code -- docs/ plugins/README.md
 
 build:

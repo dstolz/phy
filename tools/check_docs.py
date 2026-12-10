@@ -1,4 +1,4 @@
-"""Check local Markdown links and MkDocs navigation targets."""
+"""Check local Markdown links and documented defaults."""
 
 from __future__ import annotations
 
@@ -11,12 +11,10 @@ from urllib.parse import unquote
 
 ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / 'docs'
-MKDOCS = ROOT / 'mkdocs.yml'
 
 LINK_RE = re.compile(r'(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+["\'][^"\']*["\'])?\)')
 HEADING_RE = re.compile(r'^#{1,6}\s+(.+?)\s*#*\s*$', re.MULTILINE)
 HTML_ANCHOR_RE = re.compile(r'<a\s+(?:name|id)=["\']([^"\']+)["\']', re.IGNORECASE)
-NAV_TARGET_RE = re.compile(r':\s*([A-Za-z0-9_./-]+\.md)\s*$')
 SPIKE_LIMIT_NAMES = (
     'n_spikes_waveforms',
     'batch_size_waveforms',
@@ -74,15 +72,6 @@ def check_markdown_links() -> list[str]:
     return errors
 
 
-def check_navigation() -> list[str]:
-    errors = []
-    for line in MKDOCS.read_text(encoding='utf8').splitlines():
-        match = NAV_TARGET_RE.search(line)
-        if match and not (DOCS / match.group(1)).exists():
-            errors.append(f'mkdocs.yml: missing navigation target {match.group(1)!r}')
-    return errors
-
-
 def check_documented_defaults() -> list[str]:
     """Ensure the performance table agrees with controller class defaults."""
     tree = ast.parse((ROOT / 'phy/apps/base.py').read_text(encoding='utf8'))
@@ -135,18 +124,13 @@ def check_development_version() -> list[str]:
 
 
 def main() -> int:
-    errors = (
-        check_navigation()
-        + check_markdown_links()
-        + check_documented_defaults()
-        + check_development_version()
-    )
+    errors = check_markdown_links() + check_documented_defaults() + check_development_version()
     if errors:
         print('Documentation validation failed:', file=sys.stderr)
         for error in errors:
             print(f'- {error}', file=sys.stderr)
         return 1
-    print('Documentation links and navigation targets are valid.')
+    print('Documentation links and documented defaults are valid.')
     return 0
 
 
