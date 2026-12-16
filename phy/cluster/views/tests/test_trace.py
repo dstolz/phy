@@ -16,8 +16,10 @@ from phy.utils.color import _continuous_colormap, add_alpha, colormaps
 
 from ..correlogram import CorrelogramView
 from ..trace import (
+    CHANNEL_SORTS,
     TraceImageView,
     TraceView,
+    _channel_y_ranks,
     _iter_spike_waveforms,
     _next_short_isi,
     select_traces,
@@ -324,6 +326,124 @@ def test_trace_view_1(qtbot, tempdir, gui):
     assert _clicked == [(2, 'Left'), (2, 'Right')]
 
     _stop_and_close(qtbot, v)
+
+
+# ------------------------------------------------------------------------------
+# Test channel order
+# ------------------------------------------------------------------------------
+
+# Two shanks whose depths interleave: channels 0-3 on shank 1, channels 4-7 on shank 0.
+_SHANK_POSITIONS = np.array(
+    [[200, 30], [200, 0], [200, 10], [200, 20], [0, 15], [0, 5], [0, 25], [0, 35]],
+    dtype=np.float64,
+)
+_SHANKS = np.array([1, 1, 1, 1, 0, 0, 0, 0])
+
+
+def _order(ranks):
+    """Channels from the first box to the last."""
+    return list(np.argsort(ranks))
+
+
+@pytest.mark.parametrize(
+    'channel_sort,expected',
+    [
+        ('shank_depth', [5, 4, 6, 7, 1, 2, 3, 0]),
+        ('depth', [1, 5, 2, 4, 3, 6, 0, 7]),
+        ('original', [0, 1, 2, 3, 4, 5, 6, 7]),
+    ],
+)
+def test_channel_y_ranks(channel_sort, expected):
+    ranks = _channel_y_ranks(_SHANK_POSITIONS, channel_sort=channel_sort, channel_shanks=_SHANKS)
+    assert sorted(ranks) == list(range(8))
+    assert _order(ranks) == expected
+
+
+def test_channel_y_ranks_probes_and_ties():
+    # Two probes with one shank index each: the probe comes before the shank.
+    pos = np.array([[0, 10], [0, 0], [0, 10], [0, 0], [16, 0]], dtype=np.float64)
+    shanks = np.array([0, 0, 0, 0, 0])
+    probes = np.array([1, 1, 0, 0, 0])
+    ranks = _channel_y_ranks(pos, channel_shanks=shanks, channel_probes=probes)
+    # On probe 0, channels 3 and 4 have the same depth: the x coordinate orders them.
+    assert _order(ranks) == [3, 4, 2, 1, 0]
+
+    # Without shanks or probes, `shank_depth` is the same order as `depth`.
+    for sort in ('shank_depth', 'depth'):
+        assert _order(_channel_y_ranks(pos, channel_sort=sort)) == [1, 3, 4, 0, 2]
+
+    assert len(_channel_y_ranks(np.zeros((0, 2)))) == 0
+    with pytest.raises(ValueError):
+        _channel_y_ranks(pos, channel_sort='unknown')
+
+
+@pytest.mark.parametrize('view_class', [TraceView, TraceImageView])
+def test_trace_view_channel_sort(qtbot, gui, view_class):
+    n_channels = len(_SHANKS)
+    # The value of each channel is its index, to find the channel drawn in each box.
+    traces = np.arange(n_channels)[None, :] + np.linspace(-0.25, 0.25, 20)[:, None]
+    v = view_class(
+        traces=lambda interval: Bunch(data=traces),
+        n_channels=n_channels,
+        sample_rate=80,
+        duration=1,
+        channel_positions=_SHANK_POSITIONS,
+        channel_shanks=_SHANKS,
+    )
+    try:
+        # Shank, then depth, by default.
+        assert v.channel_sort == 'shank_depth'
+        assert _order(v.channel_y_ranks) == [5, 4, 6, 7, 1, 2, 3, 0]
+        v.attach(gui)
+        assert v.channel_sort == 'shank_depth'
+
+        def checked():
+            return [n for n in CHANNEL_SORTS.values() if v.actions.get(n).isChecked()]
+
+        assert checked() == [CHANNEL_SORTS['shank_depth']]
+
+        def drawn_order():
+            """Channels drawn from the first box to the last."""
+            if view_class is TraceImageView:
+                # The image is drawn from the top, and box 0 is at the bottom.
+                image = np.asarray(v.trace_visual.program['u_tex'])[::-1]
+                vmin, vmax = v.vrange
+                colors = add_alpha(
+                    _continuous_colormap(colormaps.diverging, traces.T, vmin=vmin, vmax=vmax)
+                )
+                return [int(np.argmin(np.abs(colors - row).sum(axis=(1, 2)))) for row in image]
+            # The vertices of the traces, channel by channel, are in the box of their channel.
+            box_index = np.asarray(v.trace_visual.program['a_box_index'].tolist()).ravel()
+            return list(np.argsort(box_index.reshape((n_channels, -1))[:, 0]))
+
+        if view_class is TraceImageView:
+            v.origin = 'bottom'
+        assert drawn_order() == [5, 4, 6, 7, 1, 2, 3, 0]
+
+        # The menu item redraws the channels in the new order.
+        v.actions.get(CHANNEL_SORTS['depth']).trigger()
+        assert v.channel_sort == 'depth'
+        assert checked() == [CHANNEL_SORTS['depth']]
+        assert _order(v.channel_y_ranks) == [1, 5, 2, 4, 3, 6, 0, 7]
+        assert drawn_order() == [1, 5, 2, 4, 3, 6, 0, 7]
+
+        # Choosing the current order again keeps its item checked.
+        v.actions.get(CHANNEL_SORTS['depth']).trigger()
+        assert v.channel_sort == 'depth'
+        assert checked() == [CHANNEL_SORTS['depth']]
+
+        v.actions.get(CHANNEL_SORTS['original']).trigger()
+        assert drawn_order() == list(range(n_channels))
+
+        # The order is persisted in the view state, and an unknown value is ignored.
+        assert v.state.channel_sort == 'original'
+        v.set_state({'channel_sort': 'shank_depth'})
+        assert checked() == [CHANNEL_SORTS['shank_depth']]
+        assert drawn_order() == [5, 4, 6, 7, 1, 2, 3, 0]
+        v.channel_sort = 'unknown'
+        assert v.channel_sort == 'shank_depth'
+    finally:
+        _stop_and_close(qtbot, v)
 
 
 # ------------------------------------------------------------------------------
