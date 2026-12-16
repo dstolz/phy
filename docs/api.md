@@ -11414,6 +11414,15 @@ This view shows the raw traces as an image
 
 ---
 
+#### TraceImageView.activate_split_selection
+
+
+**`TraceImageView.activate_split_selection(self)`**
+
+Make this view's transient split selection the active built-in one.
+
+---
+
 #### TraceImageView.add_color_scheme
 
 
@@ -11435,6 +11444,15 @@ def on_view_attached(gui, view):
 **`TraceImageView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### TraceImageView.clear_split_selection
+
+
+**`TraceImageView.clear_split_selection(self)`**
+
+This view has no split selection of its own to clear.
 
 ---
 
@@ -11751,6 +11769,19 @@ Show the underlying canvas.
 
 ---
 
+#### TraceImageView.spikes_in_lasso
+
+
+**`TraceImageView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso of this
+view, or None if the view cannot tell.
+
+The other views of the GUI call it on the spikes they display, to preview the lasso.
+Views whose lasso selects spikes override it.
+
+---
+
 #### TraceImageView.switch_origin
 
 
@@ -11803,6 +11834,15 @@ interval.
 **`TraceImageView.toggle_highlighted_spikes(self, checked)`**
 
 Toggle between showing all spikes or selected spikes.
+
+---
+
+#### TraceImageView.toggle_show_groups
+
+
+**`TraceImageView.toggle_show_groups(self, checked)`**
+
+Toggle the grouping of the channels by shank and probe.
 
 ---
 
@@ -11867,6 +11907,15 @@ Order of the channels: `shank_depth` (by probe and shank, then by depth, the def
 **`TraceImageView.color_scheme`**
 
 Current color scheme.
+
+---
+
+#### TraceImageView.do_show_groups
+
+
+**`TraceImageView.do_show_groups`**
+
+Whether to show the groups of channels, one per shank or probe.
 
 ---
 
@@ -11944,9 +11993,30 @@ Time at the center of the window.
 
 ---
 
+#### TraceImageView.trace_color_scheme
+
+
+**`TraceImageView.trace_color_scheme`**
+
+Colors of the traces: `depth` (a gradient along the depth of the channels, the
+default), `shank`, `probe`, `alternating`, `grey` or `white`.
+
+---
+
 ### phy.cluster.TraceView
 
 This view shows the raw traces along with spike waveforms.
+
+With several shanks or probes, the channels of each are grouped: a label and a colored bar
+in the left margin mark every group, and the background of every other group is lighter.
+The groups show when the channel order keeps the channels of each together, and
+`toggle_show_groups` in the view menu hides them.
+
+The split selection of another view, such as the split boxes of the Waveform View or the
+lasso of the Feature View, is previewed here: the waveforms of the displayed spikes that the
+split action (`K`) would split off are drawn in `split_preview_color`, over the others (see
+`SplitSelectionMixin`). A faint band of the same color across every channel marks the time
+of each of these spikes.
 
 `set_hovered_spike()` emphasizes a spike hovered in another view, such as a point of the
 Feature View or a waveform of the Waveform View: its waveform is drawn over the traces in
@@ -11997,6 +12067,21 @@ shank and orders each shank by depth, `depth` orders every channel by depth, and
 keeps the order of the data. The **Channel order** submenu of the view menu changes it, and
 the choice is remembered across sessions.
 
+`trace_color_scheme` colors the traces: `depth` (the default) with a gradient along the
+depth of the channels, `shank` and `probe` with one color per shank or probe, `alternating`
+with two shades of grey alternating from one channel to the next, or `grey` or `white`. The
+**Trace colors** submenu of the view menu changes it, offering `shank` and `probe` only when
+the shank or probe indices are known, and the choice is remembered across sessions.
+
+---
+
+#### TraceView.activate_split_selection
+
+
+**`TraceView.activate_split_selection(self)`**
+
+Make this view's transient split selection the active built-in one.
+
 ---
 
 #### TraceView.add_color_scheme
@@ -12020,6 +12105,15 @@ def on_view_attached(gui, view):
 **`TraceView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### TraceView.clear_split_selection
+
+
+**`TraceView.clear_split_selection(self)`**
+
+This view has no split selection of its own to clear.
 
 ---
 
@@ -12336,6 +12430,19 @@ Show the underlying canvas.
 
 ---
 
+#### TraceView.spikes_in_lasso
+
+
+**`TraceView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso of this
+view, or None if the view cannot tell.
+
+The other views of the GUI call it on the spikes they display, to preview the lasso.
+Views whose lasso selects spikes override it.
+
+---
+
 #### TraceView.switch_origin
 
 
@@ -12388,6 +12495,15 @@ interval.
 **`TraceView.toggle_highlighted_spikes(self, checked)`**
 
 Toggle between showing all spikes or selected spikes.
+
+---
+
+#### TraceView.toggle_show_groups
+
+
+**`TraceView.toggle_show_groups(self, checked)`**
+
+Toggle the grouping of the channels by shank and probe.
 
 ---
 
@@ -12452,6 +12568,15 @@ Order of the channels: `shank_depth` (by probe and shank, then by depth, the def
 **`TraceView.color_scheme`**
 
 Current color scheme.
+
+---
+
+#### TraceView.do_show_groups
+
+
+**`TraceView.do_show_groups`**
+
+Whether to show the groups of channels, one per shank or probe.
 
 ---
 
@@ -12526,6 +12651,16 @@ GUI is closed. To be overridden.
 **`TraceView.time`**
 
 Time at the center of the window.
+
+---
+
+#### TraceView.trace_color_scheme
+
+
+**`TraceView.trace_color_scheme`**
+
+Colors of the traces: `depth` (a gradient along the depth of the channels, the
+default), `shank`, `probe`, `alternating`, `grey` or `white`.
 
 ---
 

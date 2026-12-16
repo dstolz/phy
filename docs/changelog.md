@@ -157,6 +157,11 @@ behavior they verify rather than listed separately.
   that the Waveform View does not display. The Feature View split now uses the
   subplot of the lasso's first point, which the preview uses too, even after an
   `alt+click` on another subplot.
+- The Trace View previews the split selection too: the waveforms of the spikes
+  in its interval that pass through the Waveform View's split boxes, or are
+  inside the lasso of the Feature View or the Amplitude View, are drawn in
+  orange over the traces, each marked by a faint orange band across every
+  channel.
 - **Help > Show shortcuts and commands** lists mouse gestures as well as
   actions: the lasso (`ctrl+left click`, `ctrl+right click`) in the Feature,
   Amplitude and spike attribute views, the Amplitude View's time selection
@@ -292,9 +297,19 @@ behavior they verify rather than listed separately.
   interleave. **Channel order** in the view menu also offers ordering every
   channel by depth (the previous behavior) or keeping the original channel
   order of the data, and the choice is remembered across sessions.
+- **Trace colors** in the Trace View menu colors the traces by depth (the
+  default), by shank, by probe, in alternating shades of grey, or all grey or
+  all white, and the choice is remembered across sessions.
+- The Trace View groups the channels of each shank and probe: a label and a
+  colored bar in the left margin mark each group, and the background of every
+  other group is lighter. **Toggle show groups** in the view menu hides them.
 
 ### Fixed
 
+- The default colors of the Trace View traces follow the depth of the channels.
+  The gradient used to follow the channel index, between two dark colors that
+  were hard to tell apart, so it did not show depth unless the channels were
+  stored in depth order.
 - Views keep the widths and heights you gave them from one session to the next
   when the window was maximized or full screen. phy restored the view layout
   before the window had its full size, so the views came back squeezed and then

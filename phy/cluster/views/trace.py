@@ -21,13 +21,14 @@ from phy.plot.visuals import (
     UniformPlotVisual,
 )
 from phy.utils.color import (
+    _categorical_colormap,
     _continuous_colormap,
     add_alpha,
     colormaps,
     selected_cluster_color,
 )
 
-from .base import BaseColorView, ManualClusteringView, ScalingMixin
+from .base import BaseColorView, ManualClusteringView, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
 
@@ -78,6 +79,165 @@ def _channel_y_ranks(
     ranks = np.empty(n_channels, dtype=np.int64)
     ranks[order] = np.arange(n_channels)
     return ranks
+
+
+# Color schemes of the traces in the trace view, `{trace_color_scheme: menu text}`.
+TRACE_COLOR_SCHEMES = {
+    'depth': 'Color traces by depth',
+    'shank': 'Color traces by shank',
+    'probe': 'Color traces by probe',
+    'alternating': 'Alternate trace shades',
+    'grey': 'Grey traces',
+    'white': 'White traces',
+}
+
+
+def _trace_colors(
+    channel_positions,
+    trace_color_scheme='depth',
+    channel_shanks=None,
+    channel_probes=None,
+    channel_y_ranks=None,
+    brightness=1.0,
+):
+    """Return the RGB color of every channel in a trace view, an `(n_channels, 3)` array.
+
+    * `depth`: a gradient along the depth of the channels, the y coordinate, from blue for the
+      deepest channels (smallest y) to red for the most superficial ones.
+    * `shank`: one color per shank, a shank being a pair of probe and shank indices.
+    * `probe`: one color per probe.
+    * `alternating`: two shades of grey, alternating from one displayed channel to the next,
+      in the order of `channel_y_ranks`.
+    * `grey` and `white`: the same color for every channel.
+
+    `shank` and `probe` give every channel the same color when the indices are not given. The
+    colors of the gradients and categories are multiplied by `brightness`.
+
+    """
+    pos = np.asarray(channel_positions, dtype=np.float64)
+    n_channels = len(pos)
+    if trace_color_scheme not in TRACE_COLOR_SCHEMES:
+        raise ValueError(f'Unknown trace color scheme {trace_color_scheme!r}.')
+    if n_channels == 0:
+        return np.zeros((0, 3))
+
+    def _groups(*arrays):
+        """Index of the unique combination of the given per-channel indices of every channel,
+        in the order of the combinations."""
+        keys = [np.asarray(a) for a in arrays if a is not None]
+        if not keys:
+            return np.zeros(n_channels, dtype=np.int64)
+        for k in keys:
+            assert k.shape == (n_channels,)
+        _, inverse = np.unique(np.c_[tuple(keys)], axis=0, return_inverse=True)
+        return inverse.ravel().astype(np.int64)
+
+    if trace_color_scheme == 'depth':
+        colors = _continuous_colormap(colormaps.rainbow, pos[:, 1]) * brightness
+    elif trace_color_scheme == 'shank':
+        groups = _groups(channel_probes, channel_shanks)
+        colors = _categorical_colormap(colormaps.categorical, groups, categorize=False)
+        colors = colors * brightness
+    elif trace_color_scheme == 'probe':
+        groups = _groups(channel_probes)
+        colors = _categorical_colormap(colormaps.categorical, groups, categorize=False)
+        colors = colors * brightness
+    elif trace_color_scheme == 'alternating':
+        ranks = channel_y_ranks if channel_y_ranks is not None else np.arange(n_channels)
+        shades = np.array([[0.45, 0.45, 0.45], [0.75, 0.75, 0.75]])
+        colors = shades[np.asarray(ranks) % 2]
+    elif trace_color_scheme == 'grey':
+        colors = np.tile([0.5, 0.5, 0.5], (n_channels, 1))
+    else:
+        assert trace_color_scheme == 'white'
+        colors = np.ones((n_channels, 3))
+    assert colors.shape == (n_channels, 3)
+    return colors
+
+
+def _channel_groups(channel_y_ranks, channel_shanks=None, channel_probes=None):
+    """Return the groups of channels of a trace view, one per pair of probe and shank indices,
+    in the order of their boxes.
+
+    Every group is a `Bunch(index, probe, shank, first_box, n_boxes)`, `index` being its
+    position in the sorted list of pairs, as in the `shank` trace color scheme. The list is
+    empty when there is nothing to show: fewer than two groups, or a channel order that
+    separates the channels of a group.
+
+    """
+    ranks = np.asarray(channel_y_ranks)
+    n_channels = len(ranks)
+    if n_channels == 0:
+        return []
+    probes, shanks = (
+        np.zeros(n_channels) if a is None else np.asarray(a)
+        for a in (channel_probes, channel_shanks)
+    )
+    assert probes.shape == shanks.shape == (n_channels,)
+    pairs, inverse = np.unique(np.c_[probes, shanks], axis=0, return_inverse=True)
+    if len(pairs) < 2:
+        return []
+    # The group of every box.
+    boxes = np.empty(n_channels, dtype=np.int64)
+    boxes[ranks] = inverse.ravel()
+    starts = np.r_[0, np.flatnonzero(np.diff(boxes)) + 1]
+    if len(starts) != len(pairs):
+        return []
+    return [
+        Bunch(
+            index=int(boxes[start]),
+            probe=pairs[boxes[start], 0],
+            shank=pairs[boxes[start], 1],
+            first_box=int(start),
+            n_boxes=int(stop - start),
+        )
+        for start, stop in zip(starts, np.r_[starts[1:], n_channels])
+    ]
+
+
+def _channel_group_labels(groups):
+    """Return the labels of the groups of `_channel_groups()`, as a list of
+    `(text, first_box, n_boxes)`.
+
+    Groups are named after their shank, after their probe when every probe has a single shank,
+    or after both. Consecutive groups of a single channel share one label, as theirs would
+    overlap.
+
+    """
+    if not groups:
+        return []
+    n_probes = len({g.probe for g in groups})
+    if n_probes == 1:
+        prefix, attr = 'Sh', 'shank'
+    elif n_probes == len(groups):
+        prefix, attr = 'Probe', 'probe'
+    else:
+        prefix, attr = None, 'shank'
+
+    runs = []
+    for g in groups:
+        previous = runs[-1][-1] if runs else None
+        if (
+            previous is not None
+            and g.n_boxes == previous.n_boxes == 1
+            and (prefix == 'Probe' or g.probe == previous.probe)
+        ):
+            runs[-1].append(g)
+        else:
+            runs.append([g])
+
+    out = []
+    for run in runs:
+        numbers = sorted(int(getattr(g, attr)) for g in run)
+        number = str(numbers[0])
+        if len(run) > 1:
+            number += f'-{numbers[-1]}'
+        if prefix is None:
+            text = f'P{int(run[0].probe)} S{number}'
+        else:
+            text = f'{prefix} {number}'
+        out.append((text, run[0].first_box, sum(g.n_boxes for g in run)))
+    return out
 
 
 def _next_short_isi(spike_times, time, refractory_period, sample_rate, block_size=10000):
@@ -168,8 +328,19 @@ def _iter_spike_waveforms(
             yield wave
 
 
-class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
+class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteringView):
     """This view shows the raw traces along with spike waveforms.
+
+    With several shanks or probes, the channels of each are grouped: a label and a colored bar
+    in the left margin mark every group, and the background of every other group is lighter.
+    The groups show when the channel order keeps the channels of each together, and
+    `toggle_show_groups` in the view menu hides them.
+
+    The split selection of another view, such as the split boxes of the Waveform View or the
+    lasso of the Feature View, is previewed here: the waveforms of the displayed spikes that the
+    split action (`K`) would split off are drawn in `split_preview_color`, over the others (see
+    `SplitSelectionMixin`). A faint band of the same color across every channel marks the time
+    of each of these spikes.
 
     `set_hovered_spike()` emphasizes a spike hovered in another view, such as a point of the
     Feature View or a waveform of the Waveform View: its waveform is drawn over the traces in
@@ -212,6 +383,12 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
     keeps the order of the data. The **Channel order** submenu of the view menu changes it, and
     the choice is remembered across sessions.
 
+    `trace_color_scheme` colors the traces: `depth` (the default) with a gradient along the
+    depth of the channels, `shank` and `probe` with one color per shank or probe, `alternating`
+    with two shades of grey alternating from one channel to the next, or `grey` or `white`. The
+    **Trace colors** submenu of the view menu changes it, offering `shank` and `probe` only when
+    the shank or probe indices are known, and the choice is remembered across sessions.
+
     """
 
     _default_position = 'left'
@@ -221,15 +398,27 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
     shift_amount = 0.1
     scaling_coeff_x = 1.25
     trace_quantile = 0.01  # quantile for auto-scaling
+    # The alpha value of this color is the opacity of the traces, whose colors come from
+    # `trace_color_scheme`.
     default_trace_color = (0.5, 0.5, 0.5, 1)
-    trace_color_0 = (0.353, 0.161, 0.443)
-    trace_color_1 = (0.133, 0.404, 0.396)
+    # Factor of the colors of the `depth`, `shank` and `probe` trace color schemes, which are
+    # dimmed so that the spike waveforms drawn over the traces stand out.
+    trace_color_brightness = 0.7
 
     # The spike hovered in another view, see `set_hovered_spike()`.
     hovered_spike_color = (1.0, 1.0, 1.0, 1.0)
     hovered_spike_band_color = (1.0, 1.0, 1.0, 0.15)
     # Minimum width of the band in pixels.
     hovered_spike_band_width = 8
+    # Opacity of the bands marking the spikes of the split preview of another view.
+    split_preview_band_alpha = 0.25
+    # Background of every other group of channels, one group per shank or probe.
+    group_band_color = (1.0, 1.0, 1.0, 0.09)
+    # Background of the left margin with the group labels, over the traces.
+    group_margin_color = (0.0, 0.0, 0.0, 0.6)
+    group_label_color = (0.9, 0.9, 0.9, 1.0)
+    # Width in pixels of the colored bar of a group.
+    group_bar_width = 4
     # Duration in seconds of the hovered spike's waveform, set by the GUI to the duration of
     # the spike waveforms drawn over the traces.
     hovered_waveform_duration = 1e-3
@@ -285,6 +474,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         **kwargs,
     ):
         self.do_show_labels = True
+        self._do_show_groups = True
         self.show_all_spikes = False
         # Worker-thread access is explicit permission for this view and this session only.
         self.background_prefetch = False
@@ -300,6 +490,8 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self._hovered_spike = None
         self._traces_data = None
         self._go_to_hovered_timer = None
+        # The spike waveforms drawn over the traces.
+        self._displayed_waveforms = []
 
         # Sample rate.
         assert sample_rate > 0
@@ -326,6 +518,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self.channel_shanks = channel_shanks
         self.channel_probes = channel_probes
         self._channel_sort = 'shank_depth'
+        self._trace_color_scheme = 'depth'
         # channel_y_ranks[i] is the position of channel #i in the trace view.
         self.channel_y_ranks = self._compute_channel_y_ranks()
         assert self.channel_y_ranks.shape == (n_channels,)
@@ -341,10 +534,12 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self.state_attrs += (
             'origin',
             'do_show_labels',
+            'do_show_groups',
             'show_all_spikes',
             'auto_scale',
             'go_to_hovered_spike',
             'channel_sort',
+            'trace_color_scheme',
         )
         self.local_state_attrs += (
             'interval',
@@ -365,21 +560,37 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self.canvas.set_layout('stacked', n_plots=self.n_channels)
         self.canvas.enable_axes(show_y=False)
 
+        # The background of every other group of channels, behind everything else. The groups
+        # are outside the channels' layout, but follow the zoom along y.
+        self.group_band_visual = PatchVisual(primitive_type='triangles')
+        _fix_coordinate_in_visual(self.group_band_visual, 'x')
+        self.group_band_visual.hide()
+        self.canvas.add_visual(self.group_band_visual, exclude_origins=(self.canvas.stacked,))
+
         # The band across every channel at the time of the hovered spike, behind the traces,
         # in the coordinates of the whole canvas rather than of one channel.
         self.hover_band_visual = PatchVisual(primitive_type='triangle_strip')
         self.hover_band_visual.hide()
         self.canvas.add_visual(self.hover_band_visual, exclude_origins=(self.canvas.stacked,))
 
+        # The same kind of band for every spike of the split preview of another view.
+        self.preview_band_visual = PatchVisual(primitive_type='triangles')
+        self.preview_band_visual.hide()
+        self.canvas.add_visual(self.preview_band_visual, exclude_origins=(self.canvas.stacked,))
+
         self.trace_visual = UniformPlotVisual()
-        # Gradient of color for the traces.
-        if self.trace_color_0 and self.trace_color_1:
-            self.trace_visual.inserter.insert_frag(
-                f'gl_FragColor.rgb = mix(vec3{self.trace_color_0}, '
-                f'vec3{self.trace_color_1}, (v_signal_index / {self.n_channels}));',
-                'end',
-            )
+        # The color of every trace, the texel of its channel in a one-row texture, so that the
+        # colors take one value per channel rather than per vertex.
+        self.trace_visual.inserter.insert_frag(
+            'uniform sampler2D u_trace_colors;\nuniform float u_n_trace_colors;', 'header'
+        )
+        self.trace_visual.inserter.insert_frag(
+            'gl_FragColor.rgb = texture2D(u_trace_colors, '
+            'vec2((v_signal_index + 0.5) / u_n_trace_colors, 0.5)).rgb;',
+            'end',
+        )
         self.canvas.add_visual(self.trace_visual)
+        self._update_trace_colors()
 
         self.waveform_visual = PlotVisual()
         self.canvas.add_visual(self.waveform_visual)
@@ -389,8 +600,29 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self.hover_visual.hide()
         self.canvas.add_visual(self.hover_visual)
 
+        # The left margin and the bars of the groups, over the traces, whose x coordinates are
+        # in pixels from the left edge of the view.
+        self.group_margin_visual = PatchVisual(primitive_type='triangles')
+        self.group_margin_visual.inserter.insert_vert(
+            'gl_Position.x = -1.0 + 2.0 * pos_orig.x / u_window_size.x;', 'after_transforms'
+        )
+        self.group_margin_visual.hide()
+        self.canvas.add_visual(self.group_margin_visual, exclude_origins=(self.canvas.stacked,))
+
+        self.group_text_visual = TextVisual(color=self.group_label_color)
+        self.group_text_visual.inserter.insert_vert(
+            'gl_Position.x = -1.0 + 6.0 / u_window_size.x;', 'after_transforms'
+        )
+        self.group_text_visual.hide()
+        self.canvas.add_visual(self.group_text_visual, exclude_origins=(self.canvas.stacked,))
+
         self.text_visual = TextVisual()
         _fix_coordinate_in_visual(self.text_visual, 'x')
+        # The channel labels move right of the margin of the groups.
+        self.text_visual.inserter.insert_vert('uniform float u_label_offset;', 'header')
+        self.text_visual.inserter.insert_vert(
+            'gl_Position.x += 2.0 * u_label_offset / u_window_size.x;', 'after_transforms'
+        )
         self.text_visual.inserter.add_varying(
             'float',
             'v_discard',
@@ -399,6 +631,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         )
         self.text_visual.inserter.insert_frag('if (v_discard > 0) discard;', 'end')
         self.canvas.add_visual(self.text_visual)
+        self._update_group_visuals()
 
     @property
     def stacked(self):
@@ -433,7 +666,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             box_index=box_index.ravel(),
         )
 
-    def _plot_spike(self, bunch):
+    def _plot_spike(self, bunch, color=None):
         # The spike time corresponds to the first sample of the waveform.
         n_samples, n_channels = bunch.data.shape
         assert len(bunch.channel_ids) == n_channels
@@ -447,11 +680,12 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         c = bunch.spike_cluster
         cs = self.color_schemes.get()
         color_index = self.cluster_color_index(c, i) if i is not None else None
-        color = (
-            selected_cluster_color(color_index, alpha=1)
-            if color_index is not None
-            else cs.get(c, alpha=1)
-        )
+        if color is None:
+            color = (
+                selected_cluster_color(color_index, alpha=1)
+                if color_index is not None
+                else cs.get(c, alpha=1)
+            )
 
         # We could tweak the color of each spike waveform depending on the template amplitude
         # on each of its best channels.
@@ -476,22 +710,183 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         """Plot the waveforms."""
         # waveforms = self.waveforms
         assert isinstance(waveforms, list)
-        if waveforms:
-            self.waveform_visual.show()
-            self.waveform_visual.reset_batch()
-            for w in waveforms:
-                self._plot_spike(w)
-                self._waveform_times.append(
-                    (
-                        w.start_time,
-                        w.spike_id,
-                        w.spike_cluster,
-                        w.get('channel_ids', None),
-                    )
+        self._displayed_waveforms = waveforms
+        # Find which of the spikes now displayed are in the split preview of another view.
+        self._update_split_preview(redraw=False)
+        for w in waveforms:
+            self._waveform_times.append(
+                (
+                    w.start_time,
+                    w.spike_id,
+                    w.spike_cluster,
+                    w.get('channel_ids', None),
                 )
-            self.canvas.update_visual(self.waveform_visual)
-        else:  # pragma: no cover
+            )
+        self._draw_waveforms()
+
+    def _draw_waveforms(self):
+        """Draw the displayed spike waveforms, those of the split preview in its color."""
+        previewed = set(self._split_preview_spike_ids.tolist())
+        self._draw_preview_bands(previewed)
+        if not self._displayed_waveforms:
             self.waveform_visual.hide()
+            return
+        self.waveform_visual.show()
+        self.waveform_visual.reset_batch()
+        # The spikes of the split preview come last, over the waveforms that overlap them.
+        for w in sorted(self._displayed_waveforms, key=lambda w: w.spike_id in previewed):
+            self._plot_spike(
+                w, color=self.split_preview_color if w.spike_id in previewed else None
+            )
+        self.canvas.update_visual(self.waveform_visual)
+
+    def _band_x(self, x0, x1, center):
+        """Widen a band from `x0` to `x1`, in seconds, to at least `hovered_spike_band_width`
+        pixels around `center`, at the current zoom."""
+        db = self.data_bounds
+        w = self.canvas.get_size()[0]
+        panzoom = getattr(self.canvas, 'panzoom', None)
+        zoom = float(np.asarray(panzoom._zoom_aspect())[0]) if panzoom is not None else 1.0
+        if w > 0 and zoom > 0:
+            half = 0.5 * self.hovered_spike_band_width * (db[2] - db[0]) / (w * zoom)
+            x0, x1 = min(x0, center - half), max(x1, center + half)
+        return x0, x1
+
+    def _draw_preview_bands(self, previewed):
+        """Mark the time of every displayed spike of the split preview with a band across every
+        channel: the color of a waveform a few pixels wide is hard to see over the traces."""
+        band = self.preview_band_visual
+        db = getattr(self, 'data_bounds', None)
+        pos = []
+        if db is not None:
+            for w in self._displayed_waveforms:
+                if w.spike_id not in previewed:
+                    continue
+                t0, t1 = w.start_time, w.start_time + self.dt * (len(w.data) - 1)
+                x0, x1 = self._band_x(t0, t1, 0.5 * (t0 + t1))
+                # Two triangles.
+                pos.extend([(x0, -1.0), (x1, -1.0), (x0, 1.0), (x0, 1.0), (x1, -1.0), (x1, 1.0)])
+        if not pos:
+            band.hide()
+            return
+        # Not `canvas.update_visual()`: the bands are outside the channels' layout.
+        band.set_data(
+            pos=np.array(pos),
+            color=self.split_preview_color[:3] + (self.split_preview_band_alpha,),
+            data_bounds=(db[0], -1.0, db[2], 1.0),
+        )
+        band.show()
+
+    # Groups of channels
+    # -------------------------------------------------------------------------
+
+    def _has_groups(self):
+        """Whether there are several groups of channels, whatever the channel order."""
+        indices = [a for a in (self.channel_probes, self.channel_shanks) if a is not None]
+        return bool(indices) and len(np.unique(np.c_[tuple(indices)], axis=0)) > 1
+
+    def _groups_of_channels(self):
+        return _channel_groups(
+            self.channel_y_ranks,
+            channel_shanks=self.channel_shanks,
+            channel_probes=self.channel_probes,
+        )
+
+    def _group_extent(self, first_box, n_boxes):
+        """Return the bottom and top of consecutive channel boxes, before zoom, as the stacked
+        layout places them."""
+        n = self.n_channels
+        step = (2.0 - 2.0 / n + 0.1 / n) / max(1, n - 1)
+        bottom = -1.0 + 1.9 / (2 * n)  # center of the lowest box
+        u = n - first_box - n_boxes if self.origin == 'top' else first_box
+        return bottom + (u - 0.5) * step, bottom + (u + n_boxes - 0.5) * step
+
+    def _update_group_visuals(self):
+        """Draw the background, left margin, bars and labels of the groups of channels."""
+        band = getattr(self, 'group_band_visual', None)
+        margin = getattr(self, 'group_margin_visual', None)
+        text = getattr(self, 'group_text_visual', None)
+        if band is None or margin is None or text is None:
+            return
+        groups = self._groups_of_channels() if self._do_show_groups else []
+        if not groups:
+            for visual in (band, margin, text):
+                visual.hide()
+            self.text_visual.program['u_label_offset'] = 0.0
+            return
+
+        def _rectangle(x0, x1, y0, y1):
+            return [(x0, y0), (x1, y0), (x0, y1), (x0, y1), (x1, y0), (x1, y1)]
+
+        labels = _channel_group_labels(groups)
+        extents = [self._group_extent(g.first_box, g.n_boxes) for g in groups]
+
+        pos = [p for y0, y1 in extents[1::2] for p in _rectangle(-1.0, 1.0, y0, y1)]
+        band.set_data(pos=np.array(pos), color=self.group_band_color)
+
+        # Widths in pixels: glyphs are half the size of their texture cell in the shader.
+        char_width = text._tex.shape[1] / 16 * text.font_size / 24
+        label_width = max(len(label) for label, _, _ in labels) * char_width
+        bar_x = 3 + label_width + 3
+        margin_width = bar_x + self.group_bar_width + 2
+
+        # The same colors as the `shank` trace color scheme.
+        colors = _categorical_colormap(
+            colormaps.categorical, np.array([g.index for g in groups]), categorize=False
+        )
+        pos = _rectangle(0, margin_width, -1.0, 1.0)
+        color = [self.group_margin_color] * 6
+        # A gap, a fraction of a channel, separates the bars of two consecutive groups.
+        gap = 0.3 / self.n_channels
+        for (y0, y1), rgb in zip(extents, colors):
+            pos.extend(_rectangle(bar_x, bar_x + self.group_bar_width, y0 + gap, y1 - gap))
+            color.extend([tuple(rgb) + (1.0,)] * 6)
+        margin.set_data(pos=np.array(pos), color=np.array(color))
+
+        text.set_data(
+            text=[label for label, _, _ in labels],
+            pos=np.array([(0.0, sum(self._group_extent(first, n)) / 2) for _, first, n in labels]),
+            anchor=[+1.0, 0],
+        )
+        self.text_visual.program['u_label_offset'] = float(margin_width)
+        for visual in (band, margin, text):
+            visual.show()
+
+    @property
+    def do_show_groups(self):
+        """Whether to show the groups of channels, one per shank or probe."""
+        return self._do_show_groups
+
+    @do_show_groups.setter
+    def do_show_groups(self, value):
+        if value is None:
+            return
+        self._do_show_groups = bool(value)
+        self._update_group_visuals()
+
+    def toggle_show_groups(self, checked):
+        """Toggle the grouping of the channels by shank and probe."""
+        logger.debug('Set show groups to %s.', checked)
+        self.do_show_groups = checked
+        self.canvas.update()
+
+    # Split preview of another view
+    # -------------------------------------------------------------------------
+
+    def clear_split_selection(self):
+        """This view has no split selection of its own to clear."""
+
+    def _displayed_spikes_by_cluster(self):
+        # Only the spikes of the selected clusters can be split off.
+        out = {}
+        for w in self._displayed_waveforms:
+            if w.get('select_index', None) is not None:
+                out.setdefault(w.spike_cluster, []).append(w.spike_id)
+        return list(out.items())
+
+    def _show_split_preview(self):
+        self._draw_waveforms()
+        self.canvas.update()
 
     def _plot_labels(self, traces):
         self.text_visual.reset_batch()
@@ -632,6 +1027,13 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self._add_prefetch_action()
 
         self.actions.add(self.toggle_show_labels, checkable=True, checked=self.do_show_labels)
+        if self._has_groups():
+            self.actions.add(
+                self.toggle_show_groups,
+                checkable=True,
+                checked=self.do_show_groups,
+                show_shortcut=False,
+            )
         self.actions.add(
             self.toggle_highlighted_spikes, checkable=True, checked=self.show_all_spikes
         )
@@ -645,6 +1047,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         self.actions.add(self.toggle_auto_scale, checkable=True, checked=self.auto_scale)
         self.actions.add(self.switch_origin)
         self._add_channel_sort_actions()
+        self._add_trace_color_scheme_actions()
         self.actions.separator()
 
         self.actions.add(self.go_to, prompt=True, prompt_default=lambda: str(self.time))
@@ -697,6 +1100,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             return
         if self.canvas.layout:
             self.canvas.layout.origin = value
+            self._update_group_visuals()
         else:  # pragma: no cover
             logger.warning(
                 'Could not set origin to %s because the layout instance was not initialized yet.',
@@ -740,6 +1144,9 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             return
         logger.debug('Set channel order to %s.', value)
         self.channel_y_ranks = self._compute_channel_y_ranks()
+        # The alternating shades follow the displayed order of the channels.
+        self._update_trace_colors()
+        self._update_group_visuals()
         if getattr(self, '_interval', None) is not None:
             self.plot()
 
@@ -776,6 +1183,106 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             action = actions.get(name)
             if action is not None:
                 action.setChecked(channel_sort == self._channel_sort)
+
+    # Trace colors
+    # -------------------------------------------------------------------------
+
+    def _trace_color_scheme_available(self, value):
+        """Whether the channel information of a trace color scheme is known."""
+        if value == 'shank':
+            return self.channel_shanks is not None
+        if value == 'probe':
+            return self.channel_probes is not None
+        return value in TRACE_COLOR_SCHEMES
+
+    def _update_trace_colors(self):
+        """Upload the color of every channel's trace to the GPU."""
+        visual = getattr(self, 'trace_visual', None)
+        if visual is None or visual.program is None:  # pragma: no cover
+            return
+        colors = _trace_colors(
+            self.channel_positions,
+            trace_color_scheme=self._trace_color_scheme,
+            channel_shanks=self.channel_shanks,
+            channel_probes=self.channel_probes,
+            channel_y_ranks=self.channel_y_ranks,
+            brightness=self.trace_color_brightness,
+        )
+        # A texture needs at least one texel, even without channels.
+        if len(colors) == 0:
+            colors = np.zeros((1, 3))
+        texture = add_alpha(colors, alpha=1.0)[np.newaxis, ...].astype(np.float32)
+        visual.program['u_trace_colors'] = texture
+        visual.program['u_n_trace_colors'] = float(texture.shape[1])
+
+    @property
+    def trace_color_scheme(self):
+        """Colors of the traces: `depth` (a gradient along the depth of the channels, the
+        default), `shank`, `probe`, `alternating`, `grey` or `white`."""
+        return self._trace_color_scheme
+
+    @trace_color_scheme.setter
+    def trace_color_scheme(self, value):
+        if value is None:
+            return
+        if not self._trace_color_scheme_available(value):
+            # A scheme saved with another dataset may need shank or probe indices that this
+            # one does not have.
+            logger.debug(
+                'Trace color scheme %r is not available, expected one of %s.',
+                value,
+                ', '.join(s for s in TRACE_COLOR_SCHEMES if self._trace_color_scheme_available(s)),
+            )
+            return
+        changed = value != self._trace_color_scheme
+        self._trace_color_scheme = value
+        self._update_trace_color_scheme_actions()
+        if not changed:
+            return
+        logger.debug('Set trace color scheme to %s.', value)
+        self._update_trace_colors()
+        if getattr(self, 'canvas', None) is not None:
+            self.canvas.update()
+
+    def _add_trace_color_scheme_actions(self):
+        def _make_callback(scheme):
+            def callback(checked):
+                self.trace_color_scheme = scheme
+
+            return callback
+
+        docstrings = {
+            'depth': 'Color the traces with a gradient from the deepest channel to the most '
+            'superficial one.',
+            'shank': 'Give the traces of every shank their own color.',
+            'probe': 'Give the traces of every probe their own color.',
+            'alternating': 'Alternate two shades of grey from one channel to the next.',
+            'grey': 'Show every trace in grey.',
+            'white': 'Show every trace in white.',
+        }
+        for scheme, name in TRACE_COLOR_SCHEMES.items():
+            if not self._trace_color_scheme_available(scheme):
+                continue
+            self.actions.add(
+                _make_callback(scheme),
+                name=name,
+                alias=f'trace_color_{scheme}',
+                docstring=docstrings[scheme],
+                checkable=True,
+                checked=scheme == self.trace_color_scheme,
+                show_shortcut=False,
+                view_submenu='Trace colors',
+            )
+
+    def _update_trace_color_scheme_actions(self):
+        """Check the menu item of the current trace color scheme only."""
+        actions = getattr(self, 'actions', None)
+        if actions is None:
+            return
+        for scheme, name in TRACE_COLOR_SCHEMES.items():
+            action = actions.get(name)
+            if action is not None:
+                action.setChecked(scheme == self._trace_color_scheme)
 
     # Navigation
     # -------------------------------------------------------------------------
@@ -1025,13 +1532,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         x0, x1 = t0 + i0 * self.dt, t0 + (i1 - 1) * self.dt
         # A waveform of a millisecond is a few pixels wide in an interval of a quarter second:
         # the band is at least `hovered_spike_band_width` pixels wide, at the current zoom.
-        w = self.canvas.get_size()[0]
-        panzoom = getattr(self.canvas, 'panzoom', None)
-        zoom = float(np.asarray(panzoom._zoom_aspect())[0]) if panzoom is not None else 1.0
-        if w > 0 and zoom > 0:
-            half = 0.5 * self.hovered_spike_band_width * (db[2] - db[0]) / (w * zoom)
-            xm = self._hovered_spike.spike_time
-            x0, x1 = min(x0, xm - half), max(x1, xm + half)
+        x0, x1 = self._band_x(x0, x1, self._hovered_spike.spike_time)
         # Not `canvas.update_visual()`, which would set the channel of every vertex: the band
         # is outside the channels' layout.
         band.set_data(
@@ -1201,6 +1702,10 @@ class TraceImageView(TraceView):
 
         super().__init__(**kwargs)
 
+        # The image has its own colormap, and no groups of channels.
+        self.state_attrs = tuple(
+            a for a in self.state_attrs if a not in ('trace_color_scheme', 'do_show_groups')
+        )
         self.state_attrs += ('origin', 'auto_scale')
         self.local_state_attrs += (
             'interval',
@@ -1210,6 +1715,9 @@ class TraceImageView(TraceView):
     def _create_visuals(self):
         self.trace_visual = ImageVisual()
         self.canvas.add_visual(self.trace_visual)
+
+    def _update_trace_colors(self):
+        pass
 
     # Internal methods
     # -------------------------------------------------------------------------

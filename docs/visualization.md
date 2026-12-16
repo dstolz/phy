@@ -340,6 +340,14 @@ next count. As with the [lasso preview](#lasso-preview), the preview ends with
 the boxes: when they are cleared, when you select other clusters, after a split,
 or when you start a lasso or an amplitude threshold in another view.
 
+The Trace View shows the captured spikes of its time interval in the same way:
+their waveforms are drawn in orange over the traces, and a faint orange band
+across every channel marks the time of each. It does so for the lasso of the
+Feature View or the Amplitude View too. Only the spikes inside the displayed
+interval can show, so when a box captures few spikes, you may have to move
+through the recording to see one, for example with **Go to next spike**
+(`alt+pgdown`).
+
 Press `K` to split the selected spikes into a new cluster; the remaining spikes
 go to another new cluster, as with any split. The split tests every spike in the
 cluster, not only the displayed waveforms: their waveforms are loaded with the
@@ -595,6 +603,40 @@ Channels at the same depth are ordered by their x coordinate. Without shank and
 probe files, ordering by shank and depth is the same as ordering by depth. The
 order is remembered across sessions, and the Trace Image View has the same
 menu.
+
+**Trace colors** in the view menu sets the colors of the traces:
+
+- **Color traces by depth** (the default) colors each trace by the depth of its
+  channel, the y coordinate in `channel_positions.npy`, from blue for the
+  deepest channels to red for the most superficial ones.
+- **Color traces by shank** gives the traces of each shank their own color, a
+  shank being a shank index (`channel_shanks.npy`) on a probe
+  (`channel_probe.npy`). It is offered when `channel_shanks.npy` exists.
+- **Color traces by probe** gives the traces of each probe their own color. It
+  is offered when `channel_probe.npy` exists.
+- **Alternate trace shades** alternates two shades of grey from one displayed
+  channel to the next, to tell neighboring traces apart.
+- **Grey traces** and **White traces** show every trace in the same color.
+
+The colors of the depth, shank and probe schemes are dimmed so that the spike
+waveforms drawn over the traces stand out. The choice is remembered across
+sessions.
+
+With several shanks or probes, the Trace View groups their channels. A margin
+on the left names each group and marks its channels with a colored bar, and the
+background of every other group is lighter. A group is a shank index
+(`channel_shanks.npy`) on a probe (`channel_probe.npy`):
+
+- `Sh 2` is shank 2 of a recording with a single probe.
+- `Probe 1` is a probe with a single shank, and `P1 S2` is shank 2 of probe 1
+  when some probes have several shanks.
+- Consecutive groups of a single channel share one label, such as `Sh 5-12`;
+  each keeps its own bar.
+
+The groups show when the channel order keeps the channels of each together, so
+some orders, such as ordering every channel by depth, can hide them. The margin
+covers the start of the traces; turn **Toggle show groups** off in the view
+menu to remove it. The choice is remembered across sessions.
 
 To inspect short interspike intervals, open a Correlogram View and press
 `shift+alt+pgdown` in the Trace View, or choose **Go to next short isi** from
