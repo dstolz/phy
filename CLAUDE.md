@@ -136,12 +136,17 @@ Contracts that span modules:
   class's `default_shortcuts` and `default_snippets`.
 - `tools/plugins_doc.py` copies `plugins/*.py` into the code blocks of `docs/plugins.md` and
   rebuilds `plugins/README.md`.
-- `tools/check_docs.py` checks local links, anchors and navigation; `mkdocs build --strict` follows.
+- `tools/check_docs.py` checks local links and anchors, the documented spike-sampling defaults,
+  and that the development version matches across `pyproject.toml`, `phy/__init__.py` and the
+  changelog.
+
+The `docs/` Markdown is read in the repository; this fork builds no documentation site (no MkDocs
+or Read the Docs configuration).
 
 So a changed public docstring, default shortcut or example plugin means committing regenerated
 docs. Without make: `uv run python tools/api.py`, `uv run python tools/extract_shortcuts.py`,
-`uv run python tools/plugins_doc.py`, `uv run python tools/check_docs.py`,
-`uv run mkdocs build --strict`, then `git diff --exit-code -- docs/ plugins/README.md`.
+`uv run python tools/plugins_doc.py`, `uv run python tools/check_docs.py`, then
+`git diff --exit-code -- docs/ plugins/README.md`.
 
 User-visible changes go in `docs/changelog.md`; the root `CHANGELOG.md` only points there.
 `CONTRIBUTE.md` (Anaconda, flake8, a `dev` branch) and `deprecated/` predate the uv workflow;
