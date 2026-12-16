@@ -1851,6 +1851,13 @@ class TraceMixin:
         spike_times = self.model.spike_times[spike_ids]
         return spike_times
 
+    def _trace_channel_groups(self):
+        """The shank and probe of every channel, when the model has them, to order the channels
+        of the trace views shank by shank."""
+        return {
+            name: getattr(self.model, name, None) for name in ('channel_shanks', 'channel_probes')
+        }
+
     def create_trace_view(self):
         """Create a trace view."""
         if self.model.traces is None:
@@ -1864,6 +1871,7 @@ class TraceMixin:
             n_channels=self.model.n_channels,
             channel_labels=self._get_channel_labels(),
             channel_positions=self.model.channel_positions,
+            **self._trace_channel_groups(),
         )
 
         # Update the get_traces() function with show_all_spikes.
@@ -1934,6 +1942,7 @@ class TraceMixin:
             n_channels=self.model.n_channels,
             channel_labels=self._get_channel_labels(),
             channel_positions=self.model.channel_positions,
+            **self._trace_channel_groups(),
         )
         self._trace_prefetch.register(view)
 

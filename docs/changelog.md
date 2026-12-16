@@ -287,6 +287,11 @@ behavior they verify rather than listed separately.
 - Hidden or inactive-tab Waveform, Amplitude, and Correlogram views defer
   selection plotting until they become visible, retaining only the latest
   selection.
+- The Trace View and the Trace Image View order the channels shank by shank,
+  each shank by depth, so the shanks of a multi-shank probe no longer
+  interleave. **Channel order** in the view menu also offers ordering every
+  channel by depth (the previous behavior) or keeping the original channel
+  order of the data, and the choice is remembered across sessions.
 
 ### Fixed
 

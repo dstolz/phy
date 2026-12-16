@@ -11851,6 +11851,16 @@ Increase the interval size.
 
 ---
 
+#### TraceImageView.channel_sort
+
+
+**`TraceImageView.channel_sort`**
+
+Order of the channels: `shank_depth` (by probe and shank, then by depth, the default),
+`depth`, or `original` (by channel index).
+
+---
+
 #### TraceImageView.color_scheme
 
 
@@ -11975,6 +11985,17 @@ when the GUI sets `hover_linked`, switches this off.
 
 * `channel_labels : list`
     Labels of all shown channels. By default, this is just the channel ids.
+
+* `channel_shanks : array-like (optional)`
+    The shank index of every channel, relative to its probe.
+
+* `channel_probes : array-like (optional)`
+    The probe index of every channel.
+
+`channel_sort` orders the channels: `shank_depth` (the default) groups them by probe and
+shank and orders each shank by depth, `depth` orders every channel by depth, and `original`
+keeps the order of the data. The **Channel order** submenu of the view menu changes it, and
+the choice is remembered across sessions.
 
 ---
 
@@ -12412,6 +12433,16 @@ Update the cluster colors after the cluster selection changes.
 **`TraceView.widen(self)`**
 
 Increase the interval size.
+
+---
+
+#### TraceView.channel_sort
+
+
+**`TraceView.channel_sort`**
+
+Order of the channels: `shank_depth` (by probe and shank, then by depth, the default),
+`depth`, or `original` (by channel index).
 
 ---
 

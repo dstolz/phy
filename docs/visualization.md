@@ -580,6 +580,22 @@ This view shows the raw data traces across all channels, with spikes from the se
 
 You can switch the origin (top or bottom) with the `alt+o` shortcut.
 
+**Channel order** in the view menu sets the order of the channels:
+
+- **Order channels by shank and depth** (the default) shows the channels shank
+  by shank, in the order of their probe and shank indices
+  (`channel_probe.npy` and `channel_shanks.npy`), and orders the channels of
+  each shank by depth, the y coordinate in `channel_positions.npy`.
+- **Order channels by depth** orders every channel by depth, so the channels of
+  different shanks at similar depths are next to each other.
+- **Original channel order** keeps the order of the channels in the data, by
+  channel index.
+
+Channels at the same depth are ordered by their x coordinate. Without shank and
+probe files, ordering by shank and depth is the same as ordering by depth. The
+order is remembered across sessions, and the Trace Image View has the same
+menu.
+
 To inspect short interspike intervals, open a Correlogram View and press
 `shift+alt+pgdown` in the Trace View, or choose **Go to next short isi** from
 its menu. This jumps to the first spike of the next pair whose interval is
@@ -647,7 +663,9 @@ This minimal trace view shows the raw data traces across all channels as a textu
 
 ![image](https://user-images.githubusercontent.com/1942359/71995946-aae7d200-323b-11ea-8c01-85b218f5a467.png)
 
-You can switch the origin (top or bottom) with the `ctrl+alt+o` shortcut.
+You can switch the origin (top or bottom) with the `ctrl+alt+o` shortcut, and
+order the channels from **Channel order** in the view menu, as in the Trace
+View.
 
 #### Keyboard shortcuts
 

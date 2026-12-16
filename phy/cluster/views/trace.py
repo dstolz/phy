@@ -37,6 +37,49 @@ logger = logging.getLogger(__name__)
 # -----------------------------------------------------------------------------
 
 
+# Orders of the channels in the trace views, `{channel_sort: menu text}`.
+CHANNEL_SORTS = {
+    'shank_depth': 'Order channels by shank and depth',
+    'depth': 'Order channels by depth',
+    'original': 'Original channel order',
+}
+
+
+def _channel_y_ranks(
+    channel_positions, channel_sort='shank_depth', channel_shanks=None, channel_probes=None
+):
+    """Return the box of every channel in a trace view, an `(n_channels,)` array.
+
+    * `shank_depth`: the channels of each shank are together, the shanks in the order of their
+      probe and shank indices, and the channels of a shank in the order of their depth, the y
+      coordinate. Without shank and probe indices this is the same order as `depth`.
+    * `depth`: the channels in the order of their depth, whatever their shank.
+    * `original`: the channels in the order of the data, by channel index.
+
+    Channels at the same depth are in the order of their x coordinate, then of their index.
+
+    """
+    pos = np.asarray(channel_positions, dtype=np.float64)
+    n_channels = len(pos)
+    if channel_sort not in CHANNEL_SORTS:
+        raise ValueError(f'Unknown channel sort {channel_sort!r}.')
+    if channel_sort == 'original' or n_channels == 0:
+        order = np.arange(n_channels)
+    else:
+        # `np.lexsort()` sorts by the last key first.
+        keys = [np.arange(n_channels), pos[:, 0], pos[:, 1]]
+        if channel_sort == 'shank_depth':
+            for groups in (channel_shanks, channel_probes):
+                if groups is not None:
+                    groups = np.asarray(groups)
+                    assert groups.shape == (n_channels,)
+                    keys.append(groups)
+        order = np.lexsort(keys)
+    ranks = np.empty(n_channels, dtype=np.int64)
+    ranks[order] = np.arange(n_channels)
+    return ranks
+
+
 def _next_short_isi(spike_times, time, refractory_period, sample_rate, block_size=10000):
     """Return the leading spike time of the next short-ISI pair, wrapping once.
 
@@ -159,6 +202,15 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         Positions of the channels, used for displaying the channels in the right y order
     channel_labels : list
         Labels of all shown channels. By default, this is just the channel ids.
+    channel_shanks : array-like (optional)
+        The shank index of every channel, relative to its probe.
+    channel_probes : array-like (optional)
+        The probe index of every channel.
+
+    `channel_sort` orders the channels: `shank_depth` (the default) groups them by probe and
+    shank and orders each shank by depth, `depth` orders every channel by depth, and `original`
+    keeps the order of the data. The **Channel order** submenu of the view menu changes it, and
+    the choice is remembered across sessions.
 
     """
 
@@ -228,6 +280,8 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
         n_channels=None,
         channel_positions=None,
         channel_labels=None,
+        channel_shanks=None,
+        channel_probes=None,
         **kwargs,
     ):
         self.do_show_labels = True
@@ -269,8 +323,11 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             if channel_positions is not None
             else np.c_[np.zeros(n_channels), np.arange(n_channels)]
         )
+        self.channel_shanks = channel_shanks
+        self.channel_probes = channel_probes
+        self._channel_sort = 'shank_depth'
         # channel_y_ranks[i] is the position of channel #i in the trace view.
-        self.channel_y_ranks = np.argsort(np.argsort(self.channel_positions[:, 1]))
+        self.channel_y_ranks = self._compute_channel_y_ranks()
         assert self.channel_y_ranks.shape == (n_channels,)
 
         # Channel labels.
@@ -287,6 +344,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             'show_all_spikes',
             'auto_scale',
             'go_to_hovered_spike',
+            'channel_sort',
         )
         self.local_state_attrs += (
             'interval',
@@ -586,6 +644,7 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
             )
         self.actions.add(self.toggle_auto_scale, checkable=True, checked=self.auto_scale)
         self.actions.add(self.switch_origin)
+        self._add_channel_sort_actions()
         self.actions.separator()
 
         self.actions.add(self.go_to, prompt=True, prompt_default=lambda: str(self.time))
@@ -647,6 +706,76 @@ class TraceView(ScalingMixin, BaseColorView, ManualClusteringView):
     def switch_origin(self):
         """Switch between top and bottom origin for the channels."""
         self.origin = 'bottom' if self.origin == 'top' else 'top'
+
+    # Channel order
+    # -------------------------------------------------------------------------
+
+    def _compute_channel_y_ranks(self):
+        return _channel_y_ranks(
+            self.channel_positions,
+            channel_sort=self._channel_sort,
+            channel_shanks=self.channel_shanks,
+            channel_probes=self.channel_probes,
+        )
+
+    @property
+    def channel_sort(self):
+        """Order of the channels: `shank_depth` (by probe and shank, then by depth, the default),
+        `depth`, or `original` (by channel index)."""
+        return self._channel_sort
+
+    @channel_sort.setter
+    def channel_sort(self, value):
+        if value is None:
+            return
+        if value not in CHANNEL_SORTS:
+            logger.warning(
+                'Unknown channel order %r, expected one of %s.', value, ', '.join(CHANNEL_SORTS)
+            )
+            return
+        changed = value != self._channel_sort
+        self._channel_sort = value
+        self._update_channel_sort_actions()
+        if not changed:
+            return
+        logger.debug('Set channel order to %s.', value)
+        self.channel_y_ranks = self._compute_channel_y_ranks()
+        if getattr(self, '_interval', None) is not None:
+            self.plot()
+
+    def _add_channel_sort_actions(self):
+        def _make_callback(channel_sort):
+            def callback(checked):
+                self.channel_sort = channel_sort
+
+            return callback
+
+        docstrings = {
+            'shank_depth': 'Show the channels shank by shank, each shank ordered by depth.',
+            'depth': 'Show the channels ordered by depth, whatever their shank.',
+            'original': 'Show the channels in the order of the data.',
+        }
+        for channel_sort, name in CHANNEL_SORTS.items():
+            self.actions.add(
+                _make_callback(channel_sort),
+                name=name,
+                alias=f'channel_sort_{channel_sort}',
+                docstring=docstrings[channel_sort],
+                checkable=True,
+                checked=channel_sort == self.channel_sort,
+                show_shortcut=False,
+                view_submenu='Channel order',
+            )
+
+    def _update_channel_sort_actions(self):
+        """Check the menu item of the current channel order only."""
+        actions = getattr(self, 'actions', None)
+        if actions is None:
+            return
+        for channel_sort, name in CHANNEL_SORTS.items():
+            action = actions.get(name)
+            if action is not None:
+                action.setChecked(channel_sort == self._channel_sort)
 
     # Navigation
     # -------------------------------------------------------------------------
@@ -1133,6 +1262,7 @@ class TraceImageView(TraceView):
         # self.actions.add(self.toggle_show_labels, checkable=True, checked=self.do_show_labels)
         # self.actions.add(self.toggle_auto_scale, checkable=True, checked=self.auto_scale)
         self.actions.add(self.switch_origin)
+        self._add_channel_sort_actions()
         self.actions.separator()
 
         self.actions.add(self.go_to, prompt=True, prompt_default=lambda: str(self.time))
