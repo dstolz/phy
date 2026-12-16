@@ -2936,6 +2936,17 @@ class MockControllerTTests(GlobalViewsTests, MinimalControllerTests, unittest.Te
         emit('select_time', self, 0)
         self.trace_view.actions.next_color_scheme()
 
+    def test_trace_view_channel_shanks(self):
+        # The trace views order the channels by the model's shanks, shank then depth by default.
+        model = self.controller.model
+        view = self.trace_view
+        assert view.channel_shanks is model.channel_shanks
+        assert view.channel_sort == 'shank_depth'
+        # The Trace Image View is given the same groups.
+        groups = self.controller._trace_channel_groups()
+        assert groups['channel_shanks'] is model.channel_shanks
+        assert groups['channel_probes'] is None
+
 
 class MockControllerTmpTests(MinimalControllerTests, unittest.TestCase):
     """Mock controller with templates."""
