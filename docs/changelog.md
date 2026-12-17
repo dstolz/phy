@@ -19,6 +19,9 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **Edit > Reject low amplitude** (`:na`) moves every cluster whose `Amplitude` is below a
+  threshold (10 by default, remembered between sessions) to `noise`, as one undo step.
+  Clusters already good or mua are moved too; clusters without an `Amplitude` value are not.
 - Optional unit classifier for the Template GUI (`phy[classifier]`, scikit-learn).
   `phy classifier-train` learns from curated datasets to suggest a `good`, `mua`
   or `noise` group for every cluster, from the template shape on the peak

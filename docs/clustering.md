@@ -197,6 +197,15 @@ Depending on the quality of the clusters, you can move them to the `good`, `mua`
 - move_similar_to_unsorted                 ctrl+u
 ```
 
+### Rejecting low-amplitude clusters
+
+**Edit > Reject low amplitude** (`:na`) asks for a threshold and moves every cluster whose
+`Amplitude` is below it to `noise`. The threshold is 10 by default and is remembered between
+sessions; `:na 8` sets it without a prompt. All clusters are considered, including those hidden
+by the Cluster View filter and those already `good` or `mua`. Clusters without an `Amplitude`
+value are not changed, and the command needs the `Amplitude` column (`cluster_Amplitude.tsv`).
+A single undo restores every group.
+
 
 ## First-pass group suggestions
 

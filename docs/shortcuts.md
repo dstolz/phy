@@ -54,6 +54,7 @@ Snippets
 - filter                                   :f
 - label                                    :l
 - merge                                    :g
+- reject_low_amplitude                     :na
 - select                                   :c
 - sort                                     :s
 - split                                    :k

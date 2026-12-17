@@ -4146,3 +4146,54 @@ def test_supervisor_refresh_cluster_metrics(supervisor):
     assert supervisor.similarity_view._model.row_by_id(20) is None or (
         supervisor.similarity_view._model.row_by_id(20)['n_spikes'] == 7
     )
+
+
+# ------------------------------------------------------------------------------
+# Reject low-amplitude clusters
+# ------------------------------------------------------------------------------
+
+# 1 is good, 10 mua, 30 unlabeled; 0 is already noise. 11 and 20 have no usable value.
+_AMPLITUDES = {0: 1.0, 1: 5.0, 2: 10.0, 10: 9.9, 11: None, 20: float('nan'), 30: 3.0}
+
+
+def test_supervisor_reject_low_amplitude(supervisor, gui):
+    supervisor.cluster_metrics['Amplitude'] = _AMPLITUDES.get
+    before = _groups(supervisor)
+    _select(supervisor, [20])
+
+    # The default threshold is 10, and the comparison is strict.
+    supervisor.actions.reject_low_amplitude(supervisor.noise_amplitude_threshold)
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 1: 'noise', 10: 'noise', 30: 'noise'}
+    assert 'Moved 3 clusters' in gui.status_message
+    assert '1 were good, 1 mua' in gui.status_message
+
+    # One undo step restores every cluster.
+    supervisor.actions.undo()
+    supervisor.block()
+    assert _groups(supervisor) == before
+
+
+def test_supervisor_reject_low_amplitude_threshold(supervisor, gui):
+    supervisor.cluster_metrics['Amplitude'] = _AMPLITUDES.get
+    before = _groups(supervisor)
+    for threshold in (0, -1, 'x', float('nan')):
+        supervisor.actions.reject_low_amplitude(threshold)
+        supervisor.block()
+    assert _groups(supervisor) == before
+    assert 'positive number' in gui.status_message
+    assert supervisor.noise_amplitude_threshold == 10
+
+    supervisor.actions.reject_low_amplitude('4')
+    supervisor.block()
+    assert _groups(supervisor) == {**before, 30: 'noise'}
+    assert supervisor.noise_amplitude_threshold == 4
+
+
+def test_supervisor_reject_low_amplitude_without_column(supervisor, gui):
+    before = _groups(supervisor)
+    supervisor.actions.reject_low_amplitude(10)
+    supervisor.block()
+    assert _groups(supervisor) == before
+    assert 'no `Amplitude` column' in gui.status_message
+    assert not supervisor.is_dirty()

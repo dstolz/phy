@@ -10774,6 +10774,19 @@ values changed. Other columns and clusters are left as they are.
 
 ---
 
+#### Supervisor.reject_low_amplitude
+
+
+**`Supervisor.reject_low_amplitude(self, threshold=None, callback=None)`**
+
+Move every cluster with an `Amplitude` below `threshold` to the noise group.
+
+All clusters are considered, including those that are hidden by the Cluster View
+filter or already good or mua. Clusters without an `Amplitude` value are left as
+they are. The threshold, 10 by default, is remembered. The change is one undo step.
+
+---
+
 #### Supervisor.reject_merge_proposition
 
 

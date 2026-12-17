@@ -343,6 +343,15 @@ table tr[data-group='noise'] {
 """
 
 
+def _positive_number(value):
+    """Return `value` as a finite positive float, or None."""
+    try:
+        value = float(value)
+    except (TypeError, ValueError):
+        return None
+    return value if 0 < value < float('inf') else None
+
+
 def _saved_sort_keys(state):
     """Return the sort keys saved in a cluster view state, primary key first.
 
@@ -694,6 +703,7 @@ class ActionCreator:
 
     default_snippets = {
         'accept_suggestions_above': 'a',
+        'reject_low_amplitude': 'na',
         'merge': 'g',
         'split': 'k',
         'label': 'l',
@@ -782,6 +792,14 @@ class ActionCreator:
                     icon=_GROUP_ICONS[group],
                     tooltip=f'{_MOVED_CLUSTERS[which]} {_GROUP_TITLES[group]}',
                 )
+        self.add(
+            w,
+            'reject_low_amplitude',
+            prompt=True,
+            n_args=1,
+            prompt_default=lambda: f'{self.supervisor.noise_amplitude_threshold:g}',
+            docstring='Move every cluster with an Amplitude below a threshold to noise.',
+        )
         self.edit_actions.separator()
 
         # Label.
@@ -1015,6 +1033,7 @@ class Supervisor:
     """
 
     default_n_similar_clusters_to_select = 15
+    default_noise_amplitude_threshold = 10.0
 
     def __init__(
         self,
@@ -1059,6 +1078,7 @@ class Supervisor:
             else self.default_n_similar_clusters_to_select
         )
         self.skip_masked_clusters = self._validate_skip_masked_clusters(skip_masked_clusters)
+        self.noise_amplitude_threshold = self.default_noise_amplitude_threshold
 
         # Cluster metrics.
         # This is a dict {name: func cluster_id => value}.
@@ -1234,6 +1254,7 @@ class Supervisor:
         gui.state['table_column_orders'] = self._table_column_orders
         gui.state['n_similar_clusters_to_select'] = self.n_similar_clusters_to_select
         gui.state['skip_masked_clusters'] = self.skip_masked_clusters
+        gui.state['noise_amplitude_threshold'] = self.noise_amplitude_threshold
 
         # Compatibility no-op on the native table implementation.
         self.cluster_view.clear_temporary_files()
@@ -2056,6 +2077,7 @@ class Supervisor:
             'move',
             'accept_suggestion',
             'accept_suggestions_above',
+            'reject_low_amplitude',
             'select',
             'select_all_good',
             'sort',
@@ -2093,6 +2115,7 @@ class Supervisor:
             'move',
             'accept_suggestion',
             'accept_suggestions_above',
+            'reject_low_amplitude',
             'undo',
             'redo',
             'save',
@@ -2310,6 +2333,17 @@ class Supervisor:
                 'Ignoring invalid saved skip_masked_clusters value: %r.',
                 saved_skip_masked,
             )
+
+        saved_threshold = gui.state.get(
+            'noise_amplitude_threshold', self.noise_amplitude_threshold
+        )
+        threshold = _positive_number(saved_threshold)
+        if threshold is None:
+            logger.warning(
+                'Ignoring invalid saved noise_amplitude_threshold value: %r.', saved_threshold
+            )
+        else:
+            self.noise_amplitude_threshold = threshold
 
         # Make sure the selected field in cluster and similarity views are saved in the local
         # supervisor state, as this information is dataset-dependent.
@@ -2642,6 +2676,58 @@ class Supervisor:
         logger.debug('Move %s to %s.', which, group)
         group = 'unsorted' if group is None else group
         self.label('group', group, cluster_ids=which)
+
+    def reject_low_amplitude(self, threshold=None, callback=None):
+        """Move every cluster with an `Amplitude` below `threshold` to the noise group.
+
+        All clusters are considered, including those that are hidden by the Cluster View
+        filter or already good or mua. Clusters without an `Amplitude` value are left as
+        they are. The threshold, 10 by default, is remembered. The change is one undo step.
+
+        """
+        self._settle_selection()
+        output = None
+        message = None
+        value = _positive_number(
+            self.noise_amplitude_threshold if threshold is None else threshold
+        )
+        get_amplitude = self.cluster_metrics.get('Amplitude')
+        if get_amplitude is None and 'Amplitude' in self.cluster_meta.fields:
+            get_amplitude = partial(self.cluster_meta.get, 'Amplitude')
+        if self.selection.state.is_merge_mode:
+            logger.warning('Cluster metadata changes are unavailable in Merge mode.')
+        elif value is None:
+            message = 'The amplitude threshold must be a positive number.'
+            logger.warning(message)
+        elif get_amplitude is None:
+            message = 'This dataset has no `Amplitude` column.'
+            logger.warning(message)
+        else:
+            self.noise_amplitude_threshold = value
+            cluster_ids = []
+            previous = []
+            for cluster_id in map(int, self.clustering.cluster_ids):
+                group = self.cluster_meta.get('group', cluster_id)
+                if group == 'noise':
+                    continue
+                amplitude = get_amplitude(cluster_id)
+                # A missing or NaN amplitude is never below the threshold.
+                if amplitude is not None and float(amplitude) < value:
+                    cluster_ids.append(cluster_id)
+                    previous.append(group)
+            message = (
+                f'Moved {len(cluster_ids)} clusters with Amplitude < {value:g} to noise '
+                f'({previous.count("good")} were good, {previous.count("mua")} mua).'
+            )
+            logger.info(message)
+            if cluster_ids:
+                self.label('group', 'noise', cluster_ids=cluster_ids)
+                output = UpdateInfo(description='metadata_group', metadata_changed=cluster_ids)
+        if message is not None and self.gui is not None:
+            self.gui.status_message = message
+        if callback is not None:
+            callback(output)
+        return output
 
     # Unit classifier suggestions
     # -------------------------------------------------------------------------
