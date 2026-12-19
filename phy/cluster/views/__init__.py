@@ -11,6 +11,7 @@ from .amplitude import AmplitudeView  # noqa
 from .correlogram import CorrelogramView  # noqa
 from .feature import FeatureView  # noqa
 from .histogram import HistogramView, ISIView, FiringRateView  # noqa
+from .missed_spikes import MissedSpikesView, estimate_missed_spikes  # noqa
 from .probe import ProbeView  # noqa
 from .raster import RasterView  # noqa
 from .scatter import ScatterView  # noqa

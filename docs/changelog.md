@@ -19,6 +19,21 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **Missed Spikes View** (**View > Add view**): for each selected cluster, the histogram of its spike
+  amplitudes with a Gaussian fitted to the part above the detection threshold, following
+  Hill et al. (2011). The shaded tail below the threshold is the estimated number of spikes
+  the detection missed, given as a count out of the estimated total and a percentage. The
+  view updates when you select clusters and while you draw a lasso, waveform split boxes or
+  an Amplitude View threshold, with a second estimate for the spikes the cluster would keep.
+  The threshold defaults to each cluster's lowest amplitude; `:mst` sets a known one.
+- **Merge preview** (`P`, **Edit > Preview merge**): shows the selected clusters in every view
+  as the cluster that merging them would create, until you press `P` again. The preview changes
+  nothing and is not an undo step. A red status bar indicator and an overlay on the cluster
+  tables show it is on; meanwhile the tables and every action but `P` and `G` (merge) are
+  disabled.
+- **Edit > Split good** (`Shift+K`, `:kg`) and **Edit > Split noise** (`Ctrl+K`, `:kn`) split
+  the selected spikes like `K`, then label the new cluster(s) `good` (single unit) or `noise`.
+  The split and the label are one undo step.
 - **Edit > Reject low amplitude** (`:na`) moves every cluster whose `Amplitude` is below a
   threshold (10 by default, remembered between sessions) to `noise`, as one undo step.
   Clusters already good or mua are moved too; clusters without an `Amplitude` value are not.

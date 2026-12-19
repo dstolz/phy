@@ -36,6 +36,7 @@ from phy.gui.widgets import Barrier, Table, _normalize_sort_keys, _uniq
 from phy.utils.selection import SelectionIntent, SelectionMutation
 
 from ._history import GlobalHistory
+from ._merge_preview import MergePreview
 from ._proposition_view import MergePropositionsView
 from ._propositions import PropositionStatus
 from ._selection import CurationSelectionController, SelectionChange
@@ -266,6 +267,9 @@ class TaskLogger:
     def _after_split(self, task, output):
         """Tasks that should follow a split."""
         self.supervisor._select_after_split(output)
+
+    _after_split_good = _after_split
+    _after_split_noise = _after_split
 
     def _after_move(self, task, output):
         """Tasks that should follow a move."""
@@ -630,13 +634,14 @@ _NAVIGATION_TOOLBAR = (
     (None, ('select_all_good',)),
 )
 _CURATION_TOOLBAR = (
-    ('toggle_merge_mode', 'merge', 'split'),
+    ('toggle_merge_mode', 'merge', 'preview_merge', 'split'),
     (*(f'move_best_to_{group}' for group in _GROUP_TITLES), 'label'),
     ('undo', 'redo'),
 )
 # Button texts that differ from the action names.
 _TOOLBAR_LABELS = {
     'toggle_merge_mode': 'Merge mode',
+    'preview_merge': 'Preview merge',
     'label': 'Label…',
     'move_best_to_good': 'Good',
     'move_best_to_mua': 'MUA',
@@ -657,7 +662,11 @@ class ActionCreator:
     default_shortcuts = {
         # Clustering.
         'merge': 'g',
+        # Toggles the merge preview: see `MergePreview`.
+        'preview_merge': 'p',
         'split': 'k',
+        'split_good': 'shift+k',
+        'split_noise': 'ctrl+k',
         'label': 'l',
         # Move.
         'move_best_to_noise': 'alt+n',
@@ -706,6 +715,8 @@ class ActionCreator:
         'reject_low_amplitude': 'na',
         'merge': 'g',
         'split': 'k',
+        'split_good': 'kg',
+        'split_noise': 'kn',
         'label': 'l',
         'select': 'c',
         'filter': 'f',
@@ -769,12 +780,36 @@ class ActionCreator:
 
         # Clustering.
         self.add(w, 'merge', set_busy=True, icon='f0c1', tooltip='Merge the selected clusters')
+        if self.supervisor is not None:
+            # Not a curation action: it neither goes through the TaskLogger nor waits for one.
+            self.edit_actions.add(
+                self.supervisor.merge_preview.toggle,
+                name='preview_merge',
+                checkable=True,
+                icon='f06e',
+                docstring='Show the selected clusters as if they were merged, until pressed again',
+                tooltip='Show the selected clusters as if they were merged; press again to leave',
+            )
+            # Holding the key down must not toggle the preview at every repeat.
+            self.edit_actions.get('preview_merge').setAutoRepeat(False)
         self.add(
             w,
             'split',
             set_busy=True,
             icon='f0c4',
             tooltip='Split the spikes selected in a view into a new cluster',
+        )
+        self.add(
+            w,
+            'split_good',
+            set_busy=True,
+            tooltip='Split the selected spikes into a new cluster labeled good (single unit)',
+        )
+        self.add(
+            w,
+            'split_noise',
+            set_busy=True,
+            tooltip='Split the selected spikes into a new cluster labeled noise',
         )
         self.edit_actions.separator()
 
@@ -930,6 +965,9 @@ class ActionCreator:
                 curation.addSeparator()
             for name in names:
                 action = select.get(name) or edit.get(name)
+                if action is None:
+                    # Preview merge needs a Supervisor.
+                    continue
                 if name in _TOOLBAR_LABELS:
                     action.setIconText(_TOOLBAR_LABELS[name])
                 curation.addAction(action)
@@ -1101,6 +1139,8 @@ class Supervisor:
         self.clustering = Clustering(
             spike_clusters, spikes_per_cluster=spc, new_cluster_id=new_cluster_id
         )
+        # Shows the selected clusters as merged while a key is held.
+        self.merge_preview = MergePreview(self)
 
         # Cache the spikes_per_cluster array.
         self._save_spikes_per_cluster()
@@ -1593,6 +1633,7 @@ class Supervisor:
         # a merge event, where the views should not be updated after the first cluster_view.select
         # event, but instead after the second similarity_view.select event.
         if kwargs.pop('update_views', True):
+            self.merge_preview.exit(restore_views=False)
             emit('select', self, self.selected, **kwargs)
         if cluster_ids:
             self.cluster_view.scroll_to(cluster_ids[-1])
@@ -1623,6 +1664,7 @@ class Supervisor:
         self._update_selection_colors()
         self._project_merge_view()
         self.task_logger.log(self.similarity_view, 'select', similar, output=obj)
+        self.merge_preview.exit(restore_views=False)
         emit('select', self, self.selected, **kwargs)
         if similar:
             self.similarity_view.scroll_to(similar[-1])
@@ -1844,6 +1886,7 @@ class Supervisor:
             output=similar_payload,
         )
         if publish and change.render_changed:
+            self.merge_preview.exit(restore_views=False)
             emit('select', self, list(state.presentation_order))
         if callback:
             self.cluster_view._schedule_callback(callback, state)
@@ -1873,7 +1916,7 @@ class Supervisor:
             for name in self.actions._actions_dict:
                 enabled = (
                     not active
-                    or name == 'merge'
+                    or name in ('merge', 'preview_merge')
                     or (name == 'undo' and can_undo_proposition)
                     or (name == 'redo' and can_redo_merge)
                 )
@@ -2049,6 +2092,8 @@ class Supervisor:
 
     def _settle_selection(self):
         """Deliver table selections before capturing action targets or history."""
+        # Action targets and history are real clusters, not those of a merge preview.
+        self.merge_preview.exit()
         if getattr(self, '_settling_selection', False):
             raise RuntimeError('Cannot mutate curation while selection observers are running.')
         self._settling_selection = True
@@ -2071,8 +2116,21 @@ class Supervisor:
     def _on_action(self, sender, name, *args):
         """Called when an action is triggered: enqueue and process the task."""
         assert sender == self.action_creator
+        if self.merge_preview.is_active:
+            if name not in self.merge_preview.allowed_actions:
+                key = self.merge_preview._shortcut('preview_merge', 'P')
+                logger.warning('Action `%s` is unavailable in the merge preview.', name)
+                if self.gui is not None:
+                    self.gui.status_message = (
+                        f'`{name}` is unavailable in the merge preview: press {key} to leave it.'
+                    )
+                return
+            # A merge runs on the real clusters, and the views show them again.
+            self.merge_preview.exit()
         blocked_in_merge = {
             'split',
+            'split_good',
+            'split_noise',
             'label',
             'move',
             'accept_suggestion',
@@ -2111,6 +2169,8 @@ class Supervisor:
         if name in (
             'merge',
             'split',
+            'split_good',
+            'split_noise',
             'label',
             'move',
             'accept_suggestion',
@@ -2411,6 +2471,7 @@ class Supervisor:
 
         # Create all supervisor actions (edit and view menu).
         self.action_creator.attach(gui)
+        self.merge_preview.attach(gui)
         self.actions = self.action_creator.edit_actions  # clustering actions
         self.select_actions = self.action_creator.select_actions
         self.view_actions = gui.view_actions
@@ -2491,6 +2552,9 @@ class Supervisor:
     @property
     def selection_color_indices(self):
         """Immutable mapping from cluster IDs to stable selected-color slots."""
+        preview_colors = self.merge_preview.color_indices
+        if preview_colors is not None and self.clustering.merge_preview is not None:
+            return preview_colors
         return self.selection.state.color_indices
 
     def n_spikes(self, cluster_id):
@@ -2578,12 +2642,8 @@ class Supervisor:
             self._set_merge_mode_ui(True)
         return out
 
-    def split(self, spike_ids=None, spike_clusters_rel=0):
-        """Make a new cluster out of the specified spikes."""
-        self._settle_selection()
-        if self.selection.state.is_merge_mode:
-            logger.warning('Split is unavailable in Merge mode.')
-            return
+    def _split_spike_ids(self, spike_ids=None):
+        """Return the spikes to split: those given, or those that the views request."""
         if spike_ids is None:
             # Concatenate all spike_ids returned by views who respond to request_split.
             # A view may return None, and no view may respond at all.
@@ -2592,6 +2652,15 @@ class Supervisor:
             spike_ids = np.concatenate(spike_ids or [[]]).astype(np.int64)
             assert spike_ids.dtype == np.int64
             assert spike_ids.ndim == 1
+        return spike_ids
+
+    def split(self, spike_ids=None, spike_clusters_rel=0):
+        """Make a new cluster out of the specified spikes."""
+        self._settle_selection()
+        if self.selection.state.is_merge_mode:
+            logger.warning('Split is unavailable in Merge mode.')
+            return
+        spike_ids = self._split_spike_ids(spike_ids)
         if len(spike_ids) == 0:
             logger.warning("""No spikes selected, cannot split.""")
             return
@@ -2607,6 +2676,27 @@ class Supervisor:
             selection_before=selection_before,
             selection_after=self.selection.snapshot(),
         )
+        return out
+
+    def split_good(self, spike_ids=None):
+        """Split the selected spikes into a new cluster labeled good (single unit)."""
+        return self._split_and_label('good', spike_ids)
+
+    def split_noise(self, spike_ids=None):
+        """Split the selected spikes into a new cluster labeled noise."""
+        return self._split_and_label('noise', spike_ids)
+
+    def _split_and_label(self, group, spike_ids=None):
+        """Split spikes into a new cluster and set its group, as one undo step."""
+        spike_ids = self._split_spike_ids(spike_ids)
+        out = self.split(spike_ids)
+        if out is None or not len(out.added):
+            return out
+        # Label only the cluster of the split spikes: the remaining spikes of the old
+        # clusters also get new ids, and keep the group they inherited.
+        new_ids = np.unique(self.clustering.spike_clusters[spike_ids])
+        self.cluster_meta.set('group', [int(c) for c in new_ids], group)
+        self._global_history.add_to_current_action(self.cluster_meta)
         return out
 
     # Move actions
@@ -3387,6 +3477,8 @@ class Supervisor:
 
         """
         self._settle_selection()
+        # Never save the clusters of a merge preview.
+        self.merge_preview.exit()
         spike_clusters = self.clustering.spike_clusters
         groups = {
             c: self.cluster_meta.get('group', c) or 'unsorted' for c in self.clustering.cluster_ids

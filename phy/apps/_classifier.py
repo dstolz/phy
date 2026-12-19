@@ -312,8 +312,12 @@ class UnitClassifierSession:
     def _is_gui_busy(self):
         supervisor = self.supervisor
         task_logger = getattr(supervisor, 'task_logger', None)
+        # A merge preview hides the clusters it shows as merged until its key is released.
+        clustering = getattr(supervisor, 'clustering', None)
         return bool(
-            getattr(supervisor, '_is_busy', False) or getattr(task_logger, '_processing', False)
+            getattr(supervisor, '_is_busy', False)
+            or getattr(task_logger, '_processing', False)
+            or getattr(clustering, 'merge_preview', None) is not None
         )
 
     def _tick(self):

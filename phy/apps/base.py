@@ -13,7 +13,8 @@ import math
 import os
 import shutil
 from collections import OrderedDict
-from functools import partial
+from functools import partial, wraps
+from numbers import Integral
 from operator import itemgetter
 from pathlib import Path
 
@@ -48,6 +49,7 @@ from phy.cluster.views import (
     FeatureView,
     FiringRateView,
     ISIView,
+    MissedSpikesView,
     ProbeView,
     RasterView,
     ScatterView,
@@ -86,6 +88,9 @@ from ._proposition_io import load_proposition_documents, write_review_document
 from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
 logger = logging.getLogger(__name__)
+
+# Keyword arguments of cached controller methods that hold cluster ids.
+_CLUSTER_ID_ARGUMENTS = ('cluster_id', 'cluster_ids', 'first_cluster')
 
 
 # ------------------------------------------------------------------------------
@@ -881,7 +886,14 @@ class FeatureMixin:
         def on_select(sender, cluster_ids, update_views=True):
             # Update the feature amplitude view when the cluster selection changes,
             # because the best channels change as well.
-            if update_views and view.amplitudes_type == 'feature':
+            # This handler runs before the view's own, on the clusters that the view still
+            # shows: a merge, or the end of a merge preview, may have removed them.
+            spikes_per_cluster = self.supervisor.clustering.spikes_per_cluster
+            if (
+                update_views
+                and view.amplitudes_type == 'feature'
+                and all(c in spikes_per_cluster for c in view.cluster_ids or ())
+            ):
                 view.plot()
 
         @connect(sender=view)
@@ -2087,6 +2099,9 @@ class BaseController:
     n_spikes_amplitudes_total = None
     # Total number of background spikes to show in the amplitude view.
     n_spikes_amplitudes_background = 10000
+    # Number of spikes per cluster whose amplitudes the Missed Spikes View fits. As with
+    # n_spikes_amplitudes, the evenly spaced sample is the one the Amplitude View shows.
+    n_spikes_detection = 10000
 
     # Pairs (amplitude_type_name, method_name) where amplitude methods return spike amplitudes
     # of a given type.
@@ -2108,6 +2123,7 @@ class BaseController:
         'n_spikes_amplitudes',
         'n_spikes_amplitudes_total',
         'n_spikes_amplitudes_background',
+        'n_spikes_detection',
         'n_spikes_correlograms',
         'n_spikes_correlograms_total',
         'raw_data_filter_name',
@@ -2291,6 +2307,7 @@ class BaseController:
             'ISIView': self._make_histogram_view(ISIView, self._get_isi),
             'FiringRateView': self._make_histogram_view(FiringRateView, self._get_firing_rate),
             'AmplitudeView': self.create_amplitude_view,
+            'MissedSpikesView': self.create_missed_spikes_view,
             'ProbeView': self.create_probe_view,
             'RasterView': self.create_raster_view,
             'IPythonView': self.create_ipython_view,
@@ -2490,7 +2507,43 @@ class BaseController:
         if not os.environ.get('PHY_DISABLE_CACHE', False):
             memcached = _concatenate_parents_attributes(self.__class__, '_memcached')
             cached = _concatenate_parents_attributes(self.__class__, '_cached')
+            uncached = {name: getattr(self, name) for name in (*memcached, *cached)}
             _cache_methods(self, memcached, cached)
+            for name, f in uncached.items():
+                setattr(self, name, self._uncached_in_merge_preview(getattr(self, name), f))
+
+    def _uncached_in_merge_preview(self, cached, uncached):
+        """Return a function calling `cached`, or `uncached` when the result must not be cached.
+
+        The cached methods take cluster ids, and a cluster id must always designate the same
+        spikes. A merge preview gives the selected clusters the next new cluster id, and hides
+        them, only until it ends, and a view may still ask for that cluster just after. Nothing
+        is cached for a cluster id that no action has created yet, since the first action that
+        creates it may give it other spikes, nor for a cluster that a preview hides. The other
+        clusters are unchanged and keep their cache: views that go through every cluster, such
+        as the background of the Amplitude View, stay fast.
+
+        """
+
+        def _is_excluded(value, new_cluster_id, hidden):
+            if isinstance(value, (list, tuple)):
+                return any(_is_excluded(v, new_cluster_id, hidden) for v in value)
+            return isinstance(value, Integral) and (value >= new_cluster_id or value in hidden)
+
+        @wraps(uncached)
+        def f(*args, **kwargs):
+            clustering = getattr(getattr(self, 'supervisor', None), 'clustering', None)
+            if clustering is not None:
+                preview = clustering.merge_preview
+                hidden = preview.cluster_ids if preview is not None else ()
+                # Spike ids are arrays: only cluster ids are compared to the new cluster id.
+                new_cluster_id = clustering.new_cluster_id()
+                values = (*args[:1], *(kwargs.get(k) for k in _CLUSTER_ID_ARGUMENTS))
+                if any(_is_excluded(v, new_cluster_id, hidden) for v in values):
+                    return uncached(*args, **kwargs)
+            return cached(*args, **kwargs)
+
+        return f
 
     def _get_channel_labels(self, channel_ids=None):
         """Return the labels of a list of channels."""
@@ -3088,6 +3141,54 @@ class BaseController:
             unconnect(on_cluster)
             unconnect(on_time_range_selected)
             unconnect(on_view_attached)
+
+        return view
+
+    # Missed spikes view
+    # -------------------------------------------------------------------------
+
+    def _get_missed_spikes_amplitudes(self, cluster_id, name=None):
+        """Return an evenly spaced sample of `n_spikes_detection` spikes of a cluster, their
+        amplitudes of a given type, and the number of spikes of the cluster."""
+        spike_ids = self._get_stable_amplitude_spike_ids(cluster_id, self.n_spikes_detection)
+        spike_ids = np.asarray(spike_ids, dtype=np.int64)
+        amplitudes = self._resolve_spike_amplitudes(spike_ids, name, cluster_id)
+        n_spikes = len(self.supervisor.clustering.spikes_per_cluster.get(cluster_id, ()))
+        return Bunch(spike_ids=spike_ids, amplitudes=amplitudes, n_spikes=n_spikes)
+
+    def create_missed_spikes_view(self):
+        """Create the view estimating the spikes that the detection threshold missed."""
+        # Raw amplitudes would load the raw data of every sampled spike.
+        names = [name for name in sorted(self._get_amplitude_functions()) if name != 'raw']
+        if not names:
+            return
+        amplitudes = {
+            name: partial(self._get_missed_spikes_amplitudes, name=name) for name in names
+        }
+
+        def spike_amplitudes(spike_ids, amplitudes_type, cluster_id):
+            """The amplitudes of any spikes as the Amplitude View shows them with this cluster
+            selected, to preview its threshold."""
+            if amplitudes_type not in names:
+                return None
+            return self._resolve_spike_amplitudes(spike_ids, amplitudes_type, cluster_id)
+
+        view = MissedSpikesView(
+            amplitudes=amplitudes,
+            amplitudes_type='template' if 'template' in names else names[0],
+            spike_amplitudes=spike_amplitudes,
+        )
+
+        @connect
+        def on_selected_channel_changed(sender):
+            # Feature amplitudes depend on the channel clicked in the waveform view.
+            if view.amplitudes_type == 'feature':
+                view.plot()
+
+        @connect(sender=view)
+        def on_close_view(view_, gui):
+            unconnect(on_selected_channel_changed)
+            unconnect(on_close_view)
 
         return view
 

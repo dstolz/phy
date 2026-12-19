@@ -88,6 +88,7 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 
 ### [phy.cluster](#phycluster)
 
+* [phy.cluster.estimate_missed_spikes](#phyclusterestimate_missed_spikes)
 * [phy.cluster.select_traces](#phyclusterselect_traces)
 * [phy.cluster.waveform_error_bands](#phyclusterwaveform_error_bands)
 * [phy.cluster.AmplitudeView](#phyclusteramplitudeview)
@@ -101,6 +102,7 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 * [phy.cluster.HistogramView](#phyclusterhistogramview)
 * [phy.cluster.ISIView](#phyclusterisiview)
 * [phy.cluster.ManualClusteringView](#phyclustermanualclusteringview)
+* [phy.cluster.MissedSpikesView](#phyclustermissedspikesview)
 * [phy.cluster.ProbeView](#phyclusterprobeview)
 * [phy.cluster.RasterView](#phyclusterrasterview)
 * [phy.cluster.ScatterView](#phyclusterscatterview)
@@ -5896,6 +5898,49 @@ Manual clustering facilities.
 
 ---
 
+#### phy.cluster.estimate_missed_spikes
+
+
+**`phy.cluster.estimate_missed_spikes(amplitudes, threshold=None, n_spikes=None, min_n_spikes=None)`**
+
+Estimate the spikes of a unit that the detection threshold missed (Hill et al., 2011).
+
+A Gaussian is fitted to the amplitudes at or above the threshold by maximum likelihood,
+accounting for its missing tail below the threshold. The fraction of the unit's spikes that
+were missed, `f1n` in the paper, is the fitted cumulative distribution at the threshold.
+
+**Parameters**
+
+
+* `amplitudes : array-like`
+    The detection metric of the detected spikes of the unit, or of a sample of them, with
+    the threshold in the lower tail. Non-finite values are ignored.
+
+* `threshold : float or None`
+    The detection threshold, in the units of `amplitudes`. By default, the lowest amplitude:
+    the detected spikes lie above the threshold. Amplitudes below the threshold are not
+    counted.
+
+* `n_spikes : int or None`
+    Number of detected spikes that `amplitudes` represents, when it is a sample. By
+    default, the number of amplitudes.
+
+* `min_n_spikes : int or None`
+    Fewest amplitudes to fit, `MIN_N_SPIKES_FIT` by default.
+
+**Returns**
+
+
+* `estimate : Bunch`
+    `threshold`, `n_detected` (detected spikes at or above the threshold), `fraction`
+    (fraction of the unit's spikes below the threshold), `n_missed`, `n_total`
+    (`n_detected + n_missed`), `mu` and `sigma` (the fitted Gaussian), and `reliable`
+    (False when the fit reached the bounds of its parameters, or the mean lies below the
+    threshold, so that most of the distribution is extrapolated). `fraction`, `n_missed`,
+    `n_total`, `mu` and `sigma` are None when there are too few amplitudes to fit.
+
+---
+
 #### phy.cluster.select_traces
 
 
@@ -7460,6 +7505,15 @@ is logically much simpler, and faster to execute.
 
 ---
 
+#### Clustering.end_merge_preview
+
+
+**`Clustering.end_merge_preview(self)`**
+
+Restore the clusters of the merge preview, if any. Return whether there was one.
+
+---
+
 #### Clustering.merge
 
 
@@ -7496,6 +7550,23 @@ This new id strictly increases after an undo + new action,
 meaning that old cluster ids are *not* reused. This ensures that
 any cluster_id-based cache will always be valid even after undo
 operations (i.e. no need for explicit cache invalidation in this case).
+
+---
+
+#### Clustering.preview_merge
+
+
+**`Clustering.preview_merge(self, cluster_ids)`**
+
+Show some clusters as if they were merged, until `end_merge_preview()`.
+
+The spikes of the clusters are assigned to the id that a merge of the clusters would
+give them, `new_cluster_id()`, so that everything reading `spike_clusters`,
+`spikes_per_cluster` and `cluster_ids` sees the merged cluster. Nothing else
+happens: the preview records no undo step, emits no `cluster` event and does not
+use up the new id. Every action, `undo()`, `redo()` and `reset()` end it first.
+
+Return the id of the merged cluster.
 
 ---
 
@@ -7584,6 +7655,15 @@ Undo the last cluster assignment operation.
 **`Clustering.cluster_ids`**
 
 Ordered list of ids of all non-empty clusters.
+
+---
+
+#### Clustering.merge_preview
+
+
+**`Clustering.merge_preview`**
+
+The merge that `preview_merge()` shows, as a `Bunch(cluster_ids, to)`, or None.
 
 ---
 
@@ -9210,6 +9290,308 @@ GUI is closed. To be overridden.
 **`ManualClusteringView.status`**
 
 To be overridden.
+
+---
+
+### phy.cluster.MissedSpikesView
+
+This view estimates, for every selected cluster, the spikes that the detection threshold
+missed, with the method of Hill et al. (2011), from the histogram of the cluster's spike
+amplitudes (see `estimate_missed_spikes()`).
+
+Each subplot shows the histogram of a cluster's amplitudes, in numbers of spikes per bin,
+the detection threshold as a vertical line, and the fitted Gaussian distribution of the
+unit, whose shaded area below the threshold is the number of missed spikes. The text gives
+the number of missed spikes out of the estimated total, and their percentage.
+
+The detection threshold is the lowest amplitude of each cluster unless a threshold is set
+for the current amplitude type (`set_detection_threshold`). Amplitudes that are mostly
+negative, such as some features, are used as magnitudes.
+
+The view previews the split selection of the other views of the GUI (see
+`SplitSelectionMixin`): a lasso, the split boxes of the Waveform View, or the amplitude
+threshold of the Amplitude View. The spikes that the split would split off are drawn in
+`split_preview_color`, and the text gives a second estimate for the spikes that the cluster
+would keep.
+
+**Constructor**
+
+
+* `amplitudes : dict`
+    Dictionary `{amplitudes_type: function}`. Each function maps a `cluster_id` to a
+    `Bunch(spike_ids, amplitudes, n_spikes)`: a sample of the cluster's spikes, their
+    amplitudes, and the number of spikes of the cluster.
+
+* `amplitudes_type : str`
+    The amplitude type shown first.
+
+* `spike_amplitudes : function`
+    Optional function `(spike_ids, amplitudes_type, cluster_id) => amplitudes`, the
+    amplitudes of any spikes as the Amplitude View shows them when `cluster_id` is selected,
+    or None. It previews the threshold of the Amplitude View.
+
+---
+
+#### MissedSpikesView.activate_split_selection
+
+
+**`MissedSpikesView.activate_split_selection(self)`**
+
+Make this view's transient split selection the active built-in one.
+
+---
+
+#### MissedSpikesView.attach
+
+
+**`MissedSpikesView.attach(self, gui)`**
+
+Attach the view to the GUI.
+
+---
+
+#### MissedSpikesView.clear_split_selection
+
+
+**`MissedSpikesView.clear_split_selection(self)`**
+
+This view has no split selection of its own.
+
+---
+
+#### MissedSpikesView.close
+
+
+**`MissedSpikesView.close(self)`**
+
+Close the view.
+
+---
+
+#### MissedSpikesView.cluster_color_index
+
+
+**`MissedSpikesView.cluster_color_index(self, cluster_id, fallback)`**
+
+Return the stable selected-color slot for a cluster.
+
+---
+
+#### MissedSpikesView.get_clusters_data
+
+
+**`MissedSpikesView.get_clusters_data(self, load_all=None)`**
+
+Return a Bunch for every selected cluster, with its amplitudes and its estimate of
+missed spikes.
+
+---
+
+#### MissedSpikesView.next_amplitudes_type
+
+
+**`MissedSpikesView.next_amplitudes_type(self)`**
+
+Switch to the next amplitudes type.
+
+---
+
+#### MissedSpikesView.on_amplitude_split_preview_changed
+
+
+**`MissedSpikesView.on_amplitude_split_preview_changed(self, sender, cluster_id=None, amplitudes_type=None, threshold=None)`**
+
+Preview the amplitude threshold of the Amplitude View, or stop previewing it.
+
+---
+
+#### MissedSpikesView.on_cluster
+
+
+**`MissedSpikesView.on_cluster(self, up)`**
+
+Callback function when a clustering action occurs. May be overridden.
+
+Note: this method is called *before* on_select() so as to give a chance to the view
+to update itself before the selection of the new clusters.
+
+This method is mostly only useful to views that show all clusters and not just the
+selected clusters (template view, raster view).
+
+---
+
+#### MissedSpikesView.on_select
+
+
+**`MissedSpikesView.on_select(self, cluster_ids=None, **kwargs)`**
+
+Callback function when clusters are selected. May be overridden.
+
+---
+
+#### MissedSpikesView.on_select_threaded
+
+
+**`MissedSpikesView.on_select_threaded(self, sender, cluster_ids, gui=None, **kwargs)`**
+
+
+
+---
+
+#### MissedSpikesView.plot
+
+
+**`MissedSpikesView.plot(self, **kwargs)`**
+
+Update the view with the current cluster selection.
+
+---
+
+#### MissedSpikesView.previous_amplitudes_type
+
+
+**`MissedSpikesView.previous_amplitudes_type(self)`**
+
+Switch to the previous amplitudes type.
+
+---
+
+#### MissedSpikesView.screenshot
+
+
+**`MissedSpikesView.screenshot(self, dir=None)`**
+
+Save a PNG screenshot of the view into a given directory. By default, the screenshots
+are saved in `~/.phy/screenshots/`.
+
+---
+
+#### MissedSpikesView.set_detection_threshold
+
+
+**`MissedSpikesView.set_detection_threshold(self, threshold)`**
+
+Set the detection threshold of the current amplitude type, in its units.
+
+`auto`, None, or a value of 0 or less uses the lowest amplitude of each cluster.
+
+---
+
+#### MissedSpikesView.set_n_bins
+
+
+**`MissedSpikesView.set_n_bins(self, n_bins)`**
+
+Set the number of bins of the histograms.
+
+---
+
+#### MissedSpikesView.set_state
+
+
+**`MissedSpikesView.set_state(self, state)`**
+
+Set the view state.
+
+The passed object is the persisted `self.state` bunch.
+
+May be overridden.
+
+---
+
+#### MissedSpikesView.show
+
+
+**`MissedSpikesView.show(self)`**
+
+Show the underlying canvas.
+
+---
+
+#### MissedSpikesView.spikes_in_lasso
+
+
+**`MissedSpikesView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso of this
+view, or None if the view cannot tell.
+
+The other views of the GUI call it on the spikes they display, to preview the lasso.
+Views whose lasso selects spikes override it.
+
+---
+
+#### MissedSpikesView.toggle_auto_update
+
+
+**`MissedSpikesView.toggle_auto_update(self, checked)`**
+
+When on, the view is automatically updated when the cluster selection changes.
+
+---
+
+#### MissedSpikesView.update_status
+
+
+**`MissedSpikesView.update_status(self)`**
+
+
+
+---
+
+#### MissedSpikesView.use_lowest_amplitude_as_threshold
+
+
+**`MissedSpikesView.use_lowest_amplitude_as_threshold(self)`**
+
+Use the lowest amplitude of each cluster as its detection threshold.
+
+---
+
+#### MissedSpikesView.amplitudes_type
+
+
+**`MissedSpikesView.amplitudes_type`**
+
+The current amplitude type.
+
+---
+
+#### MissedSpikesView.detection_threshold
+
+
+**`MissedSpikesView.detection_threshold`**
+
+The detection threshold of the current amplitude type, or None for the lowest
+amplitude of each cluster.
+
+---
+
+#### MissedSpikesView.detection_thresholds
+
+
+**`MissedSpikesView.detection_thresholds`**
+
+The detection thresholds set by the user, `{amplitudes_type: threshold}`.
+
+---
+
+#### MissedSpikesView.state
+
+
+**`MissedSpikesView.state`**
+
+View state, a Bunch instance automatically persisted in the GUI state when the
+GUI is closed. To be overridden.
+
+---
+
+#### MissedSpikesView.status
+
+
+**`MissedSpikesView.status`**
+
+
 
 ---
 
@@ -10924,6 +11306,24 @@ Sort the cluster view by a given column, in a given order (asc or desc).
 **`Supervisor.split(self, spike_ids=None, spike_clusters_rel=0)`**
 
 Make a new cluster out of the specified spikes.
+
+---
+
+#### Supervisor.split_good
+
+
+**`Supervisor.split_good(self, spike_ids=None)`**
+
+Split the selected spikes into a new cluster labeled good (single unit).
+
+---
+
+#### Supervisor.split_noise
+
+
+**`Supervisor.split_noise(self, spike_ids=None)`**
+
+Split the selected spikes into a new cluster labeled noise.
 
 ---
 
@@ -13601,6 +14001,15 @@ Create an IPython View.
 
 ---
 
+#### BaseController.create_missed_spikes_view
+
+
+**`BaseController.create_missed_spikes_view(self)`**
+
+Create the view estimating the spikes that the detection threshold missed.
+
+---
+
 #### BaseController.create_probe_view
 
 
@@ -14254,6 +14663,15 @@ Create an IPython View.
 **`TemplateController.create_misc_actions(self, gui)`**
 
 
+
+---
+
+#### TemplateController.create_missed_spikes_view
+
+
+**`TemplateController.create_missed_spikes_view(self)`**
+
+Create the view estimating the spikes that the detection threshold missed.
 
 ---
 
@@ -15103,6 +15521,15 @@ Create an IPython View.
 **`KwikController.create_misc_actions(self, gui)`**
 
 
+
+---
+
+#### KwikController.create_missed_spikes_view
+
+
+**`KwikController.create_missed_spikes_view(self)`**
+
+Create the view estimating the spikes that the detection threshold missed.
 
 ---
 

@@ -12,6 +12,25 @@ All spikes belonging to either of the selected clusters will be assigned to that
 
 ![image](https://user-images.githubusercontent.com/1942359/58953860-eac37400-8797-11e9-962d-2cf79ea55853.png)
 
+### Previewing a merge
+
+Press `P` (**Edit > Preview merge**, or the **Preview merge** toolbar button) to see the selected
+clusters as if they were merged, before you merge them. Every view shows the cluster that `G`
+would create, with the id it would get: one waveform, one autocorrelogram, one color. Press `P`
+again to leave the preview and see the clusters as they were.
+
+The preview changes nothing and is not an undo step. While it is shown:
+
+- a red **MERGE PREVIEW** indicator in the status bar, and a dark overlay over the Cluster View
+  and Similarity View, name the previewed clusters and say how to leave the preview;
+- the cluster tables are blocked, and every curation and selection action is disabled, Save
+  included: only `P` (leave the preview) and `G` (merge the previewed clusters) work;
+- the views stay interactive: you can zoom, hover and change what they show.
+
+`G` merges the real clusters, which ends the preview. The preview also works in Merge mode, on the
+clusters staged for the merge. Global views such as the Cluster Scatter View, Raster View and
+Template View keep showing the separate clusters, without highlighting them.
+
 ### Staging candidates in Merge View
 
 Press `V` with at least one Cluster View row selected to open **MERGE MODE**. phy stages the blue
@@ -104,6 +123,8 @@ You can create a new cluster by drawing a polygon around a set of spikes in the 
 Then, press `k` ("kluster"). All spikes within the polygon are assigned to a new cluster.
 
 ![image](https://user-images.githubusercontent.com/1942359/58953725-9a4c1680-8797-11e9-9932-ad4ef57150d2.png)
+
+To split and label in one step, press `Shift+K` (new cluster labeled `good`, a single unit) or `Ctrl+K` (labeled `noise`) instead. Undo reverts both the split and the label.
 
 Remaining clusters, i.e. spikes outside the polygon, are also assigned to new cluster ids. Remember that **cluster ids are unique** and are not reused when the clusters change.
 

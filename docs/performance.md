@@ -16,6 +16,7 @@ limits do not discard spikes from the dataset or change the saved clustering.
 | `n_spikes_features_background` | 2,500 | Background points across the recording |
 | `n_spikes_amplitudes` | 10,000 | Per-cluster ceiling in the Amplitude View |
 | `n_spikes_amplitudes_total` | `None` | Optional shared ceiling for selected Amplitude View clusters |
+| `n_spikes_detection` | 10,000 | Per-cluster sample fitted in the Missed Spikes View |
 | `n_spikes_correlograms` | 100,000 | Per-cluster ceiling for ACG/CCG computation |
 | `n_spikes_correlograms_total` | `None` | Optional shared ceiling for one ACG/CCG computation |
 

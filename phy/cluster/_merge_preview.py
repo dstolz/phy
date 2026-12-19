@@ -1,0 +1,194 @@
+"""Merge preview: show the selected clusters as one until the preview is toggled off."""
+
+# ------------------------------------------------------------------------------
+# Imports
+# ------------------------------------------------------------------------------
+
+import logging
+from types import MappingProxyType
+
+from phylib.utils import connect, emit, unconnect
+
+from phy.gui.qt import QKeySequence, QLabel
+
+logger = logging.getLogger(__name__)
+
+
+# ------------------------------------------------------------------------------
+# Merge preview
+# ------------------------------------------------------------------------------
+
+_INDICATOR_STYLESHEET = (
+    'background-color: #c0392b; color: white; font-weight: bold; padding: 2px 10px;'
+)
+
+
+class MergePreview:
+    """Show the selected clusters as if they were merged, until the preview is toggled off.
+
+    `enter()` makes the Supervisor's clustering show the selected clusters as the cluster that
+    merging them would create (see `Clustering.preview_merge()`), and selects that cluster in
+    every view. `exit()` restores the clusters and selects them again. The curation does not
+    change: the preview records no action.
+
+    While the preview is shown, the cluster tables are covered and blocked, a red indicator
+    in the status bar names the preview, and every curation and selection action is disabled
+    except leaving the preview and merging. Merging, saving or any change of the curation
+    by other means ends the preview first.
+
+    """
+
+    # The actions available during a merge preview: leaving it, and merging.
+    allowed_actions = ('preview_merge', 'merge')
+
+    def __init__(self, supervisor):
+        self.supervisor = supervisor
+        # The selected-color slots that views use while the preview is shown.
+        self.color_indices = None
+        # The status bar indicator, while the preview is shown.
+        self._indicator = None
+
+    @property
+    def is_active(self):
+        """Whether the merge preview is shown."""
+        return self.supervisor.clustering.merge_preview is not None
+
+    def attach(self, gui):
+        """Restore the clusters when the GUI closes: the controller may outlive it."""
+
+        @connect(sender=gui)
+        def on_close(sender):
+            unconnect(on_close)
+            self.color_indices = None
+            self.supervisor.clustering.end_merge_preview()
+            self._indicator = None
+
+    # Actions
+    # -------------------------------------------------------------------------
+
+    def toggle(self, checked=None):
+        """Show the selected clusters as if they were merged, or as they are again."""
+        if self.is_active:
+            self.exit()
+        else:
+            self.enter()
+        self._check_action(self.is_active)
+
+    def enter(self):
+        """Show the selected clusters as if they were merged. Return whether it did."""
+        supervisor = self.supervisor
+        if self.is_active:
+            return True
+        task_logger = getattr(supervisor, 'task_logger', None)
+        if getattr(task_logger, '_processing', False) or getattr(supervisor, '_is_busy', False):
+            return False
+        supervisor._settle_selection()
+        cluster_ids = list(dict.fromkeys(supervisor.selected))
+        if len(cluster_ids) < 2:
+            self._set_status('Select at least two clusters to preview their merge.')
+            return False
+        to = supervisor.clustering.preview_merge(cluster_ids)
+        # The merged cluster takes the first color, as the selected cluster after a merge.
+        self.color_indices = MappingProxyType({to: 0})
+        logger.info('Merge preview of clusters %s as cluster %d.', cluster_ids, to)
+        try:
+            self._set_ui(cluster_ids, to)
+            emit('select', supervisor, [to])
+        except Exception:
+            self.exit()
+            raise
+        return True
+
+    def exit(self, restore_views=True):
+        """Show the clusters as they are again, and the views if `restore_views`.
+
+        Return whether a preview was shown.
+
+        """
+        self.color_indices = None
+        if not self.supervisor.clustering.end_merge_preview():
+            return False
+        logger.info('End of the merge preview.')
+        self._set_ui(None, None)
+        self._check_action(False)
+        if restore_views:
+            emit('select', self.supervisor, self.supervisor.selected)
+        return True
+
+    # User interface
+    # -------------------------------------------------------------------------
+
+    def _shortcut(self, name, default):
+        """The keys of an action, as the user sees them."""
+        creator = getattr(self.supervisor, 'action_creator', None)
+        for which in ('edit_actions', 'select_actions'):
+            actions = getattr(creator, which, None)
+            action = actions.get(name) if actions is not None else None
+            if action is not None and not action.shortcut().isEmpty():
+                return action.shortcut().toString(QKeySequence.NativeText)
+        return default
+
+    def _check_action(self, checked):
+        actions = getattr(getattr(self.supervisor, 'action_creator', None), 'edit_actions', None)
+        action = actions.get('preview_merge') if actions is not None else None
+        if action is not None and action.isChecked() != checked:
+            action.setChecked(checked)
+
+    def _set_status(self, message):
+        gui = getattr(self.supervisor, 'gui', None)
+        if gui is not None:
+            gui.status_message = message
+
+    def _set_ui(self, cluster_ids, to):
+        """Show the preview, or remove it when `cluster_ids` is None."""
+        supervisor = self.supervisor
+        gui = getattr(supervisor, 'gui', None)
+        if gui is None:
+            return
+        tables = [
+            getattr(supervisor, name, None)
+            for name in ('cluster_view', 'similarity_view', 'merge_view')
+        ]
+        tables = [table for table in tables if hasattr(table, '_set_interaction_overlay')]
+        if cluster_ids is None:
+            for table in tables:
+                table._set_interaction_overlay(None)
+            # Merge mode owns the Cluster View overlay and the action states: restore them.
+            supervisor._set_merge_mode_ui(supervisor.selection.state.is_merge_mode)
+            supervisor._update_save_feedback()
+            if self._indicator is not None:
+                gui.statusBar().removeWidget(self._indicator)
+                self._indicator.deleteLater()
+                self._indicator = None
+            self._set_status('')
+            return
+
+        key = self._shortcut('preview_merge', 'P')
+        merge_key = self._shortcut('merge', 'G')
+        clusters = ' + '.join(map(str, cluster_ids))
+        overlay = (
+            f'MERGE PREVIEW\nClusters {clusters} shown as cluster {to}.\n\n'
+            f'Press {key} to leave the preview, {merge_key} to merge.'
+        )
+        for table in tables:
+            table._set_interaction_overlay(overlay)
+        for actions in (supervisor.actions, supervisor.select_actions):
+            for name in actions._actions_dict if actions is not None else ():
+                if name not in self.allowed_actions:
+                    actions.disable(name)
+        file_actions = getattr(gui, 'file_actions', None)
+        save = file_actions.get('save') if file_actions is not None else None
+        if save is not None:
+            save.setEnabled(False)
+        if self._indicator is None:
+            self._indicator = QLabel(gui)
+            self._indicator.setStyleSheet(_INDICATOR_STYLESHEET)
+            gui.statusBar().addPermanentWidget(self._indicator)
+        self._indicator.setText(
+            f'MERGE PREVIEW: clusters {clusters} as {to}. Press {key} to leave.'
+        )
+        self._indicator.show()
+        self._set_status(
+            f'Merge preview: nothing has changed. Press {key} to leave it, '
+            f'{merge_key} to merge clusters {clusters}.'
+        )

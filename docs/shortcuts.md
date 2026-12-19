@@ -34,6 +34,7 @@ Keyboard shortcuts
 - next                                     space
 - next_best                                down
 - next_merge_proposition                   alt+down
+- preview_merge                            p
 - previous                                 shift+space
 - previous_best                            up
 - previous_merge_proposition               alt+up
@@ -45,6 +46,8 @@ Keyboard shortcuts
 - select_first_similar                     ctrl+space
 - select_previous_similar                  ctrl+shift+space
 - split                                    k
+- split_good                               shift+k
+- split_noise                              ctrl+k
 - toggle_merge_mode                        v
 - undo                                     ctrl+z
 - unselect_similar                         backspace
@@ -58,6 +61,8 @@ Snippets
 - select                                   :c
 - sort                                     :s
 - split                                    :k
+- split_good                               :kg
+- split_noise                              :kn
 
 BaseController
 --------------
@@ -162,6 +167,13 @@ Snippets
 - set_n_bins                               :isin
 - set_x_max (ms)                           :isimax
 - set_x_min (ms)                           :isimin
+
+MissedSpikesView
+----------------
+
+Snippets
+- set_detection_threshold                  :mst
+- set_n_bins                               :msn
 
 ProbeView
 ---------

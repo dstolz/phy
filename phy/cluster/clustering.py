@@ -8,6 +8,7 @@ import logging
 
 import numpy as np
 from phylib.io.array import _spikes_in_clusters, _spikes_per_cluster, _unique
+from phylib.utils import Bunch
 from phylib.utils._types import _as_array, _is_array_like
 from phylib.utils.event import emit
 
@@ -157,12 +158,16 @@ class Clustering:
         # Keep a copy of the original spike clusters assignment.
         self._spike_clusters_base = self._spike_clusters.copy()
 
+    # The temporary merge shown by `preview_merge()`, or None.
+    _merge_preview = None
+
     def reset(self):
         """Reset the clustering to the original clustering.
 
         All changes are lost.
 
         """
+        self.end_merge_preview()
         self._undo_stack.clear()
         self._spike_clusters = self._spike_clusters_base
         self._new_cluster_id = self._new_cluster_id_0
@@ -214,6 +219,59 @@ class Clustering:
     def spikes_in_clusters(self, clusters):
         """Return the array of spike ids belonging to a list of clusters."""
         return _spikes_in_clusters(self.spike_clusters, clusters)
+
+    # Merge preview
+    # --------------------------------------------------------------------------
+
+    @property
+    def merge_preview(self):
+        """The merge that `preview_merge()` shows, as a `Bunch(cluster_ids, to)`, or None."""
+        preview = self._merge_preview
+        return Bunch(cluster_ids=list(preview.spikes), to=preview.to) if preview else None
+
+    def preview_merge(self, cluster_ids):
+        """Show some clusters as if they were merged, until `end_merge_preview()`.
+
+        The spikes of the clusters are assigned to the id that a merge of the clusters would
+        give them, `new_cluster_id()`, so that everything reading `spike_clusters`,
+        `spikes_per_cluster` and `cluster_ids` sees the merged cluster. Nothing else
+        happens: the preview records no undo step, emits no `cluster` event and does not
+        use up the new id. Every action, `undo()`, `redo()` and `reset()` end it first.
+
+        Return the id of the merged cluster.
+
+        """
+        self.end_merge_preview()
+        cluster_ids = sorted({int(c) for c in cluster_ids})
+        if len(cluster_ids) < 2:
+            raise ValueError('A merge preview needs at least two clusters.')
+        if not set(cluster_ids) <= set(self._spikes_per_cluster):
+            raise ValueError('Some clusters do not exist.')
+        to = self.new_cluster_id()
+        spikes = {c: self._spikes_per_cluster[c] for c in cluster_ids}
+        spike_ids = np.sort(np.concatenate(list(spikes.values())))
+        # Keep the objects that the preview replaces, to put them back exactly.
+        self._merge_preview = Bunch(to=to, spikes=spikes, cluster_ids=self._cluster_ids)
+        self._spike_clusters[spike_ids] = to
+        for c in cluster_ids:
+            del self._spikes_per_cluster[c]
+        self._spikes_per_cluster[to] = spike_ids
+        kept = np.setdiff1d(self._cluster_ids, cluster_ids)
+        self._cluster_ids = np.append(kept, to).astype(self._cluster_ids.dtype)
+        return to
+
+    def end_merge_preview(self):
+        """Restore the clusters of the merge preview, if any. Return whether there was one."""
+        preview = self._merge_preview
+        if preview is None:
+            return False
+        self._merge_preview = None
+        for c, spike_ids in preview.spikes.items():
+            self._spike_clusters[spike_ids] = c
+            self._spikes_per_cluster[c] = spike_ids
+        self._spikes_per_cluster.pop(preview.to, None)
+        self._cluster_ids = preview.cluster_ids
+        return True
 
     # Actions
     # --------------------------------------------------------------------------
@@ -335,6 +393,7 @@ class Clustering:
         if not _is_array_like(cluster_ids):
             raise ValueError('The first argument should be a list or an array.')
 
+        self.end_merge_preview()
         cluster_ids = sorted(cluster_ids)
         if not set(cluster_ids) <= set(self.cluster_ids):
             raise ValueError('Some clusters do not exist.')
@@ -415,6 +474,7 @@ class Clustering:
         """
 
         assert not isinstance(spike_ids, slice)
+        self.end_merge_preview()
 
         # Ensure `spike_clusters_rel` is an array-like.
         if not hasattr(spike_clusters_rel, '__len__'):
@@ -485,6 +545,7 @@ class Clustering:
         up : UpdateInfo instance of the changes done by this operation.
 
         """
+        self.end_merge_preview()
         _, _, undo_state = self._undo_stack.back()
 
         # Retrieve the initial spike_cluster structure.
@@ -517,6 +578,7 @@ class Clustering:
         up : UpdateInfo instance of the changes done by this operation.
 
         """
+        self.end_merge_preview()
         # Go forward in the stack, and retrieve the new assignment.
         item = self._undo_stack.forward()
         if item is None:

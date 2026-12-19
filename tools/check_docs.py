@@ -21,6 +21,7 @@ SPIKE_LIMIT_NAMES = (
     'n_spikes_features',
     'n_spikes_features_background',
     'n_spikes_amplitudes',
+    'n_spikes_detection',
     'n_spikes_correlograms',
 )
 

@@ -2434,6 +2434,7 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
     assert _toolbar_items(curation) == [
         'Merge mode',
         'Merge',
+        'Preview merge',
         'Split',
         '|',
         'Good',
@@ -3353,6 +3354,32 @@ def test_supervisor_split_0(qtbot, supervisor):
     supervisor.block()
     _assert_selected(supervisor, [31, 33, 32])
     assert supervisor.selection.state == selection_after
+
+
+@mark.parametrize(('action', 'group'), [('split_good', 'good'), ('split_noise', 'noise')])
+def test_supervisor_split_and_label(qtbot, supervisor, action, group):
+    _select(supervisor, [1, 2])
+    getattr(supervisor.actions, action)([1, 2])
+    supervisor.block()
+    new_ids = [31, 33, 32]
+    _assert_selected(supervisor, new_ids)
+    # Only the cluster of the split spikes gets the group, not the remainders.
+    split_cluster = int(supervisor.clustering.spike_clusters[[1, 2]][0])
+    assert supervisor.cluster_meta.get('group', split_cluster) == group
+    parents = {1: 'good', 2: 'noise'}
+    for c in new_ids:
+        if c != split_cluster:
+            assert supervisor.cluster_meta.get('group', c) in parents.values()
+
+    # One undo step reverts both the split and the label.
+    supervisor.actions.undo()
+    supervisor.block()
+    _assert_selected(supervisor, [1, 2])
+    assert all(c not in supervisor.clustering.cluster_ids for c in new_ids)
+
+    supervisor.actions.redo()
+    supervisor.block()
+    assert supervisor.cluster_meta.get('group', split_cluster) == group
 
 
 def test_supervisor_split_1(supervisor):

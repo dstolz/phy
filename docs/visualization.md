@@ -821,6 +821,62 @@ Keyboard shortcuts
 ```
 
 
+### Missed spikes view
+
+This view estimates, for each selected cluster, how many of the unit's spikes were never
+detected because their amplitude fell below the detection threshold. It implements the
+false negatives from the threshold for detection (`f1n`) of Hill, Mehta and Kleinfeld (2011),
+[Quality metrics to accompany spike sorting of extracellular signals](https://doi.org/10.1523/JNEUROSCI.0971-11.2011),
+*J. Neurosci.* 31(24):8699–8705. Open it with **View > Add view > Add MissedSpikesView**; the layout remembers it.
+
+Each subplot shows the histogram of a cluster's spike amplitudes, in spikes per bin of the
+whole cluster, and the detection threshold as a vertical yellow line. A Gaussian is fitted to
+the amplitudes above the threshold by maximum likelihood, taking into account that its tail
+below the threshold is missing. The white curve is that fit, extended below the threshold:
+the shaded area under it, left of the threshold, is the estimated number of missed spikes.
+The text gives the cluster's number of spikes, then the missed spikes out of the estimated
+total and their percentage, for example `missed ~3,995 of 23,995 (16.6%)`.
+
+* The amplitudes are those of the Amplitude View (`template` by default; switch with
+  **View > Change amplitudes type**). `raw` amplitudes are not offered, as they would load
+  the raw data of every sampled spike. Amplitudes that are mostly negative, such as some
+  features, are used as magnitudes.
+* The detection threshold is the lowest amplitude of each cluster, the edge of its
+  histogram. To use a known threshold instead, choose **View > Set detection threshold**
+  (`:mst 8`) in the units of the current amplitude type; spikes below it are not counted.
+  `:mst auto` returns to the lowest amplitude. The threshold is remembered per amplitude
+  type and per dataset.
+* The fit uses an evenly spaced sample of `controller.n_spikes_detection = 10000` spikes
+  per cluster, and the counts are scaled to the whole cluster.
+* `uncertain fit` means that the fitted mean lies below the threshold, so that most of the
+  distribution is extrapolated, or that the fit reached the bounds of its parameters. Fewer
+  than 50 spikes are not fitted.
+
+The view follows the split selections of the other views, as they change: a lasso in the
+Feature or Amplitude View, the split boxes of the Waveform View, or the amplitude threshold
+of the Amplitude View (**Alt**+right-drag). The spikes that the split would split off are
+drawn in orange over the histogram, the curve and threshold become those of the spikes the
+cluster would keep, and a `kept:` line gives their estimate. The Amplitude View threshold is
+drawn as an orange line when both views show the same amplitude type. This shows how many
+spikes a unit would be missing after removing its low-amplitude spikes.
+
+With several clusters selected, the subplots are stacked and the y axis is not labeled.
+
+#### Keyboard shortcuts
+
+```text
+Keyboard shortcuts for MissedSpikesView
+
+----------------
+
+Snippets
+- set_detection_threshold                  :mst
+- set_n_bins                               :msn
+
+
+```
+
+
 ### Cluster statistics view
 
 This generic view shows histogram related to the selected clusters. Built-in statistics views include:
