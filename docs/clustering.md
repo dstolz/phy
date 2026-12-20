@@ -179,6 +179,14 @@ session count, saved or not. A Cluster View filter applies: hidden good clusters
 and the status bar says how many there are, so press `Esc` first to select them all. When no good
 cluster is shown, the selection does not change. The action is unavailable in Merge mode.
 
+Press `F` (**Select > Cycle group filter**, or the filter button in the main toolbar) to switch the
+Cluster View between all units, good units only, and unclassified units only (no group, or moved to
+`unsorted`), in that order. The button names what Cluster View shows. Each press sets the Cluster
+View filter, replacing any filter you typed; the button then reads *Custom filter* until the next
+press. A unit whose group changes joins or leaves the filtered table at once, so in *Unclassified
+only* each unit you label leaves the list. `Esc` shows all units again. The action is unavailable in
+Merge mode.
+
 On macOS, both batch shortcuts use the physical Control key. If `Control+Space` is assigned to
 switching input sources in macOS System Settings, disable or remap that system shortcut so that
 phy can receive it.

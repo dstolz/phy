@@ -15,6 +15,7 @@ Clustering
 Keyboard shortcuts
 - accept_suggestion                        alt+a
 - clear_filter                             esc
+- cycle_group_filter                       f
 - first                                    home
 - label                                    l
 - last                                     end

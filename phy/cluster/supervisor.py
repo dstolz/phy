@@ -29,7 +29,9 @@ from phy.gui.qt import (
     Qt,
     QToolButton,
     _block,
+    _get_icon,
     _wait,
+    pyqtSignal,
     set_busy,
 )
 from phy.gui.widgets import Barrier, Table, _normalize_sort_keys, _uniq
@@ -406,6 +408,8 @@ class ClusterView(Table):
     _view_name = 'cluster_view'
     _styles = _CLUSTER_VIEW_STYLES
     _selection_debounce_delay = 50
+    # The filter expression, whenever it is set: from the filter field, an action or code.
+    filter_changed = pyqtSignal(str)
 
     def __init__(
         self,
@@ -443,6 +447,10 @@ class ClusterView(Table):
             ):
                 signal.connect(self._update_cluster_count)
             self._update_cluster_count()
+
+    def _set_filter(self, text, update_text_field=True):
+        super()._set_filter(text, update_text_field=update_text_field)
+        self.filter_changed.emit(self._filter_text)
 
     def _update_cluster_count(self):
         total = self._model.rowCount()
@@ -615,6 +623,32 @@ _MOVED_CLUSTERS = {
     'similar': 'Move the Similarity View selection to',
     'all': 'Move every selected cluster to',
 }
+# Cluster View filters that `cycle_group_filter` steps through, in order, as (button text,
+# filter expression, status bar text, button icon). An unclassified cluster has no group, or
+# the group `unsorted` once it has been moved there.
+_GROUP_FILTERS = (
+    ('All units', '', 'Showing all units.', 'f0b0'),
+    ('Good only', "group == 'good'", 'Showing good units only.', _GROUP_ICONS['good']),
+    (
+        'Unclassified only',
+        "group == null || group == 'unsorted'",
+        'Showing unclassified units only.',
+        _GROUP_ICONS['unsorted'],
+    ),
+)
+# Button text while the Cluster View has a filter that is none of the above.
+_CUSTOM_FILTER_LABEL = 'Custom filter'
+
+
+def _group_filter_index(text):
+    """Return the index in `_GROUP_FILTERS` of a Cluster View filter, or None if the filter is
+    none of them."""
+    text = (text or '').strip()
+    for index, (_, expression, _, _) in enumerate(_GROUP_FILTERS):
+        if text == expression:
+            return index
+    return None
+
 
 # Toolbar buttons, in groups that separators divide. The main toolbar moves through
 # clusters, with icons only and a caption naming the table each group moves through; the
@@ -632,6 +666,7 @@ _NAVIGATION_TOOLBAR = (
         ),
     ),
     (None, ('select_all_good',)),
+    (None, ('cycle_group_filter',)),
 )
 _CURATION_TOOLBAR = (
     ('toggle_merge_mode', 'merge', 'preview_merge', 'split'),
@@ -694,6 +729,7 @@ class ActionCreator:
         ),
         'unselect_similar': 'backspace',
         'select_all_good': 'shift+g',
+        'cycle_group_filter': 'f',
         'toggle_merge_mode': 'v',
         'next_best': 'down',
         'previous_best': 'up',
@@ -898,6 +934,12 @@ class ActionCreator:
         self.add(w, 'filter', prompt=True, n_args=1)
         self.add(w, 'sort', prompt=True, n_args=1)
         self.add(w, 'clear_filter')
+        self.add(
+            w,
+            'cycle_group_filter',
+            icon=_GROUP_FILTERS[0][3],
+            tooltip='Show all units, good units only, or unclassified units only',
+        )
 
         # Sort by:
         for column in getattr(self.supervisor, 'columns', ()):
@@ -956,6 +998,13 @@ class ActionCreator:
             for name in names:
                 navigation.addAction(select.get(name))
             navigation.addSeparator()
+        # The group filter button names the units it shows, as the main toolbar has no text.
+        group_filter = select.get('cycle_group_filter')
+        navigation.widgetForAction(group_filter).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        cluster_view = getattr(self.supervisor, 'cluster_view', None)
+        self._show_group_filter(getattr(cluster_view, '_filter_text', ''))
+        if cluster_view is not None:
+            cluster_view.filter_changed.connect(self._show_group_filter)
         navigation.show()
 
         self.curation_toolbar = curation = gui.add_toolbar('CurationToolbar', 'Curation')
@@ -981,6 +1030,17 @@ class ActionCreator:
             button.setMenu(menu)
             button.setPopupMode(QToolButton.MenuButtonPopup)
         curation.show()
+
+    def _show_group_filter(self, text):
+        """Show on the group filter button which units the Cluster View filter shows."""
+        action = self.select_actions.get('cycle_group_filter')
+        index = _group_filter_index(text)
+        if index is None:
+            label, icon = _CUSTOM_FILTER_LABEL, _GROUP_FILTERS[0][3]
+        else:
+            label, _, _, icon = _GROUP_FILTERS[index]
+        action.setIconText(label)
+        action.setIcon(_get_icon(icon))
 
     def _place_file_actions(self, gui):
         """Move Save to the end of the curation toolbar, and keep Help last in the main one.
@@ -2141,6 +2201,7 @@ class Supervisor:
             'sort',
             'filter',
             'clear_filter',
+            'cycle_group_filter',
             'first',
             'last',
             'reset_wizard',
@@ -2327,6 +2388,20 @@ class Supervisor:
         if self._reject_cluster_action_in_merge_mode('clear_filter'):
             return
         self.cluster_view.filter('')
+
+    def cycle_group_filter(self):
+        """Show all units in the cluster view, then good units only, then unclassified units
+        only (no group, or unsorted), and all units again. This replaces any other filter."""
+        if self._reject_cluster_action_in_merge_mode('cycle_group_filter'):
+            return
+        index = _group_filter_index(self.cluster_view._filter_text)
+        # From another filter, start with the first group filter.
+        index = 1 if index is None else (index + 1) % len(_GROUP_FILTERS)
+        _, expression, message, _ = _GROUP_FILTERS[index]
+        self.cluster_view.filter(expression)
+        logger.info(message)
+        if self.gui is not None:
+            self.gui.status_message = message
 
     # Properties
     # -------------------------------------------------------------------------

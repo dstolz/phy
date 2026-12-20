@@ -31,6 +31,9 @@ behavior they verify rather than listed separately.
   nothing and is not an undo step. A red status bar indicator and an overlay on the cluster
   tables show it is on; meanwhile the tables and every action but `P` and `G` (merge) are
   disabled.
+- **Select > Cycle group filter** (`F`, and a button in the main toolbar): switches the Cluster
+  View between all units, good units only, and unclassified units only. The button names the
+  units shown.
 - **Edit > Split good** (`Shift+K`, `:kg`) and **Edit > Split noise** (`Ctrl+K`, `:kn`) split
   the selected spikes like `K`, then label the new cluster(s) `good` (single unit) or `noise`.
   The split and the label are one undo step.

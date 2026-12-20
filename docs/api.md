@@ -10972,6 +10972,16 @@ Only used in the automated testing suite.
 
 ---
 
+#### Supervisor.cycle_group_filter
+
+
+**`Supervisor.cycle_group_filter(self)`**
+
+Show all units in the cluster view, then good units only, then unclassified units
+only (no group, or unsorted), and all units again. This replaces any other filter.
+
+---
+
 #### Supervisor.deselect_from_merge
 
 

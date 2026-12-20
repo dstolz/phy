@@ -2429,6 +2429,8 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
         '|',
         'Select all good',
         '|',
+        'All units',
+        '|',
         'Show shortcuts and commands',
     ]
     assert _toolbar_items(curation) == [
