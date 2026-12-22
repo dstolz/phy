@@ -1,5 +1,5 @@
-"""The data point under the mouse cursor: its waveform in a popup next to the cursor, or the
-spike sent to the other views."""
+"""The view and data point under the mouse cursor: the waveform of the point in a popup next to
+the cursor, or the spike, cluster or view sent to the other views."""
 
 # -----------------------------------------------------------------------------
 # Imports
@@ -218,6 +218,59 @@ class _HoverEventFilter(QObject):
         if event.type() in self._event_types:
             self._callback()
         return False
+
+
+class _MouseOverFilter(QObject):
+    """Call a function with whether the mouse is over a canvas."""
+
+    def __init__(self, callback):
+        super().__init__()
+        self._callback = callback
+
+    def eventFilter(self, obj, event):
+        if event.type() in (QEvent.Enter, QEvent.MouseMove):
+            self._callback(True)
+        elif event.type() in (QEvent.Leave, QEvent.Hide):
+            self._callback(False)
+        return False
+
+
+class HoverViewMixin:
+    """Tell the GUI that the mouse is over the view.
+
+    Once attached, the view emits `view_hovered` with the keyword arguments `hovered`, whether
+    the mouse is over the view, and `cluster_id`, the cluster under the mouse cursor in a view
+    that shows every cluster, or None in a view of the selected clusters. The GUI uses it to
+    zoom the Trace View to the channels of these clusters.
+
+    """
+
+    # Whether the view is about the selected clusters. Otherwise, the view is hovered only from
+    # the first cluster under the mouse cursor, which it gives to `_set_view_hovered()`.
+    _hover_selected_clusters = True
+    # `(hovered, cluster_id)` as last emitted.
+    _view_hover = (False, None)
+
+    def attach(self, gui):
+        super().attach(gui)
+        self._mouse_over_filter = _MouseOverFilter(self._on_mouse_over)
+        self.canvas.installEventFilter(self._mouse_over_filter)
+
+        @connect(event='close_view', sender=self)
+        def on_close_view(view, gui):
+            self._set_view_hovered(False)
+            unconnect(on_close_view)
+
+    def _on_mouse_over(self, hovered):
+        if not hovered or (self._hover_selected_clusters and not self._closed):
+            self._set_view_hovered(hovered)
+
+    def _set_view_hovered(self, hovered, cluster_id=None):
+        """Emit `view_hovered` if the view or cluster under the mouse cursor changed."""
+        if (hovered, cluster_id) == self._view_hover:
+            return
+        self._view_hover = (hovered, cluster_id)
+        emit('view_hovered', self, hovered=hovered, cluster_id=cluster_id)
 
 
 class _HoverTargetMixin:

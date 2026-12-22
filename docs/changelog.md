@@ -246,6 +246,12 @@ behavior they verify rather than listed separately.
   spike. When the spike is outside the displayed interval, the Trace View goes
   to it after the mouse rests on it for 0.3 s; **Toggle go to hovered spike** in
   the Trace View's menu turns this off.
+- **Toggle zoom to hovered channels** in the Trace View's menu, off by default,
+  zooms vertically to the shank of the selected clusters while the mouse is over
+  the Waveform View or the Feature View, or to the shank of the cluster under
+  the mouse cursor in the Cluster Scatter View. At least 12 channels stay
+  visible, also around a shank of a single channel, and the previous zoom comes
+  back when the mouse leaves.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands

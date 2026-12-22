@@ -15,7 +15,7 @@ from phy.plot.transform import Range
 from phy.plot.visuals import LineVisual, ScatterVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
-from ._hover import HoverSpikeMixin
+from ._hover import HoverSpikeMixin, HoverViewMixin
 from .base import ManualClusteringView, MarkerSizeMixin, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -65,7 +65,12 @@ def _uniq(seq):
 
 
 class FeatureView(
-    HoverSpikeMixin, MarkerSizeMixin, ScalingMixin, SplitSelectionMixin, ManualClusteringView
+    HoverViewMixin,
+    HoverSpikeMixin,
+    MarkerSizeMixin,
+    ScalingMixin,
+    SplitSelectionMixin,
+    ManualClusteringView,
 ):
     """This view displays a 4x4 subplot matrix with different projections of the principal
     component features. This view keeps track of which channels are currently shown.

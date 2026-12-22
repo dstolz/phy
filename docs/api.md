@@ -6664,7 +6664,7 @@ Select a cluster by clicking on its template waveform.
 
 **`ClusterScatterView.on_mouse_move(self, e)`**
 
-Show the waveform of the hovered cluster, if enabled.
+Show the waveform of the hovered cluster, if enabled, and tell the GUI about it.
 
 ---
 
@@ -12620,6 +12620,24 @@ with no cluster.
 
 ---
 
+#### TraceImageView.set_hovered_channels
+
+
+**`TraceImageView.set_hovered_channels(self, channel_ids=None)`**
+
+Zoom vertically to the channels of the clusters hovered in another view, such as
+their best channels, or zoom back out with `channel_ids=None`.
+
+The view shows the whole shank of every channel, and at least `min_zoomed_channels`
+channels, the nearest ones in the current channel order. With a single shank, it shows
+the `min_zoomed_channels` channels nearest to each channel. It zooms after
+`zoom_to_hovered_channels_delay` seconds, and `zoom_back_delay` seconds after the
+channels are no longer hovered it goes back to the previous vertical pan and zoom,
+unless the user has changed them meanwhile. The time axis does not change. Nothing
+happens while `zoom_to_hovered_channels` is off or the view is hidden.
+
+---
+
 #### TraceImageView.set_hovered_spike
 
 
@@ -12761,6 +12779,16 @@ Toggle the grouping of the channels by shank and probe.
 **`TraceImageView.toggle_show_labels(self, checked)`**
 
 Toggle the display of the channel ids.
+
+---
+
+#### TraceImageView.toggle_zoom_to_hovered_channels
+
+
+**`TraceImageView.toggle_zoom_to_hovered_channels(self, checked)`**
+
+Zoom to the shank, or the nearest dozen channels, of the clusters hovered in the
+Waveform, Feature or Cluster Scatter View.
 
 ---
 
@@ -12934,6 +12962,11 @@ channel at its time, and the status bar names the spike. When the spike is outsi
 displayed interval, the view goes to it once it has stayed hovered for
 `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
 when the GUI sets `hover_linked`, switches this off.
+
+With `toggle_zoom_to_hovered_channels` checked in the view menu, the view zooms vertically
+to the shank of the clusters hovered in another view, the Waveform, Feature or Cluster
+Scatter View, and at least to `min_zoomed_channels` channels, while the mouse is over that
+view (see `set_hovered_channels()`). It is off by default.
 
 **Constructor**
 
@@ -13291,6 +13324,24 @@ with no cluster.
 
 ---
 
+#### TraceView.set_hovered_channels
+
+
+**`TraceView.set_hovered_channels(self, channel_ids=None)`**
+
+Zoom vertically to the channels of the clusters hovered in another view, such as
+their best channels, or zoom back out with `channel_ids=None`.
+
+The view shows the whole shank of every channel, and at least `min_zoomed_channels`
+channels, the nearest ones in the current channel order. With a single shank, it shows
+the `min_zoomed_channels` channels nearest to each channel. It zooms after
+`zoom_to_hovered_channels_delay` seconds, and `zoom_back_delay` seconds after the
+channels are no longer hovered it goes back to the previous vertical pan and zoom,
+unless the user has changed them meanwhile. The time axis does not change. Nothing
+happens while `zoom_to_hovered_channels` is off or the view is hidden.
+
+---
+
 #### TraceView.set_hovered_spike
 
 
@@ -13432,6 +13483,16 @@ Toggle the grouping of the channels by shank and probe.
 **`TraceView.toggle_show_labels(self, checked)`**
 
 Toggle the display of the channel ids.
+
+---
+
+#### TraceView.toggle_zoom_to_hovered_channels
+
+
+**`TraceView.toggle_zoom_to_hovered_channels(self, checked)`**
+
+Zoom to the shank, or the nearest dozen channels, of the clusters hovered in the
+Waveform, Feature or Cluster Scatter View.
 
 ---
 

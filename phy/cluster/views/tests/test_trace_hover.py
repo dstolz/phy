@@ -9,7 +9,7 @@ from numpy.testing import assert_allclose as ac
 from phylib.utils import Bunch
 from phylib.utils.geometry import linear_positions
 
-from ..trace import TraceImageView, TraceView, select_traces
+from ..trace import TraceImageView, TraceView, _local_channel_boxes, select_traces
 from . import _stop_and_close
 
 # ------------------------------------------------------------------------------
@@ -21,9 +21,9 @@ SAMPLE_RATE = 2000.0
 DURATION = 4.0
 
 
-def _traces():
+def _traces(n_channels=N_CHANNELS):
     rng = np.random.RandomState(0)
-    return rng.normal(size=(int(DURATION * SAMPLE_RATE), N_CHANNELS))
+    return rng.normal(size=(int(DURATION * SAMPLE_RATE), n_channels))
 
 
 def _trace_view(qtbot, gui, traces, **kwargs):
@@ -33,10 +33,10 @@ def _trace_view(qtbot, gui, traces, **kwargs):
     v = TraceView(
         traces=get_traces,
         spike_times=lambda: None,
-        n_channels=N_CHANNELS,
+        n_channels=traces.shape[1],
         sample_rate=SAMPLE_RATE,
         duration=DURATION,
-        channel_positions=linear_positions(N_CHANNELS),
+        channel_positions=linear_positions(traces.shape[1]),
         **kwargs,
     )
     v.hover_linked = True
@@ -231,4 +231,117 @@ def test_trace_image_view_has_no_hovered_spike(qtbot, gui):
     v.set_hovered_spike(5, spike_time=0.1, channel_ids=[2])
     assert v._hovered_spike is None
     assert v.time == time
+    assert v.actions.get('toggle_zoom_to_hovered_channels') is None
+    v.zoom_to_hovered_channels = True
+    v.zoom_to_hovered_channels_delay = 0
+    v.set_hovered_channels([2])
+    assert v.canvas.panzoom.zoom == [1, 1]
+    _stop_and_close(qtbot, v)
+
+
+# Four shanks of 14 channels, then 8 shanks of a single channel.
+SHANKS = np.r_[np.repeat(np.arange(4), 14), np.arange(4, 12)]
+
+
+def test_local_channel_boxes():
+    ranks = np.arange(64)
+
+    def boxes(channel_ids, shanks=SHANKS, **kwargs):
+        return _local_channel_boxes(ranks, channel_ids, channel_shanks=shanks, **kwargs)
+
+    # The whole shank, however far the channel is from its center.
+    assert boxes([14]) == boxes([20]) == boxes([27]) == (14, 14)
+    # A shank of a single channel: the nearest dozen, inside the view.
+    assert boxes([56]) == (51, 12)
+    assert boxes([63]) == (52, 12)
+    assert boxes([0], min_channels=20) == (0, 20)
+    # Several channels: everything between their shanks.
+    assert boxes([0, 20]) == (0, 28)
+    # The same shank index on two probes.
+    probes = np.repeat([0, 1], 32)
+    assert boxes([40], shanks=np.zeros(64), channel_probes=probes) == (32, 32)
+    # A single shank, or unknown shanks: the nearest dozen channels.
+    assert boxes([30], shanks=np.zeros(64)) == boxes([30], shanks=None) == (25, 12)
+    # Fewer channels than the minimum.
+    assert _local_channel_boxes(np.arange(5), [4]) == (0, 5)
+    # The boxes follow the channel order.
+    assert _local_channel_boxes(ranks[::-1], [0], channel_shanks=SHANKS) == (50, 14)
+
+
+def _visible_channels(v):
+    """The channels whose center is visible, from the pan and zoom."""
+    _, y0, _, y1 = v.canvas.panzoom.get_range()
+    centers = [sum(v._group_extent(int(rank), 1)) / 2 for rank in v.channel_y_ranks]
+    return [ch for ch, y in enumerate(centers) if y0 < y < y1]
+
+
+def test_trace_view_zooms_to_the_hovered_channels(qtbot, gui):
+    v = _trace_view(qtbot, gui, _traces(64), channel_shanks=SHANKS)
+    v.zoom_to_hovered_channels_delay = v.zoom_back_delay = 0
+    panzoom = v.canvas.panzoom
+    everything = list(range(64))
+
+    # Off by default.
+    action = v.actions.get('toggle_zoom_to_hovered_channels')
+    assert not action.isChecked()
+    v.set_hovered_channels([20])
+    assert _visible_channels(v) == everything
+    action.trigger()
+    assert v.zoom_to_hovered_channels
+
+    # The shank of the channel, with the same time axis, from either origin.
+    panzoom.set_pan_zoom(pan=np.array([0.1, 0.0]), zoom=np.array([2.0, 1.0]))
+    v.set_hovered_channels([20])
+    assert _visible_channels(v) == list(range(14, 28))
+    ac((panzoom.pan[0], panzoom.zoom[0]), (0.1, 2.0))
+    v.switch_origin()
+    assert _visible_channels(v) == list(range(14, 28))
+
+    # Another shank, of a single channel, then back to the first pan and zoom.
+    v.set_hovered_channels([60])
+    assert _visible_channels(v) == list(range(52, 64))
+    v.set_hovered_channels(None)
+    ac(panzoom.pan, (0.1, 0.0))
+    ac(panzoom.zoom, (2.0, 1.0))
+
+    # The user's own zoom while zoomed to the channels stays.
+    v.set_hovered_channels([20])
+    panzoom.set_pan_zoom(pan=np.array([0.0, 0.5]), zoom=np.array([1.0, 3.0]))
+    v.set_hovered_channels(None)
+    ac(panzoom.pan, (0.0, 0.5))
+    ac(panzoom.zoom, (1.0, 3.0))
+
+    # Switching the option off zooms back out.
+    v.set_hovered_channels([20])
+    assert _visible_channels(v) == list(range(14, 28))
+    action.trigger()
+    ac(panzoom.pan, (0.0, 0.5))
+    ac(panzoom.zoom, (1.0, 3.0))
+    assert 'zoom_to_hovered_channels' in v.state
+    _stop_and_close(qtbot, v)
+
+
+def test_trace_view_waits_before_zooming_to_the_hovered_channels(qtbot, gui):
+    v = _trace_view(qtbot, gui, _traces(64), channel_shanks=SHANKS)
+    v.zoom_to_hovered_channels = True
+    v.zoom_to_hovered_channels_delay = 0.05
+    v.zoom_back_delay = 0.2
+    panzoom = v.canvas.panzoom
+
+    # Crossing a view does nothing.
+    v.set_hovered_channels([20])
+    v.set_hovered_channels(None)
+    qtbot.wait(300)
+    assert panzoom.zoom[1] == 1
+
+    # From one view to another, the zoom goes from one shank to the other.
+    v.set_hovered_channels([20])
+    qtbot.waitUntil(lambda: _visible_channels(v) == list(range(14, 28)))
+    v.set_hovered_channels(None)
+    v.set_hovered_channels([0])
+    assert panzoom.zoom[1] > 1
+    qtbot.waitUntil(lambda: _visible_channels(v) == list(range(14)))
+    v.set_hovered_channels(None)
+    assert panzoom.zoom[1] > 1
+    qtbot.waitUntil(lambda: panzoom.zoom[1] == 1)
     _stop_and_close(qtbot, v)

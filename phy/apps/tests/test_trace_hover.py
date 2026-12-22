@@ -5,9 +5,9 @@
 # ------------------------------------------------------------------------------
 
 import numpy as np
-from phylib.utils import emit
+from phylib.utils import Bunch, connect, emit, unconnect
 
-from phy.cluster.views import FeatureView, TraceView, WaveformView
+from phy.cluster.views import ClusterScatterView, FeatureView, TraceView, WaveformView
 from phy.cluster.views.tests import _subplot_point_to_window
 from phy.gui.qt import QApplication, QEvent
 from phy.plot import NDC
@@ -111,6 +111,122 @@ def test_trace_view_emphasizes_the_spike_hovered_in_another_view(qtbot, tempdir)
         qtbot.wait(10)
         emit('spike_hovered', waveform, spike_id=other)
         assert trace._hovered_spike is None
+    finally:
+        gui.close()
+        controller.close()
+
+
+def test_trace_view_zooms_to_the_clusters_hovered_in_another_view(qtbot, tempdir):
+    controller = _mock_controller(tempdir, MyControllerFull)
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        trace = gui.list_views(TraceView)[0]
+        feature = gui.list_views(FeatureView)[0]
+        waveform = gui.list_views(WaveformView)[0]
+        scatter = gui.list_views(ClusterScatterView)[0]
+        trace._dock_visible = True
+        trace.go_to_hovered_spike = False
+        trace.zoom_to_hovered_channels_delay = trace.zoom_back_delay = 0
+        feature.hover_delay = 0
+        panzoom = trace.canvas.panzoom
+
+        def channels(*cluster_ids):
+            return tuple(int(controller.get_best_channel(c)) for c in cluster_ids)
+
+        def leave(view):
+            QApplication.sendEvent(view.canvas, QEvent(QEvent.Leave))
+
+        controller.supervisor.select([2, 5])
+        controller.supervisor.block()
+        qtbot.wait(50)
+
+        # Off by default.
+        center = (waveform.canvas.width() // 2, waveform.canvas.height() // 2)
+        mouse_move(qtbot, waveform.canvas, center)
+        assert trace._hovered_channels is None
+        leave(waveform)
+        trace.actions.get('toggle_zoom_to_hovered_channels').trigger()
+
+        # Anywhere over the Waveform View, although it does not highlight the waveforms.
+        assert not waveform.highlight_waveform_on_hover
+        mouse_move(qtbot, waveform.canvas, center)
+        assert trace._hovered_channels == channels(2, 5)
+        assert trace._hover_zoom is not None
+
+        # The selection changes under the mouse.
+        controller.supervisor.select([2])
+        controller.supervisor.block()
+        assert trace._hovered_channels == channels(2)
+        leave(waveform)
+        assert trace._hovered_channels is None and trace._hover_zoom is None
+        assert panzoom.zoom[1] == 1
+
+        # A spike in the Feature View narrows the zoom to its cluster until the mouse leaves.
+        controller.supervisor.select([2, 5])
+        controller.supervisor.block()
+        qtbot.wait(50)
+        pos, _ = _isolated_feature_point(feature, 5)
+        mouse_move(qtbot, feature.canvas, pos)
+        assert trace._hovered_channels == channels(5)
+        emit('spike_hovered', feature, spike_id=None)
+        assert trace._hovered_channels == channels(5)
+        leave(feature)
+        assert trace._hovered_channels is None
+
+        # A cluster in the Cluster Scatter View, whether or not it is selected.
+        QApplication.sendEvent(scatter.canvas, QEvent(QEvent.Enter))
+        assert trace._hovered_channels is None
+        scatter._set_view_hovered(True, 7)
+        assert trace._hovered_channels == channels(7)
+        leave(scatter)
+        assert trace._hovered_channels is None
+
+        # Views of another GUI do not change it, and closing the hovered view zooms back out.
+        emit('view_hovered', object(), hovered=True)
+        assert trace._hovered_channels is None
+        mouse_move(qtbot, waveform.canvas, center)
+        assert trace._hovered_channels == channels(2, 5)
+        waveform.dock.close()
+        qtbot.wait(10)
+        assert trace._hovered_channels is None
+
+        # Closed, the trace view no longer listens.
+        trace.dock.close()
+        qtbot.wait(10)
+        emit('view_hovered', feature, hovered=True)
+        assert trace._hovered_channels is None
+    finally:
+        gui.close()
+        controller.close()
+
+
+def test_cluster_scatter_view_sends_the_hovered_cluster(qtbot, tempdir):
+    controller = _mock_controller(tempdir, MyControllerFull)
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        scatter = gui.list_views(ClusterScatterView)[0]
+        targets = {(10, 10): (7, 'cluster 7', None)}
+        scatter._hover_target = targets.get
+        scatter.show_waveform_on_hover = False
+        received = []
+
+        @connect(event='view_hovered', sender=scatter)
+        def on_view_hovered(sender, hovered=False, cluster_id=None):
+            received.append((hovered, cluster_id))
+
+        try:
+            # Beside a marker, the last cluster stays hovered until the mouse leaves.
+            for pos in ((5, 5), (10, 10), (12, 12)):
+                scatter.on_mouse_move(Bunch(pos=pos, button=None))
+            assert received == [(True, 7)]
+            QApplication.sendEvent(scatter.canvas, QEvent(QEvent.Leave))
+            assert received == [(True, 7), (False, None)]
+        finally:
+            unconnect(on_view_hovered)
     finally:
         gui.close()
         controller.close()

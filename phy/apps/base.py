@@ -2006,6 +2006,35 @@ class TraceMixin:
         view.hovered_waveform_duration = 1e-3 * self.waveform_duration
         view.hover_linked = True
 
+        # The view under the mouse cursor, among those that emit `view_hovered`.
+        hovered_view = None
+
+        def _zoom_to_clusters(cluster_ids):
+            """Zoom to the channels of the clusters hovered in another view, if enabled."""
+            if view.zoom_to_hovered_channels and len(cluster_ids):
+                view.set_hovered_channels([self.get_best_channel(c) for c in cluster_ids])
+
+        @connect(event='view_hovered')
+        def on_view_hovered(sender, hovered=False, cluster_id=None):
+            """Zoom to the channels of the selected clusters, or of the cluster under the mouse
+            cursor, while the mouse is over the Waveform, Feature or Cluster Scatter View."""
+            nonlocal hovered_view
+            gui = getattr(view, 'gui', None)
+            if gui is None or getattr(sender, 'gui', None) is not gui:
+                return
+            if hovered:
+                hovered_view = sender
+                _zoom_to_clusters(self.supervisor.selected if cluster_id is None else [cluster_id])
+            elif sender is hovered_view:
+                hovered_view = None
+                view.set_hovered_channels(None)
+
+        @connect(sender=self.supervisor)
+        def on_select(sender, cluster_ids, **kwargs):
+            # The selection can change under a mouse that does not move.
+            if hovered_view is not None:
+                _zoom_to_clusters(cluster_ids)
+
         @connect(event='spike_hovered')
         def on_spike_hovered(sender, spike_id=None):
             """Emphasize the spike under the mouse cursor in another view of this GUI, such as
@@ -2026,6 +2055,9 @@ class TraceMixin:
                 channel_ids=channel_ids,
                 cluster_id=cluster_id,
             )
+            # Among several selected clusters, zoom to the one of the spike.
+            if sender is hovered_view:
+                _zoom_to_clusters([cluster_id])
 
         @connect(sender=view)
         def on_select_spike(sender, channel_id=None, spike_id=None, cluster_id=None):
@@ -2044,6 +2076,8 @@ class TraceMixin:
 
         @connect(sender=view)
         def on_close_view(view_, gui):
+            unconnect(on_view_hovered)
+            unconnect(on_select)
             unconnect(on_spike_hovered)
             unconnect(on_select_spike)
             unconnect(on_time_range_selected)

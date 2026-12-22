@@ -32,7 +32,7 @@ from phy.plot.visuals import (  # noqa
 )
 from phy.utils.color import selected_cluster_color
 
-from ._hover import _HoverEventFilter
+from ._hover import HoverViewMixin, _HoverEventFilter
 from .base import ManualClusteringView, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -399,7 +399,7 @@ def _stack_label(rect, placed, gap=0.0):
         y0 = placed[hit, 3].min()
 
 
-class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
+class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     """This view shows the waveforms of the selected clusters, on relevant channels,
     following the probe geometry.
 

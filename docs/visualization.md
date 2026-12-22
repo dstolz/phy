@@ -675,6 +675,20 @@ the mouse has rested on it for a moment. **Toggle go to hovered spike** in the
 Trace View's menu turns this off, so that only spikes inside the interval are
 emphasized; the choice is remembered across sessions.
 
+Check **Toggle zoom to hovered channels** in the Trace View's menu to zoom
+vertically to the local channels while the mouse is over the Waveform View or
+the Feature View. The Trace View then shows the whole shank of the selected
+clusters, or of the cluster of the spike under the mouse cursor. In the Cluster
+Scatter View, it shows the shank of the cluster under the mouse cursor. A shank
+of fewer than 12 channels, such as a single site, is shown with its nearest
+channels in the current channel order, 12 in all; so is a cluster's best channel
+when the recording has a single shank or no shank information. Clusters on
+different shanks are shown together, with the channels between them. With an
+order that mixes the shanks, such as **Order channels by depth**, the channels
+of the other shanks in between are shown too. The time axis does not change, and
+the previous vertical zoom comes back half a second after the mouse leaves. The
+option is off by default, and the choice is remembered across sessions.
+
 #### Keyboard shortcuts
 
 ```text

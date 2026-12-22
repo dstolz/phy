@@ -14,7 +14,7 @@ from phy.plot.transform import NDC, range_transform
 from phy.plot.visuals import ScatterVisual, TextVisual
 from phy.utils.color import _add_selected_clusters_colors
 
-from ._hover import HoverWaveformMixin
+from ._hover import HoverViewMixin, HoverWaveformMixin
 from .base import BaseColorView, BaseGlobalView, ManualClusteringView, MarkerSizeMixin
 
 logger = logging.getLogger(__name__)
@@ -26,7 +26,12 @@ logger = logging.getLogger(__name__)
 
 
 class ClusterScatterView(
-    HoverWaveformMixin, MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusteringView
+    HoverViewMixin,
+    HoverWaveformMixin,
+    MarkerSizeMixin,
+    BaseColorView,
+    BaseGlobalView,
+    ManualClusteringView,
 ):
     """This view shows all clusters in a customizable scatter plot.
 
@@ -65,6 +70,8 @@ class ClusterScatterView(
 
     # A cluster's template is cheap to load, so its popup is on until the user turns it off.
     show_waveform_on_hover = True
+    # The view shows every cluster: only the one under the mouse cursor is sent to the GUI.
+    _hover_selected_clusters = False
 
     default_shortcuts = {
         'change_marker_size': 'alt+wheel',
@@ -413,8 +420,12 @@ class ClusterScatterView(
         return cluster_id, f'cluster {cluster_id}', color
 
     def on_mouse_move(self, e):
-        """Show the waveform of the hovered cluster, if enabled."""
+        """Show the waveform of the hovered cluster, if enabled, and tell the GUI about it."""
         self._update_hover(e)
+        target = self._hover_target(e.pos) if e.get('button', None) is None else None
+        # Between two markers, the last cluster stays the hovered one.
+        if target is not None and not self._closed:
+            self._set_view_hovered(True, target[0])
 
     def on_mouse_click(self, e):
         """Select a cluster by clicking on its template waveform."""
