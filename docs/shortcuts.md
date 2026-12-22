@@ -204,6 +204,10 @@ Keyboard shortcuts
 SimilarityMatrixView
 --------------------
 
+Keyboard shortcuts
+- next_similarity_metric                   x
+- previous_similarity_metric               shift+x
+
 TemplateView
 ------------
 

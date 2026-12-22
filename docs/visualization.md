@@ -895,9 +895,14 @@ of colored cells with their values. When the selected clusters are on several sh
 the best channel of each cluster, there is one matrix per shank, and clusters of different shanks
 are not compared.
 
-The metric is the one chosen in [**Select > Similarity metric**](similarity.md). The cell of a row
-and a column is the similarity of the cluster of the column to the cluster of the row. The built-in
-metrics compare every pair. A metric added by a plugin leaves a cell empty when it does not list
+The metric is the one chosen in [**Select > Similarity metric**](similarity.md). Press `X` or
+`Shift+X`, or use the arrow buttons in the title bar of the view, to step through the other
+metrics. The title bar shows the name of the metric, or the value of the cell under the mouse with
+its metric. This changes the matrix only: the similarity view keeps its ranking and its selected
+clusters. Choosing a metric in the **Select** menu applies it to the matrix again.
+
+The cell of a row and a column is the similarity of the cluster of the column to the cluster of
+the row. The built-in metrics compare every pair. A metric added by a plugin leaves a cell empty when it does not list
 the pair. All matrices share one color scale, from 0 (dark purple) to 1 (yellow); negative values
 are drawn as 0. The view shows at most 50 clusters.
 
@@ -912,6 +917,18 @@ Probe views draw the other selected clusters in dark gray.
 
 Click a cell to select its two clusters. Clicking a label or the diagonal
 does nothing.
+
+```text
+Keyboard shortcuts for SimilarityMatrixView
+
+--------------------
+
+Keyboard shortcuts
+- next_similarity_metric                   x
+- previous_similarity_metric               shift+x
+
+
+```
 
 ### Cluster statistics view
 

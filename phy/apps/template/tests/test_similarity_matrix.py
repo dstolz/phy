@@ -3,7 +3,7 @@
 import unittest
 
 import numpy as np
-from phylib.utils import Bunch
+from phylib.utils import Bunch, connect, unconnect
 
 from phy.apps.tests.test_base import MinimalControllerTests
 from phy.cluster.views import SimilarityMatrixView, WaveformView
@@ -102,6 +102,112 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
         self.qtbot.wait(100)
         assert not waveform._highlighted_cluster_ids
         assert not table._highlighted_ids
+
+    def test_step_similarity_metric(self):
+        controller, supervisor = self.controller, self.supervisor
+        view = self.gui.create_and_add_view(SimilarityMatrixView.__name__)
+        names = list(controller.similarity_functions)
+        assert len(names) > 2
+        assert controller.similarity == names[0]
+
+        # Select clusters in both tables.
+        supervisor.select([int(self.cluster_ids[0])])
+        supervisor.block()
+        self.similarity_view.select(self.similarity_view.get_ids()[:2])
+        supervisor.block()
+        self.qtbot.wait(100)
+        selected = list(self.selected)
+        assert len(selected) == 3
+        assert view.similarity_name == names[0]
+        assert f'(1/{len(names)})' in view.status
+
+        def check(name):
+            assert view.similarity_name == name
+            for matrix in view.matrices:
+                expected = controller.get_pairwise_similarities(matrix.cluster_ids, name=name)
+                assert expected.name == name
+                np.testing.assert_array_equal(matrix.values, expected.values)
+            # The ranking and the selection of the similarity view do not change.
+            supervisor.block()
+            assert controller.similarity == names[0]
+            assert self.selected == selected
+
+        # Stepping forward and backward wraps around.
+        for name in names[1:] + names[:1]:
+            view.actions.get('next_similarity_metric').trigger()
+            check(name)
+        view.actions.get('previous_similarity_metric').trigger()
+        check(names[-1])
+
+        # So do the title bar buttons.
+        self.qtbot.mouseClick(view.dock.get_widget('next_similarity_metric'), Qt.LeftButton)
+        check(names[0])
+        self.qtbot.mouseClick(view.dock.get_widget('previous_similarity_metric'), Qt.LeftButton)
+        check(names[-1])
+
+        # A new selection keeps the metric of the view.
+        supervisor.select(selected[:2])
+        supervisor.block()
+        self.qtbot.wait(100)
+        assert view.similarity_name == names[-1]
+
+        # Choosing the metric of the similarity view applies to this view again.
+        controller.set_similarity(names[1])
+        supervisor.block()
+        assert view.similarity_name == names[1]
+        view.next_similarity_metric()
+        assert view.similarity_name == names[2]
+        controller.set_similarity(names[0])
+        supervisor.block()
+
+    def test_step_similarity_metric_hover(self):
+        # The second metric makes another pair of clusters similar.
+        pairs = {'first': {(10, 12)}, 'second': {(10, 11)}}
+
+        def similarities(cluster_ids, name='first'):
+            values = [
+                [float((a, b) in pairs[name] or (b, a) in pairs[name]) for b in cluster_ids]
+                for a in cluster_ids
+            ]
+            return Bunch(name=name, values=np.reshape(values, (len(cluster_ids),) * 2))
+
+        view = SimilarityMatrixView(similarities=similarities, similarity_names=lambda: pairs)
+        highlighted = []
+
+        @connect(sender=view)
+        def on_highlight_clusters(sender, cluster_ids=()):
+            highlighted.append(cluster_ids)
+
+        # Stepping before any selection chooses the metric of the next selection.
+        view.next_similarity_metric()
+        view.on_select(cluster_ids=[10, 11, 12])
+        assert view.similarity_name == 'second'
+        view.next_similarity_metric()
+
+        # The hovered cell stays hovered, and shows its value for each metric.
+        view._set_hover((0, 0, 1))
+        assert view.status == '10 vs 11: 0.000 (first)'
+        view.next_similarity_metric()
+        assert view.status == '10 vs 11: 1.000 (second)'
+        assert highlighted == [[10, 11]]
+
+        # When sorting puts other clusters in the cell, these are highlighted.
+        view.toggle_sort_by_similarity(True)
+        view._set_hover((0, 0, 1))
+        before = view.hovered_cluster_ids
+        view.next_similarity_metric()
+        assert view.hovered_cluster_ids != before
+        assert highlighted[-1] == view.hovered_cluster_ids
+
+        # A hidden view with a pending selection only records the metric.
+        view._pending_selection = ([10, 11], {})
+        matrices = view.matrices
+        view.next_similarity_metric()
+        assert view.similarity_name == 'second'
+        assert view.matrices is matrices
+
+        unconnect(on_highlight_clusters)
+        view.close()
 
     def test_sort_by_similarity(self):
         # Two pairs of similar clusters, interleaved in the selection.

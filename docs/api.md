@@ -10510,16 +10510,24 @@ that of the row first, and the GUI selects them.
 The rows and columns of each matrix follow the selection order, or, with
 `sort_by_similarity`, an order that puts similar clusters next to each other.
 
+The view uses the similarity function of the similarity view until
+`next_similarity_metric()` or `previous_similarity_metric()` steps to another one, for this
+view only. Choosing the function of the similarity view makes the view follow it again.
+
 **Constructor**
 
 
 * `similarities : function`
     Maps a list of cluster ids to a `Bunch(values, name)`, `values` being an array of shape
     `(n_clusters, n_clusters)` with NaN where there is no value, and `name` the name of the
-    similarity function.
+    similarity function. To step through the metrics, it must also accept the name of a
+    similarity function as a keyword argument `name`.
 
 * `cluster_shank : function (optional)`
     Maps a cluster id to the sortable key of its shank, `(probe, shank)` or `(shank,)`.
+
+* `similarity_names : function (optional)`
+    Returns the names of the similarity functions to step through.
 
 ---
 
@@ -10570,6 +10578,15 @@ To override.
 
 ---
 
+#### SimilarityMatrixView.next_similarity_metric
+
+
+**`SimilarityMatrixView.next_similarity_metric(self)`**
+
+Show the next similarity metric in this view, without changing the similarity view.
+
+---
+
 #### SimilarityMatrixView.on_cluster
 
 
@@ -10609,6 +10626,16 @@ Callback function when clusters are selected. May be overridden.
 **`SimilarityMatrixView.plot(self, **kwargs)`**
 
 Recompute the matrices of the selected clusters.
+
+---
+
+#### SimilarityMatrixView.previous_similarity_metric
+
+
+**`SimilarityMatrixView.previous_similarity_metric(self)`**
+
+Show the previous similarity metric in this view, without changing the similarity
+view.
 
 ---
 
@@ -14591,9 +14618,9 @@ Return the mean firing rate of a cluster.
 #### BaseController.get_pairwise_similarities
 
 
-**`BaseController.get_pairwise_similarities(self, cluster_ids)`**
+**`BaseController.get_pairwise_similarities(self, cluster_ids, name=None)`**
 
-Return the similarities between some clusters, with the current similarity function.
+Return the similarities between some clusters, with a similarity function.
 
 The built-in similarity functions compare every pair, however far apart. Another
 similarity function gives a pair a value only if it lists the second cluster among the
@@ -14602,6 +14629,9 @@ clusters similar to the first one.
 **Parameters**
 
 * `cluster_ids : list`
+
+* `name : str (optional)`
+    A key of `similarity_functions`. By default, the current similarity function.
 
 **Returns**
 
@@ -15375,9 +15405,9 @@ Return the average of the spike template amplitudes.
 #### TemplateController.get_pairwise_similarities
 
 
-**`TemplateController.get_pairwise_similarities(self, cluster_ids)`**
+**`TemplateController.get_pairwise_similarities(self, cluster_ids, name=None)`**
 
-Return the similarities between some clusters, with the current similarity function.
+Return the similarities between some clusters, with a similarity function.
 
 The built-in similarity functions compare every pair, however far apart. Another
 similarity function gives a pair a value only if it lists the second cluster among the
@@ -15386,6 +15416,9 @@ clusters similar to the first one.
 **Parameters**
 
 * `cluster_ids : list`
+
+* `name : str (optional)`
+    A key of `similarity_functions`. By default, the current similarity function.
 
 **Returns**
 
@@ -16215,9 +16248,9 @@ Return the average of the spike raw amplitudes.
 #### KwikController.get_pairwise_similarities
 
 
-**`KwikController.get_pairwise_similarities(self, cluster_ids)`**
+**`KwikController.get_pairwise_similarities(self, cluster_ids, name=None)`**
 
-Return the similarities between some clusters, with the current similarity function.
+Return the similarities between some clusters, with a similarity function.
 
 The built-in similarity functions compare every pair, however far apart. Another
 similarity function gives a pair a value only if it lists the second cluster among the
@@ -16226,6 +16259,9 @@ clusters similar to the first one.
 **Parameters**
 
 * `cluster_ids : list`
+
+* `name : str (optional)`
+    A key of `similarity_functions`. By default, the current similarity function.
 
 **Returns**
 

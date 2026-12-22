@@ -25,6 +25,8 @@ behavior they verify rather than listed separately.
   outlines the two clusters in the cluster and similarity tables and dims the other clusters in the
   Waveform, Feature, Amplitude and Probe views. Clicking a cell selects its two clusters.
   **Toggle sort by similarity** in the view menu puts similar clusters next to each other.
+  `X` and `Shift+X`, or the arrow buttons in the title bar of the view, step through the similarity
+  metrics in the matrix without changing the Similarity View's ranking or selection.
 - The Waveform View writes the number of each cluster in its color above its waveforms, at the top
   of every column of channels, and, when the recording has several shanks, the label of each
   displayed shank above its waveforms. `Ctrl+L` toggles them together with the channel labels.

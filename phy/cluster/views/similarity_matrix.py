@@ -148,15 +148,22 @@ class SimilarityMatrixView(ManualClusteringView):
     The rows and columns of each matrix follow the selection order, or, with
     `sort_by_similarity`, an order that puts similar clusters next to each other.
 
+    The view uses the similarity function of the similarity view until
+    `next_similarity_metric()` or `previous_similarity_metric()` steps to another one, for this
+    view only. Choosing the function of the similarity view makes the view follow it again.
+
     Constructor
     -----------
 
     similarities : function
         Maps a list of cluster ids to a `Bunch(values, name)`, `values` being an array of shape
         `(n_clusters, n_clusters)` with NaN where there is no value, and `name` the name of the
-        similarity function.
+        similarity function. To step through the metrics, it must also accept the name of a
+        similarity function as a keyword argument `name`.
     cluster_shank : function (optional)
         Maps a cluster id to the sortable key of its shank, `(probe, shank)` or `(shank,)`.
+    similarity_names : function (optional)
+        Returns the names of the similarity functions to step through.
 
     """
 
@@ -175,11 +182,19 @@ class SimilarityMatrixView(ManualClusteringView):
 
     sort_by_similarity = False
 
-    def __init__(self, similarities=None, cluster_shank=None, **kwargs):
+    default_shortcuts = {
+        'next_similarity_metric': 'x',
+        'previous_similarity_metric': 'shift+x',
+    }
+
+    def __init__(self, similarities=None, cluster_shank=None, similarity_names=None, **kwargs):
         super().__init__(**kwargs)
         self.state_attrs += ('sort_by_similarity',)
         self.similarities = similarities
         self.cluster_shank = cluster_shank
+        self.similarity_names = similarity_names
+        # Similarity function chosen in this view, or None to use that of the similarity view.
+        self._metric = None
         self.matrices = []
         self.similarity_name = ''
         self._n_selected = 0
@@ -203,6 +218,11 @@ class SimilarityMatrixView(ManualClusteringView):
             out.append((title, [i for i, k in enumerate(keys) if k == key]))
         return out
 
+    def _get_similarities(self, cluster_ids):
+        if self._metric is None:
+            return self.similarities(cluster_ids)
+        return self.similarities(cluster_ids, name=self._metric)
+
     def _compute(self, cluster_ids):
         cluster_ids = [int(c) for c in cluster_ids]
         self._n_selected = len(cluster_ids)
@@ -215,7 +235,7 @@ class SimilarityMatrixView(ManualClusteringView):
         finite = []
         for title, indices in self._group_by_shank(cluster_ids):
             ids = [cluster_ids[i] for i in indices]
-            b = self.similarities(ids)
+            b = self._get_similarities(ids)
             values = np.array(b.values, dtype=np.float64)
             assert values.shape == (len(ids), len(ids))
             self.similarity_name = b.name
@@ -245,6 +265,41 @@ class SimilarityMatrixView(ManualClusteringView):
     def plot(self, **kwargs):
         """Recompute the matrices of the selected clusters."""
         self.on_select(cluster_ids=list(self.cluster_ids or ()))
+
+    # Similarity metric
+    # -------------------------------------------------------------------------
+
+    def _metric_names(self):
+        return list(self.similarity_names()) if self.similarity_names is not None else []
+
+    def _step_similarity_metric(self, step):
+        names = self._metric_names()
+        if not names:
+            return
+        current = self._get_similarities([]).name
+        index = (names.index(current) + step) % len(names) if current in names else 0
+        self._metric = self.similarity_name = names[index]
+        logger.debug('Switch to similarity metric: %s.', self._metric)
+        # A hidden view computes its matrices when it is shown.
+        if not self._pending_selection:
+            previous = self.hovered_cluster_ids
+            self._compute(self.cluster_ids or ())
+            self.canvas.update()
+            # The mouse is still over the same cell, but sorting by another similarity may have
+            # put other clusters there.
+            cluster_ids = self.hovered_cluster_ids
+            if cluster_ids != previous:
+                emit('highlight_clusters', self, cluster_ids=cluster_ids)
+        self.update_status()
+
+    def next_similarity_metric(self):
+        """Show the next similarity metric in this view, without changing the similarity view."""
+        self._step_similarity_metric(+1)
+
+    def previous_similarity_metric(self):
+        """Show the previous similarity metric in this view, without changing the similarity
+        view."""
+        self._step_similarity_metric(-1)
 
     # Layout and drawing
     # -------------------------------------------------------------------------
@@ -407,14 +462,17 @@ class SimilarityMatrixView(ManualClusteringView):
 
     @property
     def status(self):
+        name = self.similarity_name.replace('_', ' ')
         if self._hover is not None and min(self._hover[1:]) >= 0:
             k, row, col = self._hover
             matrix = self.matrices[k]
             a, b = matrix.cluster_ids[row], matrix.cluster_ids[col]
             value = matrix.values[row, col]
             text = 'no value' if not np.isfinite(value) else f'{value:.3f}'
-            return f'{a} vs {b}: {text}' if row != col else f'cluster {a}'
-        name = self.similarity_name.replace('_', ' ')
+            return f'{a} vs {b}: {text} ({name})' if row != col else f'cluster {a}'
+        names = self._metric_names()
+        if len(names) > 1 and self.similarity_name in names:
+            name += f' ({names.index(self.similarity_name) + 1}/{len(names)})'
         if self._n_selected > self.max_matrix_clusters:
             name += f' (first {self.max_matrix_clusters} of {self._n_selected} clusters)'
         return name
@@ -436,8 +494,25 @@ class SimilarityMatrixView(ManualClusteringView):
             show_shortcut=False,
         )
 
+        if self.similarity_names is not None:
+            self.actions.add(self.next_similarity_metric, set_busy=True)
+            self.actions.add(self.previous_similarity_metric, set_busy=True)
+            # The title bar places its buttons from right to left.
+            for name, icon in (
+                ('next_similarity_metric', 'f054'),
+                ('previous_similarity_metric', 'f053'),
+            ):
+                action = self.actions.get(name)
+                button = self.dock.add_button(
+                    callback=lambda checked, action=action: action.trigger(), name=name, icon=icon
+                )
+                shortcut = self.shortcuts.get(name)
+                label = name.replace('_', ' ').capitalize()
+                button.setToolTip(f'{label} ({shortcut})' if shortcut else label)
+
         @connect(event='similarity_changed')
         def on_similarity_changed(sender):
+            self._metric = None
             if self.cluster_ids and not self._closed:
                 self.plot()
 

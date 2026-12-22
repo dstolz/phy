@@ -2828,8 +2828,8 @@ class BaseController:
         similarity function computes, for any pair of clusters, or None."""
         return None
 
-    def get_pairwise_similarities(self, cluster_ids):
-        """Return the similarities between some clusters, with the current similarity function.
+    def get_pairwise_similarities(self, cluster_ids, name=None):
+        """Return the similarities between some clusters, with a similarity function.
 
         The built-in similarity functions compare every pair, however far apart. Another
         similarity function gives a pair a value only if it lists the second cluster among the
@@ -2838,6 +2838,8 @@ class BaseController:
         Parameters
         ----------
         cluster_ids : list
+        name : str (optional)
+            A key of `similarity_functions`. By default, the current similarity function.
 
         Returns
         -------
@@ -2847,7 +2849,8 @@ class BaseController:
             cluster of the row. NaN on the diagonal and for pairs without a value.
 
         """
-        function = self.similarity_functions[self.similarity]
+        name = name or self.similarity
+        function = self.similarity_functions[name]
         pair_similarity = self._get_pair_similarity_function(function)
         values = np.full((len(cluster_ids), len(cluster_ids)), np.nan)
         for i, cluster_id in enumerate(cluster_ids):
@@ -2862,7 +2865,7 @@ class BaseController:
                     value = pair_similarity(cluster_id, other)
                 if value is not None:
                     values[i, j] = value
-        return Bunch(name=self.similarity, values=values)
+        return Bunch(name=name, values=values)
 
     def _get_cluster_shank(self, cluster_id):
         """Return `(probe, shank)`, or `(shank,)`, of the best channel of a cluster."""
@@ -2879,7 +2882,9 @@ class BaseController:
         if getattr(self.model, 'channel_shanks', None) is not None:
             cluster_shank = self._get_cluster_shank
         view = SimilarityMatrixView(
-            similarities=self.get_pairwise_similarities, cluster_shank=cluster_shank
+            similarities=self.get_pairwise_similarities,
+            cluster_shank=cluster_shank,
+            similarity_names=lambda: list(self.similarity_functions),
         )
 
         def highlight_rows(cluster_ids):
