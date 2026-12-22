@@ -665,7 +665,7 @@ _NAVIGATION_TOOLBAR = (
             'unselect_similar',
         ),
     ),
-    (None, ('select_all_good',)),
+    (None, ('select_all', 'select_all_good')),
     (None, ('cycle_group_filter',)),
 )
 _CURATION_TOOLBAR = (
@@ -728,6 +728,7 @@ class ActionCreator:
             'meta+shift+space' if sys.platform == 'darwin' else 'ctrl+shift+space'
         ),
         'unselect_similar': 'backspace',
+        'select_all': 'ctrl+a',
         'select_all_good': 'shift+g',
         'cycle_group_filter': 'f',
         'toggle_merge_mode': 'v',
@@ -917,6 +918,7 @@ class ActionCreator:
             docstring='Select the first N eligible clusters shown in the similarity view.',
         )
         self.add(w, 'unselect_similar', icon='f00d', tooltip='Deselect the similar clusters')
+        self.add(w, 'select_all', icon='f14a', tooltip='Select every cluster shown')
         self.add(w, 'select_all_good', icon='f560', tooltip='Select every good cluster')
         self.add(w, 'toggle_merge_mode', icon='f542', tooltip='Enter or leave Merge mode')
         self.add(
@@ -2197,6 +2199,7 @@ class Supervisor:
             'accept_suggestions_above',
             'reject_low_amplitude',
             'select',
+            'select_all',
             'select_all_good',
             'sort',
             'filter',
@@ -2332,6 +2335,33 @@ class Supervisor:
         # cluster_ids = self._keep_existing_clusters(cluster_ids)
         # Update the cluster view selection.
         self.cluster_view.select(cluster_ids, callback=callback)
+
+    def select_all(self, callback=None):
+        """Select every cluster that the cluster view shows, in table order.
+
+        Clusters hidden by the cluster view filter are left out. When the cluster view shows
+        no cluster, the selection is left unchanged.
+
+        """
+        if self._reject_cluster_action_in_merge_mode('select_all'):
+            return
+        shown = self.cluster_view.get_ids()
+        n_hidden = len(self.clustering.cluster_ids) - len(shown)
+        if shown:
+            message = f'Selected {len(shown)} cluster{"s" if len(shown) > 1 else ""}.'
+        else:
+            message = 'No cluster to select.'
+        if n_hidden:
+            message += f' Not selected, hidden by the Cluster View filter: {n_hidden}.'
+        logger.info(message)
+        if self.gui is not None:
+            self.gui.status_message = message
+        if not shown:
+            # Leave the selection as it is, but complete the task for the TaskLogger.
+            if callback:
+                callback(None)
+            return
+        self.cluster_view.select(shown, callback=callback)
 
     def select_all_good(self, callback=None):
         """Select every cluster labeled good that the cluster view shows, in table order.

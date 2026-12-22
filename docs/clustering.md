@@ -172,6 +172,10 @@ across sessions. When no primary reference remains, Similarity View and batch se
 
 Wizard navigation skips clusters labeled `noise` or `mua` by default. To include them when moving through either table or when selecting N similar clusters, uncheck **Select > Skip Noise and MUA**. This preference is remembered across sessions. Direct selection with the mouse, a cluster ID, or a snippet can always select these clusters. Code that creates a `Supervisor` can choose the initial behavior with `skip_masked_clusters=False`; saved GUI state takes precedence when present.
 
+Press `Ctrl+A` (**Select > Select all**, `Cmd+A` on macOS) to select every cluster that Cluster View
+shows, in table order. Clusters hidden by a Cluster View filter stay unselected, and the status bar
+says how many there are. Selecting many clusters at once can make the other views slow to update.
+
 Press `Shift+G` (**Select > Select all good**) to select every cluster labeled `good` that Cluster
 View shows, in table order, for example to look at all accepted units together in the Raster or
 Template View. The first of them is the blue reference of Similarity View. Labels changed in this

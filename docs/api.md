@@ -11246,6 +11246,18 @@ Select a list of clusters.
 
 ---
 
+#### Supervisor.select_all
+
+
+**`Supervisor.select_all(self, callback=None)`**
+
+Select every cluster that the cluster view shows, in table order.
+
+Clusters hidden by the cluster view filter are left out. When the cluster view shows
+no cluster, the selection is left unchanged.
+
+---
+
 #### Supervisor.select_all_good
 
 

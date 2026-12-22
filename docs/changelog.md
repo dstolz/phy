@@ -289,6 +289,9 @@ behavior they verify rather than listed separately.
   its own: it returns `(cluster_id, score, values)` for each candidate, and the
   plugin names the columns in `controller.similarity_columns`. Functions that
   return `(cluster_id, score)` pairs work as before.
+- Select every cluster that Cluster View shows with `Ctrl+A` (**Select > Select all**, and a
+  button in the main toolbar), in table order. Clusters hidden by the Cluster View filter are
+  left out, and the status bar reports how many.
 - Select every cluster labeled `good` that Cluster View shows with `Shift+G`
   (**Select > Select all good**), in table order. Good clusters hidden by the
   Cluster View filter are left out, and the status bar reports how many.

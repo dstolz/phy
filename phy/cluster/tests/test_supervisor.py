@@ -2037,6 +2037,51 @@ def test_select_first_similar_settles_pending_mutations_in_merge_mode(qtbot, sup
     assert set(supervisor.selected_merge).isdisjoint(supervisor.selected_similar)
 
 
+def test_supervisor_select_all(qtbot, supervisor, gui):
+    _select(supervisor, [30], [20])
+    gui.show()
+    qtbot.waitExposed(gui)
+
+    # The tables have their own Ctrl+A: the shortcut must win with the focus on either.
+    for view in (supervisor.cluster_view, supervisor.similarity_view):
+        _select(supervisor, [30], [20])
+        view.table_view.setFocus()
+        qtbot.keyClick(view.table_view, Qt.Key_A, Qt.ControlModifier)
+        supervisor.block()
+        assert supervisor.selected_clusters == [30, 20, 11, 10, 2, 1, 0]
+        assert supervisor.selected_similar == []
+        assert gui.status_message == 'Selected 7 clusters.'
+
+
+def test_supervisor_select_all_respects_filter(qtbot, supervisor, gui):
+    _select(supervisor, [30])
+    supervisor.filter('id > 5')
+    supervisor.select_actions.select_all()
+    supervisor.block()
+    assert supervisor.selected_clusters == [30, 20, 11, 10]
+    assert gui.status_message == (
+        'Selected 4 clusters. Not selected, hidden by the Cluster View filter: 3.'
+    )
+
+    # With no cluster shown, the selection stays and the action queue is not left waiting.
+    supervisor.filter('id > 100')
+    supervisor.select_actions.select_all()
+    supervisor.block()
+    assert supervisor.task_logger.has_finished()
+    assert gui.status_message.startswith('No cluster to select.')
+
+
+def test_supervisor_select_all_is_unavailable_in_merge_mode(qtbot, supervisor):
+    _select(supervisor, [30], [20])
+    supervisor.toggle_merge_mode()
+    state = supervisor.selection.state
+    assert not supervisor.select_actions.get('select_all').isEnabled()
+    supervisor.select_actions.select_all()
+    supervisor.select_all()
+    supervisor.block()
+    assert supervisor.selection.state is state
+
+
 def test_supervisor_select_all_good(qtbot, supervisor, gui):
     # Good clusters are 1 and 11; the Cluster View is sorted by decreasing id.
     _select(supervisor, [30], [20])
@@ -2427,6 +2472,7 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
         'Select first similar',
         'Unselect similar',
         '|',
+        'Select all',
         'Select all good',
         '|',
         'All units',

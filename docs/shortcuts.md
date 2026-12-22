@@ -43,6 +43,7 @@ Keyboard shortcuts
 - reject_merge_proposition                 alt+backspace
 - reset_merge_proposition                  alt+shift+backspace
 - reset_wizard                             ctrl+alt+space
+- select_all                               ctrl+a
 - select_all_good                          shift+g
 - select_first_similar                     ctrl+space
 - select_previous_similar                  ctrl+shift+space
