@@ -877,6 +877,32 @@ Snippets
 ```
 
 
+### Similarity matrix view
+
+Add this view with **View > Add view > SimilarityMatrixView**. It shows the similarity between
+every pair of selected clusters, from both the cluster view and the similarity view, as a matrix
+of colored cells with their values. When the selected clusters are on several shanks, taken from
+the best channel of each cluster, there is one matrix per shank, and clusters of different shanks
+are not compared.
+
+The metric is the one chosen in [**Select > Similarity metric**](similarity.md). The cell of a row
+and a column is the similarity of the cluster of the column to the cluster of the row. The built-in
+metrics compare every pair. A metric added by a plugin leaves a cell empty when it does not list
+the pair. All matrices share one color scale, from 0 (dark purple) to 1 (yellow); negative values
+are drawn as 0. The view shows at most 50 clusters.
+
+Rows and columns follow the selection order, the order in which the other views draw the
+clusters. **Toggle sort by similarity** in the view menu reorders each matrix to put similar
+clusters next to each other, using the leaf order of an average linkage clustering of the
+similarities. The choice is remembered.
+
+Move the mouse over a cell, or over the label of a row or column, to highlight its clusters. Their
+rows are outlined in the cluster and similarity views, and the Waveform, Feature, Amplitude and
+Probe views draw the other selected clusters in dark gray.
+
+Click a cell to select its two clusters. Clicking a label or the diagonal
+does nothing.
+
 ### Cluster statistics view
 
 This generic view shows histogram related to the selected clusters. Built-in statistics views include:

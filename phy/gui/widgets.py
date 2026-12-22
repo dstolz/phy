@@ -48,6 +48,7 @@ from .qt import (
     QObject,
     QPainter,
     QPalette,
+    QPen,
     QPlainTextEdit,
     QPoint,
     QSize,
@@ -583,6 +584,15 @@ class _TableItemDelegate(QStyledItemDelegate):
         opt.palette = palette
         super().paint(painter, opt, index)
 
+        # Rows highlighted from a view, such as the Similarity Matrix View.
+        if row_id in self._table._highlighted_ids:
+            rect = option.rect.adjusted(0, 1, 0, -1)
+            painter.save()
+            painter.setPen(QPen(QColor('#ffffff'), 2))
+            painter.drawLine(rect.topLeft(), rect.topRight())
+            painter.drawLine(rect.bottomLeft(), rect.bottomRight())
+            painter.restore()
+
 
 class _TableFilterFocusWatcher(QObject):
     """Release the active table filter when the user clicks elsewhere."""
@@ -807,6 +817,7 @@ class Table(QWidget):
         # (row id, view row) of the last selected row when the table last kept it in view.
         self._revealed_selection = None
         self._hovered_row_id = None
+        self._highlighted_ids = frozenset()
         self._selected_index_offset = 0
         self._selected_index_by_id = None
         self._selection_revision = 0
@@ -1730,6 +1741,11 @@ class Table(QWidget):
         self._selection_revision += 1
         self._refresh_selection()
         return self._selected_payload()
+
+    def set_highlighted_ids(self, ids=()):
+        """Outline some rows, without selecting them."""
+        self._highlighted_ids = frozenset(ids)
+        self.table_view.viewport().update()
 
     def scroll_to(self, id, *, center=False):
         index = self._proxy_index_for_id(id)

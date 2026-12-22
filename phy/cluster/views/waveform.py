@@ -741,7 +741,10 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             else self._highlighted_spike_color
         )
         for bunch, mask in zip(self._displayed_bunchs, masks):
-            color = bunch.base_color
+            cluster_id = None
+            if self._highlighted_cluster_ids and bunch.index < len(self.cluster_ids or ()):
+                cluster_id = self.cluster_ids[bunch.index]
+            color = self._highlight_color(cluster_id, bunch.base_color)
             if mask is not None and mask.any():
                 colors = np.tile(color, (len(mask), 1))
                 colors[mask] = preview_color
@@ -755,12 +758,17 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             int(sum(len(mask) for mask in evaluated)),
         )
         key = (
+            self._highlighted_cluster_ids,
             tuple(preview_color),
             tuple(None if mask is None else np.packbits(mask).tobytes() for mask in masks),
         )
         changed = key != self._preview_key
         self._preview_key = key
         return changed
+
+    def _update_cluster_highlight(self):
+        if self._displayed_bunchs and self._update_highlight_colors():
+            self._render_bunchs()
 
     def set_highlighted_spike_ids(self, spike_ids=None, color=None):
         """Highlight displayed individual waveform traces by spike id.

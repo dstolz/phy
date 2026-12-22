@@ -53,6 +53,7 @@ from phy.cluster.views import (
     ProbeView,
     RasterView,
     ScatterView,
+    SimilarityMatrixView,
     TemplateView,
     TraceImageView,
     TraceView,
@@ -1579,6 +1580,46 @@ class TemplateMixin:
             out.append((other, similarity))
         return sorted(out, key=itemgetter(1), reverse=True)[:100]
 
+    def _get_pair_similarity_function(self, function):
+        """Compare any pair of clusters with the primary channel or merge evidence similarity."""
+        if function == self.primary_channel_similarity:
+            compare = self._primary_channel_pair_similarity
+        elif function == self.merge_evidence_similarity:
+            compare = self._merge_evidence_pair_similarity
+        else:
+            return super()._get_pair_similarity_function(function)
+
+        def pair_similarity(cluster_id, other):
+            a = self._get_similarity_waveform(cluster_id)
+            b = self._get_similarity_waveform(other)
+            if a is None or b is None:
+                return None
+            return compare(cluster_id, other, a, b)
+
+        return pair_similarity
+
+    def _primary_channel_pair_similarity(self, cluster_id, other, a, b):
+        max_lag = int(round(self.similarity_max_lag_ms * 1e-3 * self.model.sample_rate))
+        channel_ids = sorted({a.primary_channel, b.primary_channel})
+        return waveform_similarity(
+            _waveform_on_channels(a, channel_ids),
+            _waveform_on_channels(b, channel_ids),
+            max_lag=max_lag,
+        )
+
+    def _merge_evidence_pair_similarity(self, cluster_id, other, a, b):
+        max_lag = int(round(self.similarity_max_lag_ms * 1e-3 * self.model.sample_rate))
+        channel_ids = np.union1d(a.channel_ids, b.channel_ids)
+        shape, _ = waveform_shape_similarity(
+            _waveform_on_channels(a, channel_ids),
+            _waveform_on_channels(b, channel_ids),
+            max_lag=max_lag,
+        )
+        metrics = self._get_merge_evidence(cluster_id, other)
+        if metrics is not None and metrics.verdict == 'different':
+            return min(shape, self.merge_evidence_demotion * shape)
+        return shape
+
     def _get_similarity_candidates(self, cluster_id, reference):
         """Return the clusters near a cluster, with their estimated mean waveforms.
 
@@ -2310,6 +2351,7 @@ class BaseController:
             'MissedSpikesView': self.create_missed_spikes_view,
             'ProbeView': self.create_probe_view,
             'RasterView': self.create_raster_view,
+            'SimilarityMatrixView': self.create_similarity_matrix_view,
             'IPythonView': self.create_ipython_view,
         }
         # Spike attributes.
@@ -2775,6 +2817,84 @@ class BaseController:
             for other in self.supervisor.clustering.cluster_ids
             if ch in self.get_best_channels(other)
         ]
+
+    # Similarities between given clusters
+    # -------------------------------------------------------------------------
+
+    def _get_pair_similarity_function(self, function):
+        """Return a function `(cluster_id, other_cluster_id) => similarity` computing what a
+        similarity function computes, for any pair of clusters, or None."""
+        return None
+
+    def get_pairwise_similarities(self, cluster_ids):
+        """Return the similarities between some clusters, with the current similarity function.
+
+        The built-in similarity functions compare every pair, however far apart. Another
+        similarity function gives a pair a value only if it lists the second cluster among the
+        clusters similar to the first one.
+
+        Parameters
+        ----------
+        cluster_ids : list
+
+        Returns
+        -------
+        similarities : Bunch
+            `name`, the name of the similarity function, and `values`, an array of shape
+            `(n_clusters, n_clusters)`: the similarity of the cluster of the column to the
+            cluster of the row. NaN on the diagonal and for pairs without a value.
+
+        """
+        function = self.similarity_functions[self.similarity]
+        pair_similarity = self._get_pair_similarity_function(function)
+        values = np.full((len(cluster_ids), len(cluster_ids)), np.nan)
+        for i, cluster_id in enumerate(cluster_ids):
+            if pair_similarity is None:
+                similar = {c[0]: c[1] for c in function(cluster_id) or ()}
+            for j, other in enumerate(cluster_ids):
+                if i == j:
+                    continue
+                if pair_similarity is None:
+                    value = similar.get(other)
+                else:
+                    value = pair_similarity(cluster_id, other)
+                if value is not None:
+                    values[i, j] = value
+        return Bunch(name=self.similarity, values=values)
+
+    def _get_cluster_shank(self, cluster_id):
+        """Return `(probe, shank)`, or `(shank,)`, of the best channel of a cluster."""
+        channel_id = self.get_best_channel(cluster_id)
+        shank = int(self.model.channel_shanks[channel_id])
+        probes = getattr(self.model, 'channel_probes', None)
+        if probes is None or len(np.unique(probes)) < 2:
+            return (shank,)
+        return (int(probes[channel_id]), shank)
+
+    def create_similarity_matrix_view(self):
+        """Create a view of the similarities between the selected clusters."""
+        cluster_shank = None
+        if getattr(self.model, 'channel_shanks', None) is not None:
+            cluster_shank = self._get_cluster_shank
+        view = SimilarityMatrixView(
+            similarities=self.get_pairwise_similarities, cluster_shank=cluster_shank
+        )
+
+        def highlight_rows(cluster_ids):
+            for table in (self.supervisor.cluster_view, self.supervisor.similarity_view):
+                table.set_highlighted_ids(cluster_ids)
+
+        @connect(sender=view)
+        def on_highlight_clusters(sender, cluster_ids=()):
+            highlight_rows(cluster_ids)
+
+        @connect(sender=view)
+        def on_close_view(view_, gui):
+            highlight_rows(())
+            unconnect(on_highlight_clusters)
+            unconnect(on_close_view)
+
+        return view
 
     # Public spike methods
     # -------------------------------------------------------------------------
@@ -3654,6 +3774,7 @@ class BaseController:
         self.supervisor.set_similarity(
             self.similarity_functions[name], columns=self._get_similarity_columns(name)
         )
+        emit('similarity_changed', self)
 
     def _add_default_color_schemes(self, view):
         """Add the default color schemes to every view."""

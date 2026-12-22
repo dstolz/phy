@@ -106,6 +106,7 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 * [phy.cluster.ProbeView](#phyclusterprobeview)
 * [phy.cluster.RasterView](#phyclusterrasterview)
 * [phy.cluster.ScatterView](#phyclusterscatterview)
+* [phy.cluster.SimilarityMatrixView](#phyclustersimilaritymatrixview)
 * [phy.cluster.SimilarityView](#phyclustersimilarityview)
 * [phy.cluster.Supervisor](#phyclustersupervisor)
 * [phy.cluster.TemplateView](#phyclustertemplateview)
@@ -2106,6 +2107,15 @@ Return the row selection produced by navigation without mutating the table.
 **`Table.set_column_order(self, names)`**
 
 Restore a visual order by name, tolerating changed plugin columns.
+
+---
+
+#### Table.set_highlighted_ids
+
+
+**`Table.set_highlighted_ids(self, ids=())`**
+
+Outline some rows, without selecting them.
 
 ---
 
@@ -6243,6 +6253,16 @@ are saved in `~/.phy/screenshots/`.
 
 ---
 
+#### AmplitudeView.set_highlighted_clusters
+
+
+**`AmplitudeView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### AmplitudeView.set_state
 
 
@@ -6759,6 +6779,16 @@ Update the cluster data by specifying the list of all cluster ids.
 **`ClusterScatterView.set_fields(self)`**
 
 
+
+---
+
+#### ClusterScatterView.set_highlighted_clusters
+
+
+**`ClusterScatterView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
 
 ---
 
@@ -7307,6 +7337,15 @@ Return the row selection produced by navigation without mutating the table.
 **`ClusterView.set_column_order(self, names)`**
 
 Restore a visual order by name, tolerating changed plugin columns.
+
+---
+
+#### ClusterView.set_highlighted_ids
+
+
+**`ClusterView.set_highlighted_ids(self, ids=())`**
+
+Outline some rows, without selecting them.
 
 ---
 
@@ -7875,6 +7914,16 @@ Example: `1`
 
 ---
 
+#### CorrelogramView.set_highlighted_clusters
+
+
+**`CorrelogramView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### CorrelogramView.set_refractory_period
 
 
@@ -8256,6 +8305,16 @@ Change the grid dim dynamically.
 
 ---
 
+#### FeatureView.set_highlighted_clusters
+
+
+**`FeatureView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### FeatureView.set_hovered_spike
 
 
@@ -8522,6 +8581,16 @@ Set the bin size in the histogram.
 
 ---
 
+#### FiringRateView.set_highlighted_clusters
+
+
+**`FiringRateView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### FiringRateView.set_n_bins
 
 
@@ -8774,6 +8843,16 @@ Set the bin size in the histogram.
 
 ---
 
+#### HistogramView.set_highlighted_clusters
+
+
+**`HistogramView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### HistogramView.set_n_bins
 
 
@@ -9019,6 +9098,16 @@ Set the bin size in the histogram.
 
 ---
 
+#### ISIView.set_highlighted_clusters
+
+
+**`ISIView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### ISIView.set_n_bins
 
 
@@ -9231,6 +9320,16 @@ Update the view with the current cluster selection.
 
 Save a PNG screenshot of the view into a given directory. By default, the screenshots
 are saved in `~/.phy/screenshots/`.
+
+---
+
+#### ManualClusteringView.set_highlighted_clusters
+
+
+**`ManualClusteringView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
 
 ---
 
@@ -9477,6 +9576,16 @@ Set the detection threshold of the current amplitude type, in its units.
 
 ---
 
+#### MissedSpikesView.set_highlighted_clusters
+
+
+**`MissedSpikesView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### MissedSpikesView.set_n_bins
 
 
@@ -9704,6 +9813,16 @@ Update the view with the current cluster selection.
 
 Save a PNG screenshot of the view into a given directory. By default, the screenshots
 are saved in `~/.phy/screenshots/`.
+
+---
+
+#### ProbeView.set_highlighted_clusters
+
+
+**`ProbeView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
 
 ---
 
@@ -9976,6 +10095,16 @@ are saved in `~/.phy/screenshots/`.
 **`RasterView.set_cluster_ids(self, cluster_ids)`**
 
 Set the shown clusters, which can be filtered and in any order (from top to bottom).
+
+---
+
+#### RasterView.set_highlighted_clusters
+
+
+**`RasterView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
 
 ---
 
@@ -10271,6 +10400,16 @@ are saved in `~/.phy/screenshots/`.
 
 ---
 
+#### ScatterView.set_highlighted_clusters
+
+
+**`ScatterView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### ScatterView.set_state
 
 
@@ -10349,6 +10488,224 @@ GUI is closed. To be overridden.
 **`ScatterView.status`**
 
 To be overridden.
+
+---
+
+### phy.cluster.SimilarityMatrixView
+
+A matrix of the similarities between all selected clusters, with one matrix per shank
+when the selected clusters are on several shanks.
+
+The cell of a row and a column shows the similarity of the cluster of the column to the
+cluster of the row, colored from the lowest to the highest similarity. A cell is empty when
+the similarity function does not give the pair a value.
+
+Hovering a cell, or the label of a row or column, emits `highlight_clusters` with the
+keyword argument `cluster_ids`, and the other views emphasize these clusters. Leaving the
+cells emits it with no cluster.
+
+Clicking a cell that compares two clusters emits `request_select` with these two clusters,
+that of the row first, and the GUI selects them.
+
+The rows and columns of each matrix follow the selection order, or, with
+`sort_by_similarity`, an order that puts similar clusters next to each other.
+
+**Constructor**
+
+
+* `similarities : function`
+    Maps a list of cluster ids to a `Bunch(values, name)`, `values` being an array of shape
+    `(n_clusters, n_clusters)` with NaN where there is no value, and `name` the name of the
+    similarity function.
+
+* `cluster_shank : function (optional)`
+    Maps a cluster id to the sortable key of its shank, `(probe, shank)` or `(shank,)`.
+
+---
+
+#### SimilarityMatrixView.attach
+
+
+**`SimilarityMatrixView.attach(self, gui)`**
+
+Attach the view to the GUI.
+
+---
+
+#### SimilarityMatrixView.cell_rect
+
+
+**`SimilarityMatrixView.cell_rect(self, matrix_index, row, col)`**
+
+Return the rectangle of a cell, in pixels. A row or column of -1 is its labels.
+
+---
+
+#### SimilarityMatrixView.close
+
+
+**`SimilarityMatrixView.close(self)`**
+
+Close the view.
+
+---
+
+#### SimilarityMatrixView.cluster_color_index
+
+
+**`SimilarityMatrixView.cluster_color_index(self, cluster_id, fallback)`**
+
+Return the stable selected-color slot for a cluster.
+
+---
+
+#### SimilarityMatrixView.get_clusters_data
+
+
+**`SimilarityMatrixView.get_clusters_data(self, load_all=None)`**
+
+Return a list of Bunch instances, with attributes pos and spike_ids.
+
+To override.
+
+---
+
+#### SimilarityMatrixView.on_cluster
+
+
+**`SimilarityMatrixView.on_cluster(self, up)`**
+
+Callback function when a clustering action occurs. May be overridden.
+
+Note: this method is called *before* on_select() so as to give a chance to the view
+to update itself before the selection of the new clusters.
+
+This method is mostly only useful to views that show all clusters and not just the
+selected clusters (template view, raster view).
+
+---
+
+#### SimilarityMatrixView.on_select
+
+
+**`SimilarityMatrixView.on_select(self, cluster_ids=None, **kwargs)`**
+
+Callback function when clusters are selected. May be overridden.
+
+---
+
+#### SimilarityMatrixView.on_select_threaded
+
+
+**`SimilarityMatrixView.on_select_threaded(self, sender, cluster_ids, gui=None, **kwargs)`**
+
+
+
+---
+
+#### SimilarityMatrixView.plot
+
+
+**`SimilarityMatrixView.plot(self, **kwargs)`**
+
+Recompute the matrices of the selected clusters.
+
+---
+
+#### SimilarityMatrixView.screenshot
+
+
+**`SimilarityMatrixView.screenshot(self, dir=None)`**
+
+Save a PNG screenshot of the view into a given directory. By default, the screenshots
+are saved in `~/.phy/screenshots/`.
+
+---
+
+#### SimilarityMatrixView.set_highlighted_clusters
+
+
+**`SimilarityMatrixView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
+#### SimilarityMatrixView.set_state
+
+
+**`SimilarityMatrixView.set_state(self, state)`**
+
+Set the view state.
+
+The passed object is the persisted `self.state` bunch.
+
+May be overridden.
+
+---
+
+#### SimilarityMatrixView.show
+
+
+**`SimilarityMatrixView.show(self)`**
+
+Show the underlying canvas.
+
+---
+
+#### SimilarityMatrixView.toggle_auto_update
+
+
+**`SimilarityMatrixView.toggle_auto_update(self, checked)`**
+
+When on, the view is automatically updated when the cluster selection changes.
+
+---
+
+#### SimilarityMatrixView.toggle_sort_by_similarity
+
+
+**`SimilarityMatrixView.toggle_sort_by_similarity(self, checked)`**
+
+Order the matrices by similarity, or else by selection order.
+
+---
+
+#### SimilarityMatrixView.update_status
+
+
+**`SimilarityMatrixView.update_status(self)`**
+
+
+
+---
+
+#### SimilarityMatrixView.hovered_cluster_ids
+
+
+**`SimilarityMatrixView.hovered_cluster_ids`**
+
+The clusters of the hovered cell or label.
+
+---
+
+#### SimilarityMatrixView.state
+
+
+**`SimilarityMatrixView.state`**
+
+View state, a Bunch instance automatically persisted in the GUI state when the
+GUI is closed. To be overridden.
+
+---
+
+#### SimilarityMatrixView.status
+
+
+**`SimilarityMatrixView.status`**
+
+
 
 ---
 
@@ -10730,6 +11087,15 @@ Return the row selection produced by navigation without mutating the table.
 **`SimilarityView.set_column_order(self, names)`**
 
 Restore a visual order by name, tolerating changed plugin columns.
+
+---
+
+#### SimilarityView.set_highlighted_ids
+
+
+**`SimilarityView.set_highlighted_ids(self, ids=())`**
+
+Outline some rows, without selecting them.
 
 ---
 
@@ -11742,6 +12108,16 @@ Update the cluster ids when their identity or order has changed.
 
 ---
 
+#### TemplateView.set_highlighted_clusters
+
+
+**`TemplateView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### TemplateView.set_spike_clusters
 
 
@@ -12180,6 +12556,16 @@ Reset the scaling to the default value.
 
 Save a PNG screenshot of the view into a given directory. By default, the screenshots
 are saved in `~/.phy/screenshots/`.
+
+---
+
+#### TraceImageView.set_highlighted_clusters
+
+
+**`TraceImageView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
 
 ---
 
@@ -12841,6 +13227,16 @@ Reset the scaling to the default value.
 
 Save a PNG screenshot of the view into a given directory. By default, the screenshots
 are saved in `~/.phy/screenshots/`.
+
+---
+
+#### TraceView.set_highlighted_clusters
+
+
+**`TraceView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
 
 ---
 
@@ -13580,6 +13976,16 @@ are saved in `~/.phy/screenshots/`.
 
 ---
 
+#### WaveformView.set_highlighted_clusters
+
+
+**`WaveformView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
 #### WaveformView.set_highlighted_spike_ids
 
 
@@ -14087,6 +14493,15 @@ Create a raster view.
 
 ---
 
+#### BaseController.create_similarity_matrix_view
+
+
+**`BaseController.create_similarity_matrix_view(self)`**
+
+Create a view of the similarities between the selected clusters.
+
+---
+
 #### BaseController.get_background_spike_ids
 
 
@@ -14158,6 +14573,30 @@ Return all clusters which have the specified channel among their best channels.
 **`BaseController.get_mean_firing_rate(self, cluster_id)`**
 
 Return the mean firing rate of a cluster.
+
+---
+
+#### BaseController.get_pairwise_similarities
+
+
+**`BaseController.get_pairwise_similarities(self, cluster_ids)`**
+
+Return the similarities between some clusters, with the current similarity function.
+
+The built-in similarity functions compare every pair, however far apart. Another
+similarity function gives a pair a value only if it lists the second cluster among the
+clusters similar to the first one.
+
+**Parameters**
+
+* `cluster_ids : list`
+
+**Returns**
+
+* `similarities : Bunch`
+    `name`, the name of the similarity function, and `values`, an array of shape
+    `(n_clusters, n_clusters)`: the similarity of the cluster of the column to the
+    cluster of the row. NaN on the diagonal and for pairs without a value.
 
 ---
 
@@ -14752,6 +15191,15 @@ Create a raster view.
 
 ---
 
+#### TemplateController.create_similarity_matrix_view
+
+
+**`TemplateController.create_similarity_matrix_view(self)`**
+
+Create a view of the similarities between the selected clusters.
+
+---
+
 #### TemplateController.create_template_feature_view
 
 
@@ -14909,6 +15357,30 @@ Return the average of the spike raw amplitudes.
 **`TemplateController.get_mean_spike_template_amplitudes(self, cluster_id)`**
 
 Return the average of the spike template amplitudes.
+
+---
+
+#### TemplateController.get_pairwise_similarities
+
+
+**`TemplateController.get_pairwise_similarities(self, cluster_ids)`**
+
+Return the similarities between some clusters, with the current similarity function.
+
+The built-in similarity functions compare every pair, however far apart. Another
+similarity function gives a pair a value only if it lists the second cluster among the
+clusters similar to the first one.
+
+**Parameters**
+
+* `cluster_ids : list`
+
+**Returns**
+
+* `similarities : Bunch`
+    `name`, the name of the similarity function, and `values`, an array of shape
+    `(n_clusters, n_clusters)`: the similarity of the cluster of the column to the
+    cluster of the row. NaN on the diagonal and for pairs without a value.
 
 ---
 
@@ -15610,6 +16082,15 @@ Create a raster view.
 
 ---
 
+#### KwikController.create_similarity_matrix_view
+
+
+**`KwikController.create_similarity_matrix_view(self)`**
+
+Create a view of the similarities between the selected clusters.
+
+---
+
 #### KwikController.create_trace_image_view
 
 
@@ -15716,6 +16197,30 @@ Return the mean firing rate of a cluster.
 **`KwikController.get_mean_spike_raw_amplitudes(self, cluster_id)`**
 
 Return the average of the spike raw amplitudes.
+
+---
+
+#### KwikController.get_pairwise_similarities
+
+
+**`KwikController.get_pairwise_similarities(self, cluster_ids)`**
+
+Return the similarities between some clusters, with the current similarity function.
+
+The built-in similarity functions compare every pair, however far apart. Another
+similarity function gives a pair a value only if it lists the second cluster among the
+clusters similar to the first one.
+
+**Parameters**
+
+* `cluster_ids : list`
+
+**Returns**
+
+* `similarities : Bunch`
+    `name`, the name of the similarity function, and `values`, an array of shape
+    `(n_clusters, n_clusters)`: the similarity of the cluster of the column to the
+    cluster of the row. NaN on the diagonal and for pairs without a value.
 
 ---
 

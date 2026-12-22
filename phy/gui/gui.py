@@ -167,6 +167,9 @@ def _try_get_opengl_canvas(view):
     elif isinstance(getattr(view, 'canvas', None), BaseCanvas):
         canvas = view.canvas
         return canvas if isinstance(canvas, QWidget) else QWidget.createWindowContainer(canvas)
+    elif isinstance(getattr(view, 'canvas', None), QWidget):
+        # Views drawing on a plain Qt widget.
+        return view.canvas
     return view
 
 

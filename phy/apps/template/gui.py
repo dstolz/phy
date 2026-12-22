@@ -244,6 +244,18 @@ class TemplateController(WaveformMixin, FeatureMixin, TemplateMixin, TraceMixin,
         # NOTE: hard-limit to 100 for performance reasons.
         return sorted(out, key=itemgetter(1), reverse=True)[:100]
 
+    def _get_pair_similarity_function(self, function):
+        """Compare any pair of clusters with the template similarity."""
+        if function != self.template_similarity:
+            return super()._get_pair_similarity_function(function)
+
+        def pair_similarity(cluster_id, other):
+            temp_i = np.nonzero(self.get_template_counts(cluster_id))[0]
+            temp_j = np.nonzero(self.get_template_counts(other))[0]
+            return float(np.max(self.model.similar_templates[np.ix_(temp_i, temp_j)]))
+
+        return pair_similarity
+
     def get_template_amplitude(self, template_id):
         """Return the maximum amplitude of a template's waveforms across all channels."""
         waveforms = self.model.get_template_waveforms(template_id)

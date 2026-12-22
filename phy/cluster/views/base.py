@@ -84,6 +84,11 @@ class ManualClusteringView:
     ex_status = ''  # the GUI can update this to
     max_n_clusters = 0  # By default, show all clusters.
     defer_hidden_updates = False
+    # Clusters emphasized over the others, see `set_highlighted_clusters()`.
+    _highlighted_cluster_ids = frozenset()
+    # Color of the other clusters while some are highlighted. Lowering only their opacity
+    # would not show where thousands of points or traces overlap.
+    dimmed_color = (0.22, 0.22, 0.22)
 
     def __init__(self, shortcuts=None, **kwargs):
         self._lock = None
@@ -217,6 +222,8 @@ class ManualClusteringView:
             self._pending_selection = (cluster_ids, dict(kwargs))
             return
         self._pending_selection = None
+        # A new selection is plotted without highlighted clusters.
+        self._highlighted_cluster_ids = frozenset()
 
         # The lock is used so that two different background threads do not access the same
         # view simultaneously, which can lead to conflicts, errors in the plotting code,
@@ -298,6 +305,41 @@ class ManualClusteringView:
             **kwargs,
         )
 
+    def set_highlighted_clusters(self, cluster_ids=()):
+        """Emphasize some of the displayed clusters by dimming the others, or restore them all
+        with no cluster."""
+        cluster_ids = frozenset(cluster_ids or ())
+        if cluster_ids == self._highlighted_cluster_ids:
+            return
+        self._highlighted_cluster_ids = cluster_ids
+        self._update_cluster_highlight()
+
+    def _update_cluster_highlight(self):
+        """Redraw the colors after a change of the highlighted clusters. To be overridden by
+        the views that support it."""
+
+    def _is_dimmed(self, cluster_id):
+        """Whether other displayed clusters are highlighted instead of this one. Background
+        spikes, with a cluster id of None, are never dimmed."""
+        highlighted = self._highlighted_cluster_ids
+        return (
+            cluster_id is not None
+            and cluster_id not in highlighted
+            and bool(highlighted.intersection(self.cluster_ids or ()))
+        )
+
+    def _highlight_color(self, cluster_id, color):
+        """Return the color of a cluster, dimmed if other displayed clusters are highlighted."""
+        if not self._is_dimmed(cluster_id):
+            return color
+        return (*self.dimmed_color, color[3])
+
+    def _highlight_order(self, cluster_id):
+        """Sort key drawing the background first, then the dimmed clusters, then the others."""
+        if cluster_id is None:
+            return 0
+        return 1 if self._is_dimmed(cluster_id) else 2
+
     def on_cluster(self, up):
         """Callback function when a clustering action occurs. May be overridden.
 
@@ -364,6 +406,12 @@ class ManualClusteringView:
         on_select = partial(self.on_select_threaded, gui=gui)
         connect(on_select, event='select')
 
+        def on_highlight_clusters(sender, cluster_ids=()):
+            if getattr(sender, 'gui', None) is self.gui and not self._closed:
+                self.set_highlighted_clusters(cluster_ids)
+
+        connect(on_highlight_clusters, event='highlight_clusters')
+
         # Save the view state in the GUI state.
         @connect
         def on_close_view(view_, gui):
@@ -375,6 +423,7 @@ class ManualClusteringView:
             self.dock.visibilityChanged.disconnect(on_visibility_changed)
             gui.remove_menu(self.name)
             unconnect(on_select)
+            unconnect(on_highlight_clusters)
             gui.state.update_view_state(self, self.state)
             self.canvas.close()
             gc.collect(0)

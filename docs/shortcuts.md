@@ -201,6 +201,9 @@ ScatterView
 Keyboard shortcuts
 - change_marker_size                       alt+wheel
 
+SimilarityMatrixView
+--------------------
+
 TemplateView
 ------------
 

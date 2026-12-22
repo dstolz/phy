@@ -267,14 +267,17 @@ class AmplitudeView(
         )
 
         # Scatter plot.
-        color = bunch.color
+        color = self._highlight_color(bunch.cluster_id, bunch.color)
         if bunch.cluster_id is not None and self.split_threshold is not None:
-            color = np.tile(np.asarray(bunch.color), (len(bunch.amplitudes), 1))
+            color = np.tile(np.asarray(color), (len(bunch.amplitudes), 1))
             below = np.isfinite(bunch.amplitudes) & (bunch.amplitudes < self.split_threshold)
             color[below] = self.split_preview_color
         self.visual.add_batch_data(
             pos=bunch.pos, color=color, size=ms, data_bounds=self.data_bounds
         )
+
+    def _update_cluster_highlight(self):
+        self._replot_displayed_amplitudes()
 
     def _update_split_threshold_visual(self):
         if self.split_threshold is None or not hasattr(self, 'data_bounds'):
@@ -296,8 +299,12 @@ class AmplitudeView(
             self.canvas.update()
             return
         self.visual.reset_batch()
-        for bunch in self._displayed_bunchs:
+        # The histograms are already uploaded: those `_plot_cluster()` adds are discarded.
+        for bunch in sorted(
+            self._displayed_bunchs, key=lambda b: self._highlight_order(b.cluster_id)
+        ):
             self._plot_cluster(bunch)
+        self.hist_visual.reset_batch()
         self.canvas.update_visual(self.visual)
         self._update_split_threshold_visual()
         self.canvas.update()

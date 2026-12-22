@@ -19,6 +19,12 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **Similarity Matrix View** (**View > Add view**): a colored matrix of the similarities, with their
+  values, between all selected clusters, using the metric chosen in **Similarity metric**, with one
+  matrix per shank when the selection spans several. Hovering a cell, or a row or column label,
+  outlines the two clusters in the cluster and similarity tables and dims the other clusters in the
+  Waveform, Feature, Amplitude and Probe views. Clicking a cell selects its two clusters.
+  **Toggle sort by similarity** in the view menu puts similar clusters next to each other.
 - **Missed Spikes View** (**View > Add view**): for each selected cluster, the histogram of its spike
   amplitudes with a Gaussian fitted to the part above the detection threshold, following
   Hill et al. (2011). The shaded tail below the threshold is the estimated number of spikes

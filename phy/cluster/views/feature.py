@@ -166,6 +166,8 @@ class FeatureView(
         self.attributes = attributes or {}
 
         self.visual = ScatterVisual()
+        # (cluster id, data) of every batch of points of the scatter visual.
+        self._point_batches = []
         self.canvas.add_visual(self.visual)
 
         self.text_visual = TextVisual()
@@ -301,16 +303,17 @@ class FeatureView(
                 )
             # Prepare the batch visual with all subplots
             # for the selected cluster.
-            self.visual.add_batch_data(
-                x=px.data,
-                y=py.data,
-                color=color,
+            batch = {
+                'x': px.data,
+                'y': py.data,
+                'color': color,
                 # Reduced marker size for background features
-                size=self._marker_size,
-                masks=_get_point_masks(clu_idx=clu_idx, masks=masks),
-                data_bounds=data_bounds,
-                box_index=(i, j),
-            )
+                'size': self._marker_size,
+                'masks': _get_point_masks(clu_idx=clu_idx, masks=masks),
+                'data_bounds': data_bounds,
+                'box_index': (i, j),
+            }
+            self._point_batches.append((cluster_id, batch))
             # Get the channel ids corresponding to the relative channel indices
             # specified in the dimensions. Channel 0 corresponds to the first
             # best channel for the selected cluster, and so on.
@@ -331,6 +334,21 @@ class FeatureView(
                 data_bounds=None,
                 box_index=(i, j),
             )
+
+    def _upload_points(self):
+        """Send the plotted points to the GPU, the highlighted clusters drawn last."""
+        self.visual.reset_batch()
+        for cluster_id, batch in sorted(
+            self._point_batches, key=lambda item: self._highlight_order(item[0])
+        ):
+            color = self._highlight_color(cluster_id, batch['color'])
+            self.visual.add_batch_data(**{**batch, 'color': color})
+        self.canvas.update_visual(self.visual)
+
+    def _update_cluster_highlight(self):
+        if self._point_batches:
+            self._upload_points()
+            self.canvas.update()
 
     def _plot_axes(self):
         self.line_visual.reset_batch()
@@ -439,6 +457,7 @@ class FeatureView(
         self.visual.reset_batch()
         self.text_visual.reset_batch()
         self._hover_points = []
+        self._point_batches = []
 
         self._plot_points(background)  # background spikes
 
@@ -447,7 +466,7 @@ class FeatureView(
             self._plot_points(bunch, clu_idx=clu_idx)
 
         # Upload the data on the GPU.
-        self.canvas.update_visual(self.visual)
+        self._upload_points()
         self.canvas.update_visual(self.text_visual)
 
         # The positions of spikes in the subplot of the lasso may have changed.

@@ -157,7 +157,8 @@ class ProbeView(ManualClusteringView):
                 clu_pos.append((x, y))
                 cluster_id = cluster_ids[clu_idx]
                 color_index = self.cluster_color_index(cluster_id, clu_idx)
-                clu_colors.append(selected_cluster_color(color_index, alpha=alpha))
+                color = selected_cluster_color(color_index, alpha=alpha)
+                clu_colors.append(self._highlight_color(cluster_id, color))
         return np.array(clu_pos), np.array(clu_colors)
 
     def on_select(self, cluster_ids=(), **kwargs):
@@ -170,6 +171,10 @@ class ProbeView(ManualClusteringView):
             pos=pos, color=colors, size=self.selected_marker_size, data_bounds=self.data_bounds
         )
         self.canvas.update()
+
+    def _update_cluster_highlight(self):
+        if self.cluster_ids:
+            self.on_select(cluster_ids=self.cluster_ids)
 
     def attach(self, gui):
         """Attach the view to the GUI."""
