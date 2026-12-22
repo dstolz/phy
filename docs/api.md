@@ -10943,6 +10943,20 @@ Transfer candidate IDs into the Merge workspace.
 
 ---
 
+#### Supervisor.apply_noise_rules
+
+
+**`Supervisor.apply_noise_rules(self, rules=None, callback=None)`**
+
+Move every cluster that matches at least one rule to the noise group.
+
+The rules are those checked in the noise rules dialog by default. All clusters are
+considered, including those that are hidden by the Cluster View filter or already good
+or mua. A rule on a column that the dataset does not have is skipped, and a cluster
+without a value does not match. The change is one undo step.
+
+---
+
 #### Supervisor.attach
 
 
@@ -11166,16 +11180,30 @@ values changed. Other columns and clusters are left as they are.
 
 ---
 
+#### Supervisor.reject_few_spikes
+
+
+**`Supervisor.reject_few_spikes(self, threshold=60, callback=None)`**
+
+Move every cluster with fewer than `threshold` spikes to the noise group.
+
+---
+
+#### Supervisor.reject_high_amplitude
+
+
+**`Supervisor.reject_high_amplitude(self, threshold=50, callback=None)`**
+
+Move every cluster with an `Amplitude` above `threshold` to the noise group.
+
+---
+
 #### Supervisor.reject_low_amplitude
 
 
-**`Supervisor.reject_low_amplitude(self, threshold=None, callback=None)`**
+**`Supervisor.reject_low_amplitude(self, threshold=10, callback=None)`**
 
 Move every cluster with an `Amplitude` below `threshold` to the noise group.
-
-All clusters are considered, including those that are hidden by the Cluster View
-filter or already good or mua. Clusters without an `Amplitude` value are left as
-they are. The threshold, 10 by default, is remembered. The change is one undo step.
 
 ---
 
@@ -11310,6 +11338,15 @@ the previous ranking, is cleared.
 **`Supervisor.set_skip_masked_clusters(self, skip_masked, callback=None)`**
 
 Set whether automatic navigation and selection skip noise and MUA clusters.
+
+---
+
+#### Supervisor.show_noise_rules
+
+
+**`Supervisor.show_noise_rules(self)`**
+
+Open the dialog that marks clusters as noise by amplitude or spike count.
 
 ---
 

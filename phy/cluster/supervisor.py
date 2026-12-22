@@ -39,6 +39,13 @@ from phy.utils.selection import SelectionIntent, SelectionMutation
 
 from ._history import GlobalHistory
 from ._merge_preview import MergePreview
+from ._noise_rules import (
+    DEFAULT_NOISE_RULES,
+    NoiseRulesDialog,
+    default_noise_rule,
+    noise_rules_from_state,
+    noise_rules_to_state,
+)
 from ._proposition_view import MergePropositionsView
 from ._propositions import PropositionStatus
 from ._selection import CurationSelectionController, SelectionChange
@@ -347,15 +354,6 @@ table tr[data-group='noise'] {
     color: #777;
 }
 """
-
-
-def _positive_number(value):
-    """Return `value` as a finite positive float, or None."""
-    try:
-        value = float(value)
-    except (TypeError, ValueError):
-        return None
-    return value if 0 < value < float('inf') else None
 
 
 def _saved_sort_keys(state):
@@ -670,7 +668,7 @@ _NAVIGATION_TOOLBAR = (
 )
 _CURATION_TOOLBAR = (
     ('toggle_merge_mode', 'merge', 'preview_merge', 'split'),
-    (*(f'move_best_to_{group}' for group in _GROUP_TITLES), 'label'),
+    (*(f'move_best_to_{group}' for group in _GROUP_TITLES), 'label', 'noise_rules'),
     ('undo', 'redo'),
 )
 # Button texts that differ from the action names.
@@ -678,6 +676,7 @@ _TOOLBAR_LABELS = {
     'toggle_merge_mode': 'Merge mode',
     'preview_merge': 'Preview merge',
     'label': 'Label…',
+    'noise_rules': 'Noise rules…',
     'move_best_to_good': 'Good',
     'move_best_to_mua': 'MUA',
     'move_best_to_noise': 'Noise',
@@ -716,6 +715,7 @@ class ActionCreator:
         'move_all_to_mua': 'ctrl+alt+m',
         'move_all_to_good': 'ctrl+alt+g',
         'move_all_to_unsorted': 'ctrl+alt+u',
+        'noise_rules': 'shift+n',
         # Wizard.
         'first': 'home',
         'last': 'end',
@@ -749,7 +749,10 @@ class ActionCreator:
 
     default_snippets = {
         'accept_suggestions_above': 'a',
+        'noise_rules': 'nr',
         'reject_low_amplitude': 'na',
+        'reject_high_amplitude': 'nh',
+        'reject_few_spikes': 'ns',
         'merge': 'g',
         'split': 'k',
         'split_good': 'kg',
@@ -864,14 +867,19 @@ class ActionCreator:
                     icon=_GROUP_ICONS[group],
                     tooltip=f'{_MOVED_CLUSTERS[which]} {_GROUP_TITLES[group]}',
                 )
-        self.add(
-            w,
-            'reject_low_amplitude',
-            prompt=True,
-            n_args=1,
-            prompt_default=lambda: f'{self.supervisor.noise_amplitude_threshold:g}',
-            docstring='Move every cluster with an Amplitude below a threshold to noise.',
-        )
+        if self.supervisor is not None:
+            # Opening the dialog changes nothing: it is not a curation action.
+            self.edit_actions.add(
+                self.supervisor.show_noise_rules,
+                name='noise_rules',
+                icon='f1de',
+                tooltip='Mark clusters as noise by amplitude or spike count',
+            )
+        # The dialog replaces these in the menu; they remain as commands to type.
+        edit_menu = self.edit_actions.gui.get_menu(self.edit_actions.menu)
+        for name in ('reject_low_amplitude', 'reject_high_amplitude', 'reject_few_spikes'):
+            self.add(w, name, prompt=True, n_args=1)
+            edit_menu.removeAction(self.edit_actions.get(name))
         self.edit_actions.separator()
 
         # Label.
@@ -1017,7 +1025,7 @@ class ActionCreator:
             for name in names:
                 action = select.get(name) or edit.get(name)
                 if action is None:
-                    # Preview merge needs a Supervisor.
+                    # Preview merge and the noise rules need a Supervisor.
                     continue
                 if name in _TOOLBAR_LABELS:
                     action.setIconText(_TOOLBAR_LABELS[name])
@@ -1133,7 +1141,6 @@ class Supervisor:
     """
 
     default_n_similar_clusters_to_select = 15
-    default_noise_amplitude_threshold = 10.0
 
     def __init__(
         self,
@@ -1178,7 +1185,9 @@ class Supervisor:
             else self.default_n_similar_clusters_to_select
         )
         self.skip_masked_clusters = self._validate_skip_masked_clusters(skip_masked_clusters)
-        self.noise_amplitude_threshold = self.default_noise_amplitude_threshold
+        # The choices made in the noise rules dialog, and the dialog once it has been opened.
+        self.noise_rules = DEFAULT_NOISE_RULES
+        self._noise_rules_dialog = None
 
         # Cluster metrics.
         # This is a dict {name: func cluster_id => value}.
@@ -1356,7 +1365,10 @@ class Supervisor:
         gui.state['table_column_orders'] = self._table_column_orders
         gui.state['n_similar_clusters_to_select'] = self.n_similar_clusters_to_select
         gui.state['skip_masked_clusters'] = self.skip_masked_clusters
-        gui.state['noise_amplitude_threshold'] = self.noise_amplitude_threshold
+        gui.state['noise_rules'] = noise_rules_to_state(self.noise_rules)
+        if self._noise_rules_dialog is not None:
+            self._noise_rules_dialog.close()
+            self._noise_rules_dialog = None
 
         # Compatibility no-op on the native table implementation.
         self.cluster_view.clear_temporary_files()
@@ -2197,7 +2209,10 @@ class Supervisor:
             'move',
             'accept_suggestion',
             'accept_suggestions_above',
+            'apply_noise_rules',
             'reject_low_amplitude',
+            'reject_high_amplitude',
+            'reject_few_spikes',
             'select',
             'select_all',
             'select_all_good',
@@ -2239,7 +2254,10 @@ class Supervisor:
             'move',
             'accept_suggestion',
             'accept_suggestions_above',
+            'apply_noise_rules',
             'reject_low_amplitude',
+            'reject_high_amplitude',
+            'reject_few_spikes',
             'undo',
             'redo',
             'save',
@@ -2499,16 +2517,7 @@ class Supervisor:
                 saved_skip_masked,
             )
 
-        saved_threshold = gui.state.get(
-            'noise_amplitude_threshold', self.noise_amplitude_threshold
-        )
-        threshold = _positive_number(saved_threshold)
-        if threshold is None:
-            logger.warning(
-                'Ignoring invalid saved noise_amplitude_threshold value: %r.', saved_threshold
-            )
-        else:
-            self.noise_amplitude_threshold = threshold
+        self.noise_rules = noise_rules_from_state(gui.state)
 
         # Make sure the selected field in cluster and similarity views are saved in the local
         # supervisor state, as this information is dataset-dependent.
@@ -2872,57 +2881,115 @@ class Supervisor:
         group = 'unsorted' if group is None else group
         self.label('group', group, cluster_ids=which)
 
-    def reject_low_amplitude(self, threshold=None, callback=None):
-        """Move every cluster with an `Amplitude` below `threshold` to the noise group.
+    # Noise rules
+    # -------------------------------------------------------------------------
 
-        All clusters are considered, including those that are hidden by the Cluster View
-        filter or already good or mua. Clusters without an `Amplitude` value are left as
-        they are. The threshold, 10 by default, is remembered. The change is one undo step.
+    def show_noise_rules(self):
+        """Open the dialog that marks clusters as noise by amplitude or spike count."""
+        if self._noise_rules_dialog is None:
+            dialog = NoiseRulesDialog(self.noise_rules, parent=self.gui)
+            dialog.rules_changed.connect(self._set_noise_rules)
+            dialog.apply_requested.connect(self._request_noise_rules)
+            self._noise_rules_dialog = dialog
+        self._noise_rules_dialog.show()
+        self._noise_rules_dialog.raise_()
+        self._noise_rules_dialog.activateWindow()
+
+    def _set_noise_rules(self, rules):
+        self.noise_rules = rules
+
+    def _request_noise_rules(self, rules):
+        """Apply rules from the dialog, as an action."""
+        if self.selection.state.is_merge_mode:
+            self._show_noise_rules_message('Leave Merge mode to apply noise rules.')
+        elif self.merge_preview.is_active:
+            self._show_noise_rules_message('Leave the merge preview to apply noise rules.')
+        else:
+            emit('action', self.action_creator, 'apply_noise_rules', rules)
+
+    def _show_noise_rules_message(self, message):
+        if self.gui is not None:
+            self.gui.status_message = message
+        if self._noise_rules_dialog is not None:
+            self._noise_rules_dialog.message.setText(message)
+
+    def apply_noise_rules(self, rules=None, callback=None):
+        """Move every cluster that matches at least one rule to the noise group.
+
+        The rules are those checked in the noise rules dialog by default. All clusters are
+        considered, including those that are hidden by the Cluster View filter or already good
+        or mua. A rule on a column that the dataset does not have is skipped, and a cluster
+        without a value does not match. The change is one undo step.
 
         """
         self._settle_selection()
         output = None
-        message = None
-        value = _positive_number(
-            self.noise_amplitude_threshold if threshold is None else threshold
-        )
-        get_amplitude = self.cluster_metrics.get('Amplitude')
-        if get_amplitude is None and 'Amplitude' in self.cluster_meta.fields:
-            get_amplitude = partial(self.cluster_meta.get, 'Amplitude')
+        if rules is None:
+            rules = [rule for rule in self.noise_rules if rule.enabled]
         if self.selection.state.is_merge_mode:
             logger.warning('Cluster metadata changes are unavailable in Merge mode.')
-        elif value is None:
-            message = 'The amplitude threshold must be a positive number.'
-            logger.warning(message)
-        elif get_amplitude is None:
-            message = 'This dataset has no `Amplitude` column.'
-            logger.warning(message)
         else:
-            self.noise_amplitude_threshold = value
-            cluster_ids = []
-            previous = []
-            for cluster_id in map(int, self.clustering.cluster_ids):
-                group = self.cluster_meta.get('group', cluster_id)
-                if group == 'noise':
-                    continue
-                amplitude = get_amplitude(cluster_id)
-                # A missing or NaN amplitude is never below the threshold.
-                if amplitude is not None and float(amplitude) < value:
-                    cluster_ids.append(cluster_id)
-                    previous.append(group)
-            message = (
-                f'Moved {len(cluster_ids)} clusters with Amplitude < {value:g} to noise '
-                f'({previous.count("good")} were good, {previous.count("mua")} mua).'
-            )
-            logger.info(message)
-            if cluster_ids:
-                self.label('group', 'noise', cluster_ids=cluster_ids)
-                output = UpdateInfo(description='metadata_group', metadata_changed=cluster_ids)
-        if message is not None and self.gui is not None:
-            self.gui.status_message = message
+            checks = []
+            missing = []
+            for rule in rules:
+                get_value = self.cluster_metrics.get(rule.column)
+                if get_value is None and rule.column in self.cluster_meta.fields:
+                    get_value = partial(self.cluster_meta.get, rule.column)
+                if get_value is not None:
+                    checks.append((rule, get_value))
+                elif rule.column not in missing:
+                    missing.append(rule.column)
+            messages = []
+            if checks:
+                cluster_ids = []
+                previous = []
+                for cluster_id in map(int, self.clustering.cluster_ids):
+                    group = self.cluster_meta.get('group', cluster_id)
+                    if group != 'noise' and any(
+                        rule.matches(get_value(cluster_id)) for rule, get_value in checks
+                    ):
+                        cluster_ids.append(cluster_id)
+                        previous.append(group)
+                conditions = ' or '.join(rule.condition for rule, _ in checks)
+                messages.append(
+                    f'Moved {len(cluster_ids)} clusters with {conditions} to noise '
+                    f'({previous.count("good")} were good, {previous.count("mua")} mua).'
+                )
+                logger.info(messages[0])
+                if cluster_ids:
+                    self.label('group', 'noise', cluster_ids=cluster_ids)
+                    output = UpdateInfo(description='metadata_group', metadata_changed=cluster_ids)
+            for column in missing:
+                messages.append(f'This dataset has no `{column}` column.')
+                logger.warning(messages[-1])
+            self._show_noise_rules_message(' '.join(messages) or 'No noise rule is checked.')
         if callback is not None:
             callback(output)
         return output
+
+    def _apply_default_noise_rule(self, name, threshold, callback):
+        """Apply a rule in its default direction, without changing the dialog's choices."""
+        try:
+            rule = default_noise_rule(name, threshold=threshold)
+        except ValueError as e:
+            logger.warning(str(e))
+            self._show_noise_rules_message(str(e))
+            if callback is not None:
+                callback(None)
+            return
+        return self.apply_noise_rules((rule,), callback=callback)
+
+    def reject_low_amplitude(self, threshold=10, callback=None):
+        """Move every cluster with an `Amplitude` below `threshold` to the noise group."""
+        return self._apply_default_noise_rule('low_amplitude', threshold, callback)
+
+    def reject_high_amplitude(self, threshold=50, callback=None):
+        """Move every cluster with an `Amplitude` above `threshold` to the noise group."""
+        return self._apply_default_noise_rule('high_amplitude', threshold, callback)
+
+    def reject_few_spikes(self, threshold=60, callback=None):
+        """Move every cluster with fewer than `threshold` spikes to the noise group."""
+        return self._apply_default_noise_rule('few_spikes', threshold, callback)
 
     # Unit classifier suggestions
     # -------------------------------------------------------------------------

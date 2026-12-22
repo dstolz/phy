@@ -2490,6 +2490,7 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
         'Noise',
         'Unsorted',
         'Label…',
+        'Noise rules…',
         '|',
         'Undo',
         'Redo',
@@ -4237,7 +4238,7 @@ def test_supervisor_reject_low_amplitude(supervisor, gui):
     _select(supervisor, [20])
 
     # The default threshold is 10, and the comparison is strict.
-    supervisor.actions.reject_low_amplitude(supervisor.noise_amplitude_threshold)
+    supervisor.actions.reject_low_amplitude()
     supervisor.block()
     assert _groups(supervisor) == {**before, 1: 'noise', 10: 'noise', 30: 'noise'}
     assert 'Moved 3 clusters' in gui.status_message
@@ -4257,12 +4258,10 @@ def test_supervisor_reject_low_amplitude_threshold(supervisor, gui):
         supervisor.block()
     assert _groups(supervisor) == before
     assert 'positive number' in gui.status_message
-    assert supervisor.noise_amplitude_threshold == 10
 
     supervisor.actions.reject_low_amplitude('4')
     supervisor.block()
     assert _groups(supervisor) == {**before, 30: 'noise'}
-    assert supervisor.noise_amplitude_threshold == 4
 
 
 def test_supervisor_reject_low_amplitude_without_column(supervisor, gui):

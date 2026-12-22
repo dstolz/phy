@@ -37,9 +37,12 @@ behavior they verify rather than listed separately.
 - **Edit > Split good** (`Shift+K`, `:kg`) and **Edit > Split noise** (`Ctrl+K`, `:kn`) split
   the selected spikes like `K`, then label the new cluster(s) `good` (single unit) or `noise`.
   The split and the label are one undo step.
-- **Edit > Reject low amplitude** (`:na`) moves every cluster whose `Amplitude` is below a
-  threshold (10 by default, remembered between sessions) to `noise`, as one undo step.
-  Clusters already good or mua are moved too; clusters without an `Amplitude` value are not.
+- **Edit > Noise rules** (`Shift+N`, `:nr`, and a button in the curation toolbar) opens a dialog
+  that moves clusters to `noise` by `Amplitude` (below 10, above 50) or spike count (below 60).
+  Each rule has a value, a below/above choice, a check box and a button that applies it alone;
+  **Apply checked rules** applies the checked ones as one undo step. The choices are remembered
+  between sessions. Clusters already good or mua are moved too; clusters without an `Amplitude`
+  value are not. The commands `:na 10`, `:nh 50` and `:ns 60` apply one rule without the dialog.
 - Optional unit classifier for the Template GUI (`phy[classifier]`, scikit-learn).
   `phy classifier-train` learns from curated datasets to suggest a `good`, `mua`
   or `noise` group for every cluster, from the template shape on the peak
@@ -61,7 +64,7 @@ behavior they verify rather than listed separately.
   trained model nothing changes. See
   [First-pass group suggestions](clustering.md#first-pass-group-suggestions).
 - A second toolbar row holds the curation commands: Merge mode, Merge, Split,
-  the Good, MUA, Noise and Unsorted groups, Label, Undo, Redo and Save. A group
+  the Good, MUA, Noise and Unsorted groups, Label, Noise rules, Undo, Redo and Save. A group
   button moves the Cluster View selection; its arrow moves the Similarity View
   selection or every selected cluster instead. The first row gains buttons for
   the previous and next batch of similar clusters, deselecting similar

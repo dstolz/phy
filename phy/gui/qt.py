@@ -87,6 +87,7 @@ from PyQt5.QtWidgets import (  # noqa
     QPushButton,
     QLabel,
     QCheckBox,
+    QComboBox,
     QPlainTextEdit,
     QLineEdit,
     QSlider,

@@ -230,14 +230,30 @@ Depending on the quality of the clusters, you can move them to the `good`, `mua`
 - move_similar_to_unsorted                 ctrl+u
 ```
 
-### Rejecting low-amplitude clusters
+### Marking clusters as noise by rules
 
-**Edit > Reject low amplitude** (`:na`) asks for a threshold and moves every cluster whose
-`Amplitude` is below it to `noise`. The threshold is 10 by default and is remembered between
-sessions; `:na 8` sets it without a prompt. All clusters are considered, including those hidden
-by the Cluster View filter and those already `good` or `mua`. Clusters without an `Amplitude`
-value are not changed, and the command needs the `Amplitude` column (`cluster_Amplitude.tsv`).
-A single undo restores every group.
+**Edit > Noise rules** (`Shift+N`, or the **Noise rules…** toolbar button) opens a dialog with
+three rules, each of which moves the clusters beyond a value to `noise`:
+
+| Rule | Default |
+|---|---|
+| Amplitude | below 10 |
+| Amplitude | above 50 |
+| Spike count | below 60 |
+
+For each rule, choose **below** or **above** and set the value. The icon button at the end of a
+row applies that rule alone. **Apply checked rules** applies all the rules whose box is checked: a
+cluster that matches at least one of them is moved. The dialog stays open while you work in the
+main window, and your values and choices are remembered between sessions.
+
+A cluster exactly at the value is not moved. All clusters are considered, including those hidden
+by the Cluster View filter and those already `good` or `mua`. The amplitude rules need the
+`Amplitude` column (`cluster_Amplitude.tsv`) and do not move clusters without a value. The spike
+count is the current one, after any split or merge.
+
+The commands `:na 10` (amplitude below), `:nh 50` (amplitude above) and `:ns 60` (spike count
+below) apply one rule without opening the dialog or changing its values. A single undo restores
+every group changed by a button or a command.
 
 
 ## First-pass group suggestions

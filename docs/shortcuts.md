@@ -35,6 +35,7 @@ Keyboard shortcuts
 - next                                     space
 - next_best                                down
 - next_merge_proposition                   alt+down
+- noise_rules                              shift+n
 - preview_merge                            p
 - previous                                 shift+space
 - previous_best                            up
@@ -59,6 +60,9 @@ Snippets
 - filter                                   :f
 - label                                    :l
 - merge                                    :g
+- noise_rules                              :nr
+- reject_few_spikes                        :ns
+- reject_high_amplitude                    :nh
 - reject_low_amplitude                     :na
 - select                                   :c
 - sort                                     :s

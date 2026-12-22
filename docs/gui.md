@@ -14,9 +14,10 @@ tabbed, floated outside the main window, duplicated, or closed.
 
 The first toolbar row moves through clusters: the arrows after **Clusters** move through the
 Cluster View, and those after **Similar** through the Similarity View. The second row changes
-clusters: Merge mode, Merge, Split, the cluster groups, Label, Undo, Redo, and Save. A group button
-such as **Good** moves the Cluster View selection; its arrow moves the Similarity View selection or
-every selected cluster instead. Hover over a button to see what it does and its keyboard shortcuts.
+clusters: Merge mode, Merge, Split, the cluster groups, Label, Noise rules, Undo, Redo, and Save. A
+group button such as **Good** moves the Cluster View selection; its arrow moves the Similarity View
+selection or every selected cluster instead. Hover over a button to see what it does and its keyboard
+shortcuts.
 Right-click a toolbar to hide a row, or drag a row by its handle to move it.
 
 Each graphical view has controls for:
