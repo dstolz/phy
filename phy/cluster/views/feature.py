@@ -87,12 +87,14 @@ class FeatureView(
 
     features : function
         Maps `(cluster_id, channel_ids=None, load_all=False)` to
-        `Bunch(data, channel_ids, channel_labels, spike_ids , masks)`.
+        `Bunch(data, channel_ids, channel_labels, spike_ids , masks, missing)`.
         * `data` is an `(n_spikes, n_channels, n_features)` array
         * `channel_ids` contains the channel ids of every row in `data`
         * `channel_labels` contains the channel labels of every row in `data`
         * `spike_ids` is a `(n_spikes,)` array
         * `masks` is an `(n_spikes, n_channels)` array
+        * `missing` is an optional `(n_spikes, n_channels)` boolean array, True where a spike
+          has no features on a channel: it is not drawn in the subplots of this channel
 
         This allows for a sparse format.
 
@@ -238,7 +240,8 @@ class FeatureView(
         return channel_id, pc
 
     def _get_axis_data(self, bunch, dim, cluster_id=None, load_all=None):
-        """Extract the points from the data on a given dimension.
+        """Extract the points from the data on a given dimension, NaN for the spikes without
+        features on it.
 
         bunch is returned by the features() function.
         dim is the string specifying the dimensions to extract for the data.
@@ -250,12 +253,16 @@ class FeatureView(
         channel_id, pc = self._get_channel_and_pc(dim)
         # Skip the plot if the channel id is not displayed.
         if channel_id not in bunch.channel_ids:  # pragma: no cover
-            return Bunch(data=np.zeros((bunch.data.shape[0],)))
+            return Bunch(data=np.full((bunch.data.shape[0],), np.nan))
         # Get the column index of the current channel in data.
         c = list(bunch.channel_ids).index(channel_id)
         if masks is not None:
             masks = masks[:, c]
-        return Bunch(data=self.feature_scaling * bunch.data[:, c, pc], masks=masks)
+        data = self.feature_scaling * bunch.data[:, c, pc]
+        missing = bunch.get('missing', None)
+        if missing is not None:
+            data = np.where(missing[:, c], np.nan, data)
+        return Bunch(data=data, masks=masks)
 
     def _get_axis_bounds(self, dim, bunch):
         """Return the min/max of an axis."""
@@ -303,17 +310,21 @@ class FeatureView(
                 )
             # Prepare the batch visual with all subplots
             # for the selected cluster.
+            # Do not draw the spikes that have no features on these channels.
+            shown = np.isfinite(px.data) & np.isfinite(py.data)
+            masks = _get_point_masks(clu_idx=clu_idx, masks=masks)
             batch = {
-                'x': px.data,
-                'y': py.data,
+                'x': px.data[shown],
+                'y': py.data[shown],
                 'color': color,
                 # Reduced marker size for background features
                 'size': self._marker_size,
-                'masks': _get_point_masks(clu_idx=clu_idx, masks=masks),
+                'masks': masks[shown] if np.shape(masks) == shown.shape else masks,
                 'data_bounds': data_bounds,
                 'box_index': (i, j),
             }
-            self._point_batches.append((cluster_id, batch))
+            if shown.any():
+                self._point_batches.append((cluster_id, batch))
             # Get the channel ids corresponding to the relative channel indices
             # specified in the dimensions. Channel 0 corresponds to the first
             # best channel for the selected cluster, and so on.
@@ -416,6 +427,14 @@ class FeatureView(
         if not fixed_channels or self.channel_ids is None:
             self.channel_ids = channel_ids
         assert len(self.channel_ids)
+
+        # The best channels of the other clusters may not include the displayed channels: load
+        # the features of these clusters on the displayed channels, as a split does.
+        for k, bunch in enumerate(bunchs):
+            if not np.isin(self.channel_ids, bunch.get('channel_ids', self.channel_ids)).all():
+                cluster_id = bunch.cluster_id
+                bunchs[k] = self.features(cluster_id, channel_ids=self.channel_ids)
+                bunchs[k].cluster_id = cluster_id
 
         # Channel labels.
         self.channel_labels = {}
@@ -663,9 +682,12 @@ class FeatureView(
             found = np.flatnonzero(np.asarray(p.spike_ids) == spike_id)
             if len(found):
                 k = int(found[0])
-                out.append(Bunch(box=p.box, x=p.x[k], y=p.y[k], data_bounds=p.data_bounds))
                 boxes.add(p.box)
-        if out or not self.channel_ids:
+                # The spike may have no features on the channels of this subplot.
+                if not np.isfinite([p.x[k], p.y[k]]).all():
+                    continue
+                out.append(Bunch(box=p.box, x=p.x[k], y=p.y[k], data_bounds=p.data_bounds))
+        if boxes or not self.channel_ids:
             return out
         # Another spike, placed like the lasso preview places the spikes of other views.
         bounds = {}
@@ -777,6 +799,7 @@ class FeatureView(
                 if inside is None:
                     inside = np.isin(p.spike_ids, self._split_preview_spike_ids)
                     inside_by_cluster[p.cluster_id] = inside
+                inside = inside & np.isfinite(p.x) & np.isfinite(p.y)
                 if not inside.any():
                     continue
                 visual.add_batch_data(
@@ -878,6 +901,6 @@ class FeatureView(
         spike_ids = np.concatenate(spike_ids)
 
         # Find lassoed spikes.
-        ind = self.canvas.lasso.in_polygon(pos)
+        ind = self._in_lasso(pos)
         self.canvas.lasso.clear()
         return np.unique(spike_ids[ind])

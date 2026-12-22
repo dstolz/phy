@@ -228,6 +228,21 @@ def test_metadata_descendants():
     assert meta.group(2) == 2
 
 
+def test_metadata_descendants_of_several_clusters():
+    """A split of several clusters at once must not mix their labels."""
+    meta = ClusterMeta()
+    meta.add_field('group')
+    meta.from_dict({0: {'group': 'good'}, 1: {'group': 'mua'}, 2: {}})
+    # 10 takes spikes from the three clusters, and 11, 12, 13 are what is left of them.
+    descendants = [(0, 10), (0, 11), (1, 10), (1, 12), (2, 10), (2, 13)]
+    meta.set_from_descendants(descendants, largest_old_cluster=0)
+    assert meta.group([10, 11, 12, 13]) == ['good', 'good', 'mua', None]
+
+    # The largest old cluster may not be an ascendant of a new cluster with a conflict.
+    meta.set_from_descendants([(0, 20), (1, 20), (2, 21)], largest_old_cluster=2)
+    assert meta.group([20, 21]) == ['good', None]
+
+
 def test_update_cluster_selection():
     clusters = [1, 2, 3]
     up = UpdateInfo(deleted=[2], added=[4, 0])

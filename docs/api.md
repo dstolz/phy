@@ -6017,7 +6017,8 @@ previewed here in the same way.
     Dictionary `{amplitudes_type: function}`, for different types of amplitudes.
 
     Each function maps `cluster_ids` to a list
-    `[Bunch(amplitudes, spike_ids, spike_times), ...]` for each cluster.
+    `[Bunch(amplitudes, spike_ids, spike_times), ...]` for each cluster. Spikes without
+    an amplitude (NaN) are not drawn, and the lasso and the threshold do not take them.
     Use `cluster_id=None` for background amplitudes.
 
 * `spike_amplitudes : function`
@@ -6454,6 +6455,9 @@ Set the value of one of several clusters.
 **`ClusterMeta.set_from_descendants(self, descendants, largest_old_cluster=None)`**
 
 Update metadata of some clusters given the metadata of their ascendants.
+
+A new cluster only inherits from its own ascendants: when a split takes spikes from
+several clusters at once, the rest of each cluster keeps the values of that cluster.
 
 **Parameters**
 
@@ -8043,12 +8047,14 @@ they show with `spikes_in_lasso()`, which needs `spike_features` and `spike_attr
 
 * `features : function`
     Maps `(cluster_id, channel_ids=None, load_all=False)` to
-    `Bunch(data, channel_ids, channel_labels, spike_ids , masks)`.
+    `Bunch(data, channel_ids, channel_labels, spike_ids , masks, missing)`.
     * `data` is an `(n_spikes, n_channels, n_features)` array
     * `channel_ids` contains the channel ids of every row in `data`
     * `channel_labels` contains the channel labels of every row in `data`
     * `spike_ids` is a `(n_spikes,)` array
     * `masks` is an `(n_spikes, n_channels)` array
+    * `missing` is an optional `(n_spikes, n_channels)` boolean array, True where a spike
+      has no features on a channel: it is not drawn in the subplots of this channel
 
     This allows for a sparse format.
 
@@ -11739,7 +11745,8 @@ Set whether automatic navigation and selection skip noise and MUA clusters.
 
 **`Supervisor.show_noise_rules(self)`**
 
-Open the dialog that marks clusters as noise by amplitude or spike count.
+Open the dialog that marks clusters as noise by amplitude or spike count, and takes
+artifact spikes out of clusters.
 
 ---
 
@@ -11812,6 +11819,23 @@ Transfer visible IDs into Cluster selection or the active Merge workspace.
 **`Supervisor.transfer_to_similarity(self, cluster_ids, callback=None)`**
 
 Transfer IDs from the current primary role into Similarity.
+
+---
+
+#### Supervisor.trim_artifact_spikes
+
+
+**`Supervisor.trim_artifact_spikes(self, n_sds=20, selected_only=False, callback=None)`**
+
+Move the spikes that are more than `n_sds` standard deviations away from the mean
+waveform of their cluster to one new noise cluster.
+
+The distance is the largest one over the samples and channels of the cluster, and the
+mean and SD do not include the artifacts. The trimmed clusters get a new id, as with a
+split, and keep their group and labels. By default all clusters are trimmed, including
+those that are hidden by the Cluster View filter, but never the noise clusters, those
+with too few spikes for a reliable SD, or those that would lose more than half of their
+spikes. The change is one undo step.
 
 ---
 
@@ -14747,7 +14771,8 @@ The choice is remembered across sessions.
 
 **`FeatureMixin.get_spike_feature_amplitudes(self, spike_ids, channel_id=None, channel_ids=None, pc=None, **kwargs)`**
 
-Return the features for the specified channel and PC.
+Return the features for the specified channel and PC, NaN for the spikes without
+features on this channel.
 
 ---
 
@@ -15443,7 +15468,8 @@ Return the depth of a cluster.
 
 **`TemplateController.get_spike_feature_amplitudes(self, spike_ids, channel_id=None, channel_ids=None, pc=None, **kwargs)`**
 
-Return the features for the specified channel and PC.
+Return the features for the specified channel and PC, NaN for the spikes without
+features on this channel.
 
 ---
 
@@ -16286,7 +16312,8 @@ Return the depth of a cluster.
 
 **`KwikController.get_spike_feature_amplitudes(self, spike_ids, channel_id=None, channel_ids=None, pc=None, **kwargs)`**
 
-Return the features for the specified channel and PC.
+Return the features for the specified channel and PC, NaN for the spikes without
+features on this channel.
 
 ---
 

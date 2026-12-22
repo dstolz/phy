@@ -233,7 +233,8 @@ Depending on the quality of the clusters, you can move them to the `good`, `mua`
 ### Marking clusters as noise by rules
 
 **Edit > Noise rules** (`Shift+N`, or the **Noise rules…** toolbar button) opens a dialog with
-three rules, each of which moves the clusters beyond a value to `noise`:
+three rules, each of which moves the clusters beyond a value to `noise` (a fourth one
+[removes single spikes](#removing-artifact-spikes-from-clusters)):
 
 | Rule | Default |
 |---|---|
@@ -254,6 +255,35 @@ count is the current one, after any split or merge.
 The commands `:na 10` (amplitude below), `:nh 50` (amplitude above) and `:ns 60` (spike count
 below) apply one rule without opening the dialog or changing its values. A single undo restores
 every group changed by a button or a command.
+
+### Removing artifact spikes from clusters
+
+The last rule of the **Noise rules** dialog does not classify clusters. It takes single spikes out
+of them: clear artifacts that the sorter put in a unit. phy never deletes spikes, so they move to
+one new `noise` cluster. The rest of each trimmed cluster gets a new id, as after a split, and
+keeps its group and labels.
+
+A spike is an artifact if its waveform is more than a number of standard deviations (**20 SD** by
+default) away from the mean waveform of its cluster, above or below, at one sample or more of one
+of the cluster's channels. The mean and SD are computed at every sample and channel, on up to 1000
+spikes, with the raw data filter of the Waveform View. They leave out the artifacts, which would
+otherwise inflate the SD and hide themselves in small clusters.
+
+The default is high on purpose. At 10 to 15 SD, many of the spikes found are real ones that overlap
+with a large spike of another unit; a few can remain at 20 SD on dense recordings. Look at the new
+noise cluster after applying the rule, and undo and raise the value if it holds real spikes.
+
+Choose **all clusters** or **selected clusters**, then click the button at the end of the row.
+**Apply checked rules** does not include this rule. These clusters are not trimmed:
+
+* `noise` clusters;
+* clusters with fewer than 30 spikes, whose SD is not reliable;
+* clusters that would lose more than half of their spikes;
+* clusters whose waveforms are not available, because the raw data are missing.
+
+Testing all clusters reads the waveform of every spike, which can take from seconds to minutes: a
+progress window lets you cancel, and nothing changes then. The command `:nt 20` trims all clusters
+without opening the dialog. A single undo puts every spike back.
 
 
 ## First-pass group suggestions

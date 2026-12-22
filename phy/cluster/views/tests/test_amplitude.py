@@ -504,3 +504,36 @@ def test_amplitude_view_shows_the_waveform_under_the_cursor(qtbot, gui):
     finally:
         _stop_and_close(qtbot, v)
     assert v._hover_popup is None
+
+
+@pytest.mark.parametrize('n_missing', [10, 50])
+def test_amplitude_view_does_not_draw_spikes_without_amplitude(qtbot, gui, n_missing):
+    n = 50
+    amplitudes = np.linspace(2, 5, n)
+    amplitudes[:n_missing] = np.nan
+
+    def get_amplitudes(cluster_ids, load_all=False):
+        return [
+            Bunch(
+                amplitudes=amplitudes.copy(),
+                spike_ids=np.arange(n),
+                spike_times=np.linspace(0, 1, n),
+            )
+            for _ in cluster_ids
+        ]
+
+    v = AmplitudeView(amplitudes=get_amplitudes, duration=1.0)
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    v.on_select(cluster_ids=[0])
+
+    for bunch in v._displayed_bunchs:
+        np.testing.assert_array_equal(bunch.spike_ids, np.arange(n_missing, n))
+        assert np.isfinite(bunch.pos).all()
+
+    for point in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        v.canvas.lasso.add(point)
+    np.testing.assert_array_equal(v.on_request_split(), np.arange(n_missing, n))
+
+    _stop_and_close(qtbot, v)

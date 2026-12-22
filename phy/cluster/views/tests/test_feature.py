@@ -262,3 +262,52 @@ def test_lasso_gestures_in_shortcut_reference(qtbot, gui):
 
     _stop_and_close(qtbot, feature)
     _stop_and_close(qtbot, scatter)
+
+
+def test_feature_view_does_not_draw_missing_features(qtbot, gui):
+    """Spikes without features on a channel are not drawn on the zero lines, and a cluster whose
+    best channels are not those displayed is loaded on the displayed channels."""
+    n = 40
+    rng = np.random.default_rng(0)
+    features = 1 + rng.random((2 * n, 4, 4))
+    missing = np.zeros((2 * n, 4), dtype=bool)
+    missing[:10, 0] = True  # some spikes of cluster 0 on channel 0
+    features[missing] = 0
+    best_channels = {0: [0, 1], 1: [2, 3]}
+
+    def get_features(cluster_id=None, channel_ids=None, load_all=None):
+        spike_ids = np.arange(2 * n) if cluster_id is None else n * cluster_id + np.arange(n)
+        channel_ids = best_channels[cluster_id] if channel_ids is None else channel_ids
+        return Bunch(
+            data=features[spike_ids][:, channel_ids],
+            missing=missing[spike_ids][:, channel_ids],
+            spike_ids=spike_ids,
+            channel_ids=channel_ids,
+        )
+
+    def get_time(cluster_id=None, load_all=None):
+        n_spikes = 2 * n if cluster_id is None else n
+        return Bunch(data=np.linspace(0.01, 0.99, n_spikes), lim=(0.0, 1.0))
+
+    v = FeatureView(features=get_features, attributes={'time': get_time})
+    with qtbot.waitExposed(v.canvas):
+        v.show()
+    v.attach(gui)
+    v.on_select(cluster_ids=[0, 1])
+
+    assert v.channel_ids[:2] == [0, 1]
+    batches = {(c, b['box_index']): b for c, b in v._point_batches}
+    for i, j, dim_x, dim_y in v._iter_subplots():
+        on_channel_0 = '0' in dim_x + dim_y
+        for cluster_id, expected in ((0, n - 10 * on_channel_0), (1, n)):
+            batch = batches[cluster_id, (i, j)]
+            assert len(batch['x']) == len(batch['y']) == expected
+            assert np.all(batch['x'] != 0) and np.all(batch['y'] != 0)
+
+    # A lasso around the whole subplot `time,0A` does not take the spikes without features.
+    v.canvas.lasso.box = (0, 0)
+    for point in ((-1.1, -1.1), (1.1, -1.1), (1.1, 1.1), (-1.1, 1.1)):
+        v.canvas.lasso.add(point)
+    np.testing.assert_array_equal(v.on_request_split(), np.arange(10, 2 * n))
+
+    _stop_and_close(qtbot, v)

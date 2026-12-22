@@ -224,9 +224,10 @@ def _accepts_channel_ids(split_waveforms):
 
 
 class _SplitProgress:
-    """Progress and cancellation of a box split that loads the waveforms of a whole cluster.
+    """Progress and cancellation of an action that loads the waveforms of whole clusters: a
+    box split, or trimming artifact spikes.
 
-    The waveforms are loaded on the GUI thread, because the split needs the selected spikes
+    The waveforms are loaded on the GUI thread, because a split needs the selected spikes
     as the return value of the synchronous `request_split` event. Nothing is shown for short
     loads, nor without a parent window. Once a load has lasted `delay` seconds, a window-modal
     progress dialog with a Cancel button appears, and Qt events are processed after every

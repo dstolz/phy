@@ -20,6 +20,7 @@ from pathlib import Path
 
 import numpy as np
 from phylib.io.array import SpikeSelector, _flatten
+from phylib.io.model import from_sparse
 from phylib.io.traces import extract_waveforms
 from phylib.stats import correlograms
 from phylib.utils import Bunch, connect, emit, unconnect
@@ -85,6 +86,7 @@ from ._cluster_data import (
     templates_are_normalized,
 )
 from ._cluster_data import sample_spikes_evenly as _sample_spikes_evenly
+from ._kilosort_features import kilosort_feature_channels
 from ._proposition_io import load_proposition_documents, write_review_document
 from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
@@ -482,6 +484,11 @@ class WaveformMixin:
             out[mask] = data
         return out
 
+    def _get_cluster_spike_waveforms(self, cluster_id, spike_ids):
+        """Return the waveforms of some spikes on the best channels of a cluster, for the rule
+        that takes artifact spikes out of clusters. See `_get_spike_waveforms()`."""
+        return self._get_spike_waveforms(spike_ids, self.get_best_channels(cluster_id))
+
     def _get_hover_spike_waveform(self, spike_id):
         """Return the waveform of a spike on the best channels of its cluster, for the
         Amplitude View popup."""
@@ -856,16 +863,18 @@ class FeatureMixin:
     def get_spike_feature_amplitudes(
         self, spike_ids, channel_id=None, channel_ids=None, pc=None, **kwargs
     ):
-        """Return the features for the specified channel and PC."""
+        """Return the features for the specified channel and PC, NaN for the spikes without
+        features on this channel."""
         if self.model.features is None:
             return
         channel_id = channel_id if channel_id is not None else channel_ids[0]
-        features = self._get_spike_features(spike_ids, [channel_id]).get('data', None)
+        bunch = self._get_spike_features(spike_ids, [channel_id])
+        features = bunch.get('data', None)
         if features is None:  # pragma: no cover
             return
         assert features.shape[0] == len(spike_ids)
         logger.log(5, 'Show channel %s and PC %s in amplitude view.', channel_id, pc)
-        return features[:, 0, pc or 0]
+        return np.where(bunch.missing[:, 0], np.nan, features[:, 0, pc or 0])
 
     def _get_amplitude_functions(self):
         amplitude_functions = super()._get_amplitude_functions()
@@ -936,14 +945,51 @@ class FeatureMixin:
         spike_times = self._get_spike_times_reordered(spike_ids)
         return Bunch(data=spike_times, spike_ids=spike_ids, lim=(0.0, self.model.duration))
 
+    def _get_corrected_feature_channels(self):
+        """Return the actual channels of the features when those in the dataset are wrong, or
+        None. See `phy.apps._kilosort_features`."""
+        if not hasattr(self, '_corrected_feature_channels'):
+            corrected = None
+            dir_path = getattr(self.model, 'dir_path', None)
+            sparse_features = getattr(self.model, 'sparse_features', None)
+            if dir_path is not None and sparse_features is not None:
+                try:
+                    corrected = kilosort_feature_channels(
+                        dir_path, self.model.spike_templates, sparse_features
+                    )
+                except Exception as e:
+                    # The file of Kilosort options is a pickle: reading it can fail in many ways.
+                    logger.warning('Could not check the channels of the PC features: %s', e)
+            self._corrected_feature_channels = corrected
+        return self._corrected_feature_channels
+
+    def _load_features(self, spike_ids, channel_ids):
+        """Return the features of some spikes on some channels, an array `(n_spikes, n_channels,
+        n_pcs)`, with zeros or NaN where a spike has no features."""
+        corrected = self._get_corrected_feature_channels()
+        if corrected is None:
+            return self.model.get_features(spike_ids, channel_ids)
+        spike_ids = np.asarray(spike_ids, dtype=np.int64)
+        data = np.asarray(self.model.sparse_features.data[spike_ids], dtype=np.float64)
+        return from_sparse(data, corrected.cols[corrected.spike_rows[spike_ids]], channel_ids)
+
     def _get_spike_features(self, spike_ids, channel_ids):
+        """Return the features of some spikes on some channels.
+
+        A sorter stores the features of a spike on a few channels only. In the returned Bunch,
+        `missing` is an `(n_spikes, n_channels)` boolean array telling where a spike has no
+        features: `data` is zero there, which is not a measured value.
+
+        """
         if len(spike_ids) == 0:  # pragma: no cover
             return Bunch()
         channel_ids = np.asarray(channel_ids, dtype=np.int64)
-        data = self.model.get_features(spike_ids, channel_ids)
+        data = self._load_features(spike_ids, channel_ids)
         assert data.shape[:2] == (len(spike_ids), len(channel_ids))
         # Replace NaN values by zeros.
         data[np.isnan(data)] = 0
+        # The features of a spike are never exactly zero on all the components of a channel.
+        missing = ~np.any(data, axis=2)
         assert data.shape[:2] == (len(spike_ids), len(channel_ids))
         assert np.isnan(data).sum() == 0
         channel_labels = self._get_channel_labels(channel_ids)
@@ -952,23 +998,42 @@ class FeatureMixin:
             spike_ids=spike_ids,
             channel_ids=channel_ids,
             channel_labels=channel_labels,
+            missing=missing,
         )
 
     def _get_features(self, cluster_id=None, channel_ids=None, load_all=False):
-        """Return the features of a given cluster on specified channels."""
+        """Return the features of a given cluster on specified channels.
+
+        By default, these are the best channels of the cluster, those on which most of its
+        spikes have features first.
+
+        """
         spike_ids = self._get_feature_view_spike_ids(cluster_id, load_all=load_all)
         if len(spike_ids) == 0:  # pragma: no cover
             return Bunch()
         # Use the best channels only if a cluster is specified and
         # channels are not specified.
-        if cluster_id is not None and channel_ids is None:
-            channel_ids = self.get_best_channels(cluster_id)
-        return self._get_spike_features(spike_ids, channel_ids)
+        if cluster_id is None or channel_ids is not None:
+            return self._get_spike_features(spike_ids, channel_ids)
+        bunch = self._get_spike_features(spike_ids, self.get_best_channels(cluster_id))
+        order = np.argsort(bunch.missing.mean(axis=0) > 0.5, kind='stable')
+        bunch.data = bunch.data[:, order]
+        bunch.missing = bunch.missing[:, order]
+        bunch.channel_ids = bunch.channel_ids[order]
+        bunch.channel_labels = [bunch.channel_labels[i] for i in order]
+        return bunch
+
+    def _get_best_feature_channel(self, cluster_id):
+        """Return the first channel of a cluster in the Feature View."""
+        channel_ids = self._get_features(cluster_id).get('channel_ids', None)
+        if channel_ids is None or not len(channel_ids):  # pragma: no cover
+            return self.get_best_channels(cluster_id)[0]
+        return int(channel_ids[0])
 
     def _get_lasso_spike_features(self, spike_ids, channel_ids):
         """Return the features of any spikes on some channels, as a split with the Feature View
-        lasso takes them, with NaN for the spikes that have no features. This places the spikes
-        shown in other views in the lasso preview.
+        lasso takes them, with NaN where a spike has no features. This places the spikes shown
+        in other views in the lasso preview.
 
         Return None when the features are computed from the waveforms of a subset of the spikes:
         their principal components depend on the spikes computed together.
@@ -978,9 +1043,10 @@ class FeatureMixin:
             return None
         spike_ids = np.asarray(spike_ids, dtype=np.int64)
         channel_ids = np.asarray(channel_ids, dtype=np.int64)
-        data = np.array(self.model.get_features(spike_ids, channel_ids), dtype=np.float64)
-        # Missing features are zeros in the Feature View, as in `_get_spike_features()`.
+        data = np.array(self._load_features(spike_ids, channel_ids), dtype=np.float64)
+        # Missing features are not drawn in the Feature View, see `_get_spike_features()`.
         data[np.isnan(data)] = 0
+        data[~np.any(data, axis=2)] = np.nan
         rows = getattr(self.model, 'features_rows', None)
         if rows is not None:  # pragma: no cover
             data[~np.isin(spike_ids, rows)] = np.nan
@@ -2427,6 +2493,7 @@ class BaseController:
             context=self.context,
             merge_propositions=merge_propositions,
             label_suggestions=label_suggestions,
+            spike_waveforms=getattr(self, '_get_cluster_spike_waveforms', None),
         )
         if self.unit_classifier is not None:
             self.unit_classifier.attach(supervisor)
@@ -3127,7 +3194,12 @@ class BaseController:
         channel_ids = self.get_best_channels(first_cluster)
         channel_id = channel_ids[0]
         if name in ('feature', 'raw'):
-            channel_id = self.selection.get('channel_id', channel_id)
+            selected = self.selection.get('channel_id', None)
+            if selected is not None:
+                channel_id = selected
+            elif name == 'feature' and self.model.features is not None:
+                # The best channel may have no features for this cluster.
+                channel_id = self._get_best_feature_channel(first_cluster)
         return self._get_amplitude_functions()[name](
             spike_ids,
             channel_ids=channel_ids,

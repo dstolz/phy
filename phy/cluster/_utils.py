@@ -228,6 +228,9 @@ class ClusterMeta:
     def set_from_descendants(self, descendants, largest_old_cluster=None):
         """Update metadata of some clusters given the metadata of their ascendants.
 
+        A new cluster only inherits from its own ascendants: when a split takes spikes from
+        several clusters at once, the rest of each cluster keeps the values of that cluster.
+
         Parameters
         ----------
 
@@ -237,34 +240,41 @@ class ClusterMeta:
             If available, the cluster id of the largest old cluster, used as a reference.
 
         """
+        # This maps every new cluster to its old clusters.
+        parents = {}
+        for old, new in descendants:
+            parents.setdefault(new, []).append(old)
         for field in self.fields:
             # Consider the default value for the current field.
             default = self._fields[field]
-            # This maps old cluster ids to their values.
+            # This maps old cluster ids to their values, before any new value is set.
             old_values = {old: self.get(field, old) for old, _ in descendants}
-            # This is the set of new clusters.
-            new_clusters = {new for _, new in descendants}
-            # This is the set of old non-default values.
-            old_values_set = set(old_values.values())
-            if default in old_values_set:
-                old_values_set.remove(default)
-            # old_values_set contains all non-default values of the modified clusters.
-            n = len(old_values_set)
-            if n == 0:
-                # If this set is empty, it means no old clusters had a value.
-                continue
-            elif n == 1:
-                # If all old clusters had the same non-default value, this will be the
-                # value of the new clusters.
-                new_value = old_values_set.pop()
-            else:
-                # Otherwise, there is a conflict between several possible old values.
-                # We ensure that the largest old cluster is specified.
-                assert largest_old_cluster is not None
-                # We choose this value.
-                new_value = old_values[largest_old_cluster]
-            # Set the new value to all new clusters that don't already have a non-default value.
-            for new in new_clusters:
+            for new, old_clusters in parents.items():
+                # These are the old clusters of this new cluster with a non-default value.
+                with_value = [old for old in old_clusters if old_values[old] != default]
+                # This is the set of old non-default values.
+                old_values_set = {old_values[old] for old in with_value}
+                n = len(old_values_set)
+                if n == 0:
+                    # If this set is empty, it means no old clusters had a value.
+                    continue
+                elif n == 1:
+                    # If all old clusters had the same non-default value, this will be the
+                    # value of the new cluster.
+                    new_value = old_values_set.pop()
+                else:
+                    # Otherwise, there is a conflict between several possible old values.
+                    # We ensure that the largest old cluster is specified.
+                    assert largest_old_cluster is not None
+                    # We choose this value. The largest of all the old clusters may not be one
+                    # of this new cluster's when the spikes are assigned to several clusters.
+                    reference = (
+                        largest_old_cluster
+                        if largest_old_cluster in old_clusters
+                        else min(with_value)
+                    )
+                    new_value = old_values[reference]
+                # Do not replace a non-default value.
                 if self.get(field, new) == default:
                     self.set(field, new, new_value, add_to_stack=False)
                     self._inherited.append((new, field, new_value))

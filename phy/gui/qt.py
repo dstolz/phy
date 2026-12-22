@@ -95,6 +95,7 @@ from PyQt5.QtWidgets import (  # noqa
     QStyledItemDelegate,
     QStyleOptionViewItem,
     QDoubleSpinBox,
+    QFrame,
     QMessageBox,
     QApplication,
     QMenu,

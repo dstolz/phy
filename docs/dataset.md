@@ -158,7 +158,7 @@ Most real sorting exports should also contain the following files:
 | `whitening_mat.npy` | `(n_channels, n_channels)` whitening matrix. |
 | `whitening_mat_inv.npy` | `(n_channels, n_channels)` inverse whitening matrix used to display unwhitened templates. If absent, phy computes and writes it. |
 | `pc_features.npy` | `(n_spikes_subset, n_pcs, n_channels_loc)` floating-point principal-component features used by the Feature View. phy swaps the last two axes on load, so `model.get_features()` returns `(n_spikes, n_channels, n_pcs)`. |
-| `pc_feature_ind.npy` | `(n_templates, n_channels_loc)` channel indices corresponding to PC features. |
+| `pc_feature_ind.npy` | `(n_templates, n_channels_loc)` channel indices corresponding to PC features. Kilosort 4.1.7 writes wrong channels here for some spikes; the Template GUI finds the actual ones with `ops.npy` and `spike_detection_templates.npy`, so keep these files in the dataset. |
 | `template_features.npy` | `(n_spikes_subset, n_template_features)` projections onto nearby templates. |
 | `template_feature_ind.npy` | `(n_templates, n_template_features)` template indices corresponding to template features. |
 

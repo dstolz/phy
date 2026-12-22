@@ -69,6 +69,7 @@ Snippets
 - split                                    :k
 - split_good                               :kg
 - split_noise                              :kn
+- trim_artifact_spikes                     :nt
 
 BaseController
 --------------

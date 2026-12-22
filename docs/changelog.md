@@ -54,6 +54,12 @@ behavior they verify rather than listed separately.
   **Apply checked rules** applies the checked ones as one undo step. The choices are remembered
   between sessions. Clusters already good or mua are moved too; clusters without an `Amplitude`
   value are not. The commands `:na 10`, `:nh 50` and `:ns 60` apply one rule without the dialog.
+- The **Noise rules** dialog can also remove artifact spikes from clusters without classifying
+  the clusters: the spikes more than 20 SD (by default) away from the mean waveform of their
+  cluster move to one new `noise` cluster, and the trimmed clusters keep their group and labels.
+  The rule applies to all clusters or to the selected ones, as one undo step, and `:nt 20` applies
+  it without the dialog. See
+  [Removing artifact spikes from clusters](clustering.md#removing-artifact-spikes-from-clusters).
 - Optional unit classifier for the Template GUI (`phy[classifier]`, scikit-learn).
   `phy classifier-train` learns from curated datasets to suggest a `good`, `mua`
   or `noise` group for every cluster, from the template shape on the peak
@@ -345,6 +351,20 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- The Feature and Amplitude Views use the actual channels of the features exported by
+  Kilosort 4.1.7. When the spikes of a detection template are in several clusters, Kilosort
+  writes the wrong channels in `pc_feature_ind.npy` for some of the features, and replaces
+  others by zeros. phy finds the actual channels from the files of the dataset, which it does
+  not change; the log tells how many spikes are concerned. Features that Kilosort replaced by
+  zeros cannot be recovered. Lasso and threshold splits on features, and the example
+  recluster plugin, use the actual channels too.
+- The Feature and Amplitude Views no longer draw on the zero lines the spikes that have no
+  features on a channel. These spikes are not drawn, and a lasso or an amplitude threshold
+  does not take them. By default, both views start with the best channels on which most
+  spikes of the cluster have features.
+- With several clusters selected, the Feature View shows the features of each cluster on the
+  displayed channels, also when they are not among the best channels of the cluster. It used
+  to draw such a cluster on the zero lines.
 - The default colors of the Trace View traces follow the depth of the channels.
   The gradient used to follow the channel index, between two dark colors that
   were hard to tell apart, so it did not show depth unless the channels were
@@ -354,6 +374,9 @@ behavior they verify rather than listed separately.
   before the window had its full size, so the views came back squeezed and then
   stretched out of proportion, differently in each session. A layout saved by
   an earlier phy is restored correctly too.
+- Splitting spikes from several clusters at once no longer mixes their groups and labels. What is
+  left of each cluster keeps its own; every new cluster used to get those of one of the clusters,
+  so that an unsorted or `mua` cluster could become `good`.
 - A cluster made by a merge or a split keeps the group and labels it inherited
   from its parents when a later label change is undone. Undo used to rebuild the
   labels without the inherited values, so the new cluster silently became

@@ -41,16 +41,22 @@ from ._history import GlobalHistory
 from ._merge_preview import MergePreview
 from ._noise_rules import (
     DEFAULT_NOISE_RULES,
+    MIN_TRIM_SPIKES,
     NoiseRulesDialog,
+    TrimRule,
     default_noise_rule,
+    iter_artifact_spikes,
     noise_rules_from_state,
     noise_rules_to_state,
+    trim_rule_from_state,
+    trim_rule_to_state,
 )
 from ._proposition_view import MergePropositionsView
 from ._propositions import PropositionStatus
 from ._selection import CurationSelectionController, SelectionChange
 from ._utils import UpdateInfo, create_cluster_meta
 from .clustering import Clustering
+from .views.waveform import _SplitProgress
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +79,11 @@ def _process_ups(ups):  # pragma: no cover
     for other in ups[1:]:
         up.update(other)
     return up
+
+
+def _count(items, noun):
+    """Return the number of items as text, for example `1 spike` or `2 spikes`."""
+    return f'{len(items)} {noun}{"" if len(items) == 1 else "s"}'
 
 
 def _ensure_all_ints(l):
@@ -753,6 +764,7 @@ class ActionCreator:
         'reject_low_amplitude': 'na',
         'reject_high_amplitude': 'nh',
         'reject_few_spikes': 'ns',
+        'trim_artifact_spikes': 'nt',
         'merge': 'g',
         'split': 'k',
         'split_good': 'kg',
@@ -873,11 +885,17 @@ class ActionCreator:
                 self.supervisor.show_noise_rules,
                 name='noise_rules',
                 icon='f1de',
-                tooltip='Mark clusters as noise by amplitude or spike count',
+                tooltip='Mark clusters as noise by amplitude or spike count, or remove '
+                'artifact spikes',
             )
         # The dialog replaces these in the menu; they remain as commands to type.
         edit_menu = self.edit_actions.gui.get_menu(self.edit_actions.menu)
-        for name in ('reject_low_amplitude', 'reject_high_amplitude', 'reject_few_spikes'):
+        for name in (
+            'reject_low_amplitude',
+            'reject_high_amplitude',
+            'reject_few_spikes',
+            'trim_artifact_spikes',
+        ):
             self.add(w, name, prompt=True, n_args=1)
             edit_menu.removeAction(self.edit_actions.get(name))
         self.edit_actions.separator()
@@ -1141,6 +1159,8 @@ class Supervisor:
     """
 
     default_n_similar_clusters_to_select = 15
+    # Seconds after which trimming artifact spikes shows a progress dialog.
+    trim_progress_delay = 1.0
 
     def __init__(
         self,
@@ -1157,8 +1177,11 @@ class Supervisor:
         merge_propositions=None,
         similarity_columns=None,
         label_suggestions=None,
+        spike_waveforms=None,
     ):
         super().__init__()
+        # Function (cluster_id, spike_ids) => array (n_spikes, n_samples, n_channels) or None.
+        self.spike_waveforms = spike_waveforms
         # Function cluster_id => (group, confidence) or None: the unit classifier.
         self.label_suggestions = label_suggestions
         self.context = context
@@ -1187,6 +1210,7 @@ class Supervisor:
         self.skip_masked_clusters = self._validate_skip_masked_clusters(skip_masked_clusters)
         # The choices made in the noise rules dialog, and the dialog once it has been opened.
         self.noise_rules = DEFAULT_NOISE_RULES
+        self.trim_rule = TrimRule()
         self._noise_rules_dialog = None
 
         # Cluster metrics.
@@ -1366,6 +1390,7 @@ class Supervisor:
         gui.state['n_similar_clusters_to_select'] = self.n_similar_clusters_to_select
         gui.state['skip_masked_clusters'] = self.skip_masked_clusters
         gui.state['noise_rules'] = noise_rules_to_state(self.noise_rules)
+        gui.state['trim_rule'] = trim_rule_to_state(self.trim_rule)
         if self._noise_rules_dialog is not None:
             self._noise_rules_dialog.close()
             self._noise_rules_dialog = None
@@ -2213,6 +2238,7 @@ class Supervisor:
             'reject_low_amplitude',
             'reject_high_amplitude',
             'reject_few_spikes',
+            'trim_artifact_spikes',
             'select',
             'select_all',
             'select_all_good',
@@ -2258,6 +2284,7 @@ class Supervisor:
             'reject_low_amplitude',
             'reject_high_amplitude',
             'reject_few_spikes',
+            'trim_artifact_spikes',
             'undo',
             'redo',
             'save',
@@ -2518,6 +2545,7 @@ class Supervisor:
             )
 
         self.noise_rules = noise_rules_from_state(gui.state)
+        self.trim_rule = trim_rule_from_state(gui.state)
 
         # Make sure the selected field in cluster and similarity views are saved in the local
         # supervisor state, as this information is dataset-dependent.
@@ -2885,11 +2913,19 @@ class Supervisor:
     # -------------------------------------------------------------------------
 
     def show_noise_rules(self):
-        """Open the dialog that marks clusters as noise by amplitude or spike count."""
+        """Open the dialog that marks clusters as noise by amplitude or spike count, and takes
+        artifact spikes out of clusters."""
         if self._noise_rules_dialog is None:
-            dialog = NoiseRulesDialog(self.noise_rules, parent=self.gui)
+            dialog = NoiseRulesDialog(
+                self.noise_rules,
+                trim_rule=self.trim_rule,
+                can_trim=self.spike_waveforms is not None,
+                parent=self.gui,
+            )
             dialog.rules_changed.connect(self._set_noise_rules)
             dialog.apply_requested.connect(self._request_noise_rules)
+            dialog.trim_rule_changed.connect(self._set_trim_rule)
+            dialog.trim_requested.connect(self._request_trim)
             self._noise_rules_dialog = dialog
         self._noise_rules_dialog.show()
         self._noise_rules_dialog.raise_()
@@ -2898,14 +2934,24 @@ class Supervisor:
     def _set_noise_rules(self, rules):
         self.noise_rules = rules
 
+    def _set_trim_rule(self, rule):
+        self.trim_rule = rule
+
     def _request_noise_rules(self, rules):
         """Apply rules from the dialog, as an action."""
+        self._request_noise_action('apply_noise_rules', rules)
+
+    def _request_trim(self, rule):
+        """Apply the trim rule from the dialog, as an action."""
+        self._request_noise_action('trim_artifact_spikes', rule.n_sds, rule.selected_only)
+
+    def _request_noise_action(self, name, *args):
         if self.selection.state.is_merge_mode:
             self._show_noise_rules_message('Leave Merge mode to apply noise rules.')
         elif self.merge_preview.is_active:
             self._show_noise_rules_message('Leave the merge preview to apply noise rules.')
         else:
-            emit('action', self.action_creator, 'apply_noise_rules', rules)
+            emit('action', self.action_creator, name, *args)
 
     def _show_noise_rules_message(self, message):
         if self.gui is not None:
@@ -2990,6 +3036,132 @@ class Supervisor:
     def reject_few_spikes(self, threshold=60, callback=None):
         """Move every cluster with fewer than `threshold` spikes to the noise group."""
         return self._apply_default_noise_rule('few_spikes', threshold, callback)
+
+    def trim_artifact_spikes(self, n_sds=20, selected_only=False, callback=None):
+        """Move the spikes that are more than `n_sds` standard deviations away from the mean
+        waveform of their cluster to one new noise cluster.
+
+        The distance is the largest one over the samples and channels of the cluster, and the
+        mean and SD do not include the artifacts. The trimmed clusters get a new id, as with a
+        split, and keep their group and labels. By default all clusters are trimmed, including
+        those that are hidden by the Cluster View filter, but never the noise clusters, those
+        with too few spikes for a reliable SD, or those that would lose more than half of their
+        spikes. The change is one undo step.
+
+        """
+        self._settle_selection()
+        output = None
+        if self.selection.state.is_merge_mode:
+            logger.warning('Trimming spikes is unavailable in Merge mode.')
+        elif self.spike_waveforms is None:
+            self._show_noise_rules_message('This dataset has no spike waveforms.')
+        else:
+            try:
+                rule = TrimRule(n_sds=n_sds, selected_only=selected_only)
+            except ValueError as e:
+                logger.warning(str(e))
+                self._show_noise_rules_message(str(e))
+            else:
+                output = self._trim_artifact_spikes(rule)
+        if callback is not None:
+            callback(output)
+        return output
+
+    def _trim_artifact_spikes(self, rule):
+        cluster_ids = self.selected if rule.selected_only else self.clustering.cluster_ids
+        cluster_ids = [
+            c for c in map(int, cluster_ids) if self.cluster_meta.get('group', c) != 'noise'
+        ]
+        found = self._find_artifact_spikes(cluster_ids, rule.n_sds)
+        if found is None:
+            self._show_noise_rules_message('Cancelled: no spike was moved.')
+            return
+        artifacts, skipped = found
+        messages = [f'No spike is beyond {rule.n_sds:g} SD of the mean waveform of its cluster.']
+        out = None
+        if artifacts:
+            spike_ids = np.sort(np.concatenate(list(artifacts.values())))
+            out, noise_id = self._move_spikes_to_noise(spike_ids)
+            messages = [
+                f'Moved {_count(spike_ids, "spike")} beyond {rule.n_sds:g} SD from '
+                f'{_count(artifacts, "cluster")} to the new noise cluster {noise_id}.'
+            ]
+        for reason, ids in skipped.items():
+            if ids:
+                messages.append(f'{_count(ids, "cluster")} not trimmed: {reason}.')
+                logger.info('Clusters not trimmed (%s): %s.', reason, ', '.join(map(str, ids)))
+        logger.info(messages[0])
+        self._show_noise_rules_message(' '.join(messages))
+        return out
+
+    def _find_artifact_spikes(self, cluster_ids, n_sds):
+        """Return the artifact spikes of every cluster that has some, and the clusters that
+        cannot be trimmed for every reason, or None if the user cancels."""
+        artifacts = {}
+        few = f'fewer than {MIN_TRIM_SPIKES} spikes'
+        missing = 'no waveforms'
+        most = 'more than half of the spikes would be moved'
+        skipped = {few: [], missing: [], most: []}
+        spikes_per_cluster = self.clustering.spikes_per_cluster
+        n_total = sum(len(spikes_per_cluster[c]) for c in cluster_ids)
+        n_done = 0
+        # The progress dialog blocks its parent and the main window: no other action can start.
+        dialog = self._noise_rules_dialog
+        parent = dialog if dialog is not None and dialog.isVisible() else self.gui
+        progress = _SplitProgress(parent, 'Trim artifact spikes', self.trim_progress_delay)
+        try:
+            for i, cluster_id in enumerate(cluster_ids):
+                spike_ids = spikes_per_cluster[cluster_id]
+                text = f'Testing the spikes of cluster {cluster_id} ({i + 1}/{len(cluster_ids)})'
+                n_before = n_done
+                found = []
+                if len(spike_ids) < MIN_TRIM_SPIKES:
+                    skipped[few].append(cluster_id)
+                else:
+                    load = partial(self.spike_waveforms, cluster_id)
+                    for n_tested, batch in iter_artifact_spikes(spike_ids, load, n_sds):
+                        if batch is None:
+                            skipped[missing].append(cluster_id)
+                            found = []
+                            break
+                        found.append(batch)
+                        n_done += n_tested
+                        if not progress.update(text, n_done, n_total):
+                            return
+                n_done = n_before + len(spike_ids)
+                found = np.concatenate(found or [[]]).astype(np.int64)
+                if 2 * len(found) > len(spike_ids):
+                    # The mean waveform does not describe this cluster, or the threshold is low.
+                    skipped[most].append(cluster_id)
+                elif len(found):
+                    artifacts[cluster_id] = found
+        finally:
+            progress.close()
+        return artifacts, skipped
+
+    def _move_spikes_to_noise(self, spike_ids):
+        """Move spikes of any clusters to one new noise cluster, as one undo step, and keep the
+        selection on the same units. Return the update and the id of the noise cluster."""
+        selection_before = self.selection.snapshot()
+        out = self.clustering.split(spike_ids)
+        noise_id = int(self.clustering.spike_clusters[spike_ids[0]])
+        self.cluster_meta.set('group', [noise_id], 'noise')
+        # The rest of a trimmed cluster has a new id.
+        new_ids = {int(old): int(new) for old, new in out.descendants if new != noise_id}
+        change = self.selection.set_normal_selection(
+            tuple(new_ids.get(c, c) for c in selection_before.cluster_ids),
+            tuple(new_ids.get(c, c) for c in selection_before.similar_ids),
+        )
+        self._apply_selection_change(change)
+        self._refresh_propositions()
+        self._global_history.action(
+            self.clustering,
+            self.cluster_meta,
+            description='trim_artifact_spikes',
+            selection_before=selection_before,
+            selection_after=self.selection.snapshot(),
+        )
+        return out, noise_id
 
     # Unit classifier suggestions
     # -------------------------------------------------------------------------

@@ -419,6 +419,11 @@ This view shows the principal component features of a selection of spikes in the
 
 Background spikes from all clusters are shown in grey.
 
+Spike sorters store the features of a spike on a few channels only. A spike that has no
+features on a channel is not drawn in the subplots of this channel, and a lasso there does not
+take it. The view starts with the best channels on which most spikes of the first selected
+cluster have features. The same holds for the `feature` amplitudes of the Amplitude View.
+
 Rest the mouse cursor on a point to draw that spike as a larger white point in
 every subplot, highlight its waveform in white in the Waveform View, and name the spike and its cluster in the Waveform View's
 status bar. The spikes of the selected clusters are found before the gray

@@ -50,7 +50,8 @@ class AmplitudeView(
         Dictionary `{amplitudes_type: function}`, for different types of amplitudes.
 
         Each function maps `cluster_ids` to a list
-        `[Bunch(amplitudes, spike_ids, spike_times), ...]` for each cluster.
+        `[Bunch(amplitudes, spike_ids, spike_times), ...]` for each cluster. Spikes without
+        an amplitude (NaN) are not drawn, and the lasso and the threshold do not take them.
         Use `cluster_id=None` for background amplitudes.
     spike_amplitudes : function
         Optional function `(spike_ids, amplitudes_type) => Bunch(spike_times, amplitudes)`,
@@ -256,7 +257,7 @@ class AmplitudeView(
     def _plot_cluster(self, bunch):
         """Make the scatter plot."""
         ms = self._marker_size
-        if not len(bunch.histogram):
+        if not len(bunch.histogram) or not len(bunch.amplitudes):
             return
 
         # Histogram in the background.
@@ -334,6 +335,12 @@ class AmplitudeView(
             bunch.spike_times = spike_times
             bunch.amplitudes = amplitudes
             if not for_split:
+                # Spikes without an amplitude, such as those without features on the channel.
+                finite = np.isfinite(amplitudes)
+                if not finite.all():
+                    bunch.spike_ids = spike_ids = spike_ids[finite]
+                    bunch.spike_times = spike_times = spike_times[finite]
+                    bunch.amplitudes = amplitudes = amplitudes[finite]
                 # Ensure that bunch.pos exists, as it used by the LassoMixin.
                 bunch.pos = np.c_[spike_times, amplitudes]
                 assert bunch.pos.ndim == 2
@@ -357,7 +364,7 @@ class AmplitudeView(
         bunchs = self._add_histograms(bunchs)
         self._displayed_bunchs = tuple(bunchs)
         # Use the same scale for all histograms.
-        self._ylim = max(bunch.histogram.max() for bunch in bunchs) if bunchs else 1.0
+        self._ylim = max(bunch.histogram.max() for bunch in bunchs) or 1.0
 
         self.visual.reset_batch()
         self.hist_visual.reset_batch()

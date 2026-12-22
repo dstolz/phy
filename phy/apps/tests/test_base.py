@@ -1175,6 +1175,35 @@ def test_spike_waveforms_are_preprocessed_like_the_display(tempdir):
         controller.close()
 
 
+def test_trim_artifact_spikes_of_the_displayed_waveforms(tempdir):
+    controller = _mock_controller(tempdir, MyControllerW)
+    supervisor = controller.supervisor
+    try:
+        spike_ids = supervisor.clustering.spikes_per_cluster[0]
+        channel_ids = controller.get_best_channels(0)
+        artifact = int(spike_ids[len(spike_ids) // 2])
+        rng = np.random.default_rng(0)
+        shape = (controller.model.n_spikes, MyModel.n_samples_waveforms)
+        noise = rng.normal(size=shape)
+        noise[artifact, 40:60] += 500
+
+        def get_waveforms(ids, channels):
+            np.testing.assert_array_equal(channels, channel_ids)
+            return np.repeat(noise[ids][:, :, np.newaxis], len(channels), axis=2)
+
+        controller.model.get_waveforms = get_waveforms
+        controller.get_best_channels = lambda cluster_id: channel_ids
+        np.testing.assert_allclose(
+            supervisor.spike_waveforms(0, spike_ids[:5]),
+            controller._preprocess_waveforms(get_waveforms(spike_ids[:5], channel_ids)),
+            rtol=1e-5,
+        )
+        artifacts, _ = supervisor._find_artifact_spikes([0], 20)
+        assert {c: ids.tolist() for c, ids in artifacts.items()} == {0: [artifact]}
+    finally:
+        controller.close()
+
+
 def test_hover_spike_waveform_follows_the_clustering(tempdir):
     controller = _mock_controller(tempdir, MyControllerW)
     try:
