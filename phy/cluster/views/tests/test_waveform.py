@@ -115,8 +115,12 @@ def test_waveform_view(qtbot, tempdir, gui):
     def on_select_channel(sender, channel_id=None, button=None, key=None):
         _clicked.append((channel_id, button, key))
 
+    # The labels above the waveforms move the channel subplots down: click in that of channel 2.
+    width, height = v.canvas.get_size()
+    x, y = v.boxed.box_pos[2]
+    pos = ((x + 1) * width / 2, (1 - y) * height / 2)
     key_press(qtbot, v.canvas, '2')
-    mouse_click(qtbot, v.canvas, pos=(0.0, 0.0), button='Left')
+    mouse_click(qtbot, v.canvas, pos=pos, button='Left')
     key_release(qtbot, v.canvas, '2')
 
     assert _clicked == [(2, 'Left', 2)]

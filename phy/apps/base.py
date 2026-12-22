@@ -686,6 +686,8 @@ class WaveformMixin:
             spike_waveforms=self._get_spike_waveforms,
             # The raw data filter changes the waveforms that the split boxes test.
             split_cache_key=lambda: self.raw_data_filter.current,
+            channel_shanks=getattr(self.model, 'channel_shanks', None),
+            channel_probes=getattr(self.model, 'channel_probes', None),
         )
         view.ex_status = self.raw_data_filter.current
         preview_amplitude_cache = {}

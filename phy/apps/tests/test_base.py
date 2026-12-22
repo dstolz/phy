@@ -194,6 +194,19 @@ def _mock_controller(tempdir, cls):
     )
 
 
+def test_waveform_view_channel_shanks(qtbot, tempdir):
+    # The Waveform View labels the shanks of the model.
+    controller = _mock_controller(tempdir, MyControllerW)
+    try:
+        controller.model.channel_shanks = np.repeat([1, 2], MyModel.n_channels // 2)
+        view = controller.create_waveform_view()
+        assert view._shank_labels == ['Shank 1'] * 4 + ['Shank 2'] * 4
+        assert view.max_n_clusters == 32
+        view.close()
+    finally:
+        controller.close()
+
+
 def test_correlogram_transfer_request_preserves_effective_selection(qtbot, tempdir):
     controller = _mock_controller(tempdir, MyController)
     gui = controller.create_gui(do_prompt_save=False)

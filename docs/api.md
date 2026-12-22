@@ -3123,7 +3123,7 @@ Context manager to temporary change the active box.
 
 **`Boxed.update(self)`**
 
-Update all visuals in the attached canvas.
+Update all visuals in the attached canvas, and emit `layout_updated`.
 
 ---
 
@@ -13604,6 +13604,12 @@ Create a box from two opposite corners `(x, y)`, in any order.
 This view shows the waveforms of the selected clusters, on relevant channels,
 following the probe geometry.
 
+The number of every cluster is written in its color above its waveforms, at the top of every
+column of channels of every shank that it is displayed on. Numbers too wide for the space
+between the waveforms of neighboring clusters are stacked. With several shanks, the label of
+every displayed shank is written above its waveforms. `toggle_show_labels` hides these labels
+together with the channel labels.
+
 With one cluster selected, voltage/time boxes drawn on the individual waveforms
 (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
 and the split action (`K`) moves those spikes to a new cluster. A box applies to the
@@ -13690,6 +13696,12 @@ created. **Help > Show shortcuts and commands** lists the box gestures with this
     return different waveforms for the same spikes, such as the name of the raw data
     filter. The view keeps the waveforms it has tested on the box channels while this
     value and the cluster stay the same, up to `split_preview_cache_bytes`.
+
+* `channel_shanks : array-like (optional)`
+    The shank index of every channel of the recording, relative to its probe.
+
+* `channel_probes : array-like (optional)`
+    The probe index of every channel of the recording.
 
 ---
 
@@ -14116,7 +14128,7 @@ Switch to the `mean_waveforms` type, if it is available.
 
 **`WaveformView.toggle_show_labels(self, checked)`**
 
-Whether to show the channel ids or not.
+Whether to show the channel ids, the cluster numbers and the shank labels or not.
 
 ---
 

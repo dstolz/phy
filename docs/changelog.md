@@ -25,6 +25,9 @@ behavior they verify rather than listed separately.
   outlines the two clusters in the cluster and similarity tables and dims the other clusters in the
   Waveform, Feature, Amplitude and Probe views. Clicking a cell selects its two clusters.
   **Toggle sort by similarity** in the view menu puts similar clusters next to each other.
+- The Waveform View writes the number of each cluster in its color above its waveforms, at the top
+  of every column of channels, and, when the recording has several shanks, the label of each
+  displayed shank above its waveforms. `Ctrl+L` toggles them together with the channel labels.
 - **Missed Spikes View** (**View > Add view**): for each selected cluster, the histogram of its spike
   amplitudes with a Gaussian fitted to the part above the detection threshold, following
   Hill et al. (2011). The shaded tail below the threshold is the estimated number of spikes
@@ -493,6 +496,7 @@ behavior they verify rather than listed separately.
 
 ### Changed
 
+- The Waveform View displays up to 32 selected clusters instead of 8.
 - The Template GUI ranks similar clusters by primary channel similarity instead
   of template similarity. Restore template similarity from **Select > Similarity
   metric**.

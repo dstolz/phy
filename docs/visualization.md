@@ -218,6 +218,16 @@ The parameter `controller.batch_size_waveforms=10`, by default, specifies the nu
 
 You can select a channel with **Control+click** (this impacts the feature view). You can change the scaling of the channel positions and the waveforms.
 
+At most 32 selected clusters are displayed, the first ones in the selection order
+(`WaveformView.max_n_clusters`).
+
+The number of each cluster is written in its color above its waveforms, at the
+top of every column of channels. Numbers that are too wide to fit side by side
+are stacked; zoom in to spread them out. When the recording has several shanks
+(or probes), the label of each displayed shank, from `channel_shanks.npy`, is
+written above its waveforms. `Ctrl+L` hides or shows these labels together with
+the channel labels.
+
 ![image](https://user-images.githubusercontent.com/1942359/58951290-0414f200-8791-11e9-8858-096fa3f5dee4.png)
 
 You can show: spike waveforms, mean spike waveforms, or template waveforms (`toggle_mean_waveforms` and `toggle_templates` actions).

@@ -342,9 +342,71 @@ def _evenly_spaced(values, n):
     return values[np.linspace(0, len(values) - 1, n).round().astype(np.int64)]
 
 
+def _shank_labels(channel_shanks=None, channel_probes=None):
+    """Return the label of the shank of every channel, as in the Similarity Matrix View, or None
+    when the recording has a single shank or when the shanks are not known.
+
+    Shanks are named after their probe too when there are several probes, or after their probe
+    only when every probe has a single shank.
+
+    """
+    indices = [a for a in (channel_probes, channel_shanks) if a is not None]
+    if not indices:
+        return None
+    n_channels = len(indices[0])
+    probes, shanks = (
+        np.zeros(n_channels, dtype=np.int64) if a is None else np.asarray(a).ravel().astype(int)
+        for a in (channel_probes, channel_shanks)
+    )
+    assert probes.shape == shanks.shape == (n_channels,)
+    n_probes = len(np.unique(probes))
+    n_shanks = len(np.unique(np.c_[probes, shanks], axis=0))
+    if n_shanks < 2:
+        return None
+    if n_probes == 1:
+        return [f'Shank {shank}' for shank in shanks]
+    if n_probes == n_shanks:
+        return [f'Probe {probe}' for probe in probes]
+    return [f'Probe {probe}, shank {shank}' for probe, shank in zip(probes, shanks)]
+
+
+def _channel_columns(x, tolerance):
+    """Return the index of the column of every channel, from left to right, given their x
+    coordinates. A column ends where the next channel is more than `tolerance` away."""
+    x = np.asarray(x, dtype=np.float64)
+    order = np.argsort(x, kind='stable')
+    columns = np.empty(len(x), dtype=np.int64)
+    columns[order] = np.cumsum(np.diff(x[order], prepend=x[order[:1]]) > tolerance)
+    return columns
+
+
+def _stack_label(rect, placed, gap=0.0):
+    """Return the lowest bottom, from that of the rectangle `(x0, y0, x1, y1)` up, at which it
+    overlaps none of the `placed` rectangles, which are at least `gap` away horizontally."""
+    x0, y0, x1, y1 = rect
+    if not len(placed):
+        return y0
+    placed = np.asarray(placed, dtype=np.float64)
+    placed = placed[(placed[:, 0] < x1 + gap) & (placed[:, 2] > x0 - gap)]
+    height = y1 - y0
+    # Ignore the rounding errors of labels that touch.
+    eps = 1e-6 * height
+    while True:
+        hit = (placed[:, 1] < y0 + height - eps) & (placed[:, 3] > y0 + eps)
+        if not hit.any():
+            return y0
+        y0 = placed[hit, 3].min()
+
+
 class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     """This view shows the waveforms of the selected clusters, on relevant channels,
     following the probe geometry.
+
+    The number of every cluster is written in its color above its waveforms, at the top of every
+    column of channels of every shank that it is displayed on. Numbers too wide for the space
+    between the waveforms of neighboring clusters are stacked. With several shanks, the label of
+    every displayed shank is written above its waveforms. `toggle_show_labels` hides these labels
+    together with the channel labels.
 
     With one cluster selected, voltage/time boxes drawn on the individual waveforms
     (`Alt`+left-drag by default) select the spikes whose waveforms pass through every box,
@@ -427,15 +489,20 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         return different waveforms for the same spikes, such as the name of the raw data
         filter. The view keeps the waveforms it has tested on the box channels while this
         value and the cluster stay the same, up to `split_preview_cache_bytes`.
+    channel_shanks : array-like (optional)
+        The shank index of every channel of the recording, relative to its probe.
+    channel_probes : array-like (optional)
+        The probe index of every channel of the recording.
 
     """
 
     # Do not show too many clusters.
-    max_n_clusters = 8
+    max_n_clusters = 32
     defer_hidden_updates = True
 
     _default_position = 'right'
     ax_color = (0.75, 0.75, 0.75, 1.0)
+    shank_label_color = (0.9, 0.9, 0.9, 1.0)
     highlighted_spike_color = (1.0, 1.0, 0.0, 1.0)
     # Same color as the amplitude threshold preview: spikes that would be split off.
     split_preview_color = (1.0, 0.4, 0.1, 1.0)
@@ -511,11 +578,17 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         split_is_eligible=None,
         spike_waveforms=None,
         split_cache_key=None,
+        channel_shanks=None,
+        channel_probes=None,
         **kwargs,
     ):
         self._overlap = False
         self._error_band = self.default_error_band
         self.do_show_labels = True
+        # The label of the shank of every channel, or None.
+        self._shank_labels = _shank_labels(channel_shanks, channel_probes)
+        # The cluster and shank labels drawn above the waveforms, see `_layout_header_labels()`.
+        self._header_labels = ()
         self.channel_ids = None
         self.filtered_tags = ()
         self.wave_duration = 0.0  # updated in the plotting method
@@ -640,6 +713,11 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.split_box_visual = LineVisual()
         self.split_box_visual.hide()
         self.canvas.add_visual(self.split_box_visual)
+
+        # Cluster and shank labels, above the waveforms.
+        self.header_text_visual = TextVisual()
+        self.header_text_visual.hide()
+        self.canvas.add_visual(self.header_text_visual)
 
         # Number of captured spikes, in the top left corner, outside the channel subplots.
         self.split_capture_text_visual = TextVisual(color=self.split_box_color)
@@ -1133,6 +1211,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         )
 
     def _plot_labels(self, channel_ids, n_clusters, channel_labels):
+        self._update_header_labels()
         # Add channel labels.
         if not self.do_show_labels:
             return
@@ -1146,6 +1225,182 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
                 box_index=i,
             )
         self.canvas.update_visual(self.text_visual)
+
+    # Cluster and shank labels
+    # -------------------------------------------------------------------------
+
+    def _label_size(self, text):
+        """Return the width and height, in pixels, of a cluster or shank label."""
+        visual = self.header_text_visual
+        # The shader draws glyphs at half the size of their cell in the texture.
+        scale = visual.font_size / 24
+        n_rows, n_cols = visual._tex.shape[:2]
+        return len(text) * (n_cols // 16) * scale, (n_rows // 6) * scale
+
+    def _layout_header_labels(self, zoom=(1.0, 1.0), probe_scaling=(1.0, 1.0)):
+        """Place the labels of the clusters and of the shanks above the waveforms.
+
+        Return a list of `Bunch(text, color, box_index, rect, origin)`. `rect` is the rectangle
+        `(x0, y0, x1, y1)` of the label and `origin` the point `(x, y)` that it follows, the
+        middle of the top edge of the channel subplot of index `box_index`. They are in pixels
+        from the bottom left corner of the canvas, at the given zoom level and probe scaling,
+        and before panning.
+
+        """
+        bunchs = [b for b in self._displayed_bunchs if b.data is not None and b.data.size]
+        if not self.do_show_labels or not bunchs or not self.channel_ids:
+            return []
+        size = np.asarray(self.canvas.get_size(), dtype=np.float64)
+        zoom = np.asarray(zoom, dtype=np.float64)
+
+        def _to_pixels(ndc):
+            return (np.asarray(ndc) * zoom + 1.0) * 0.5 * size
+
+        boxed = self.canvas.boxed
+        center = np.asarray(boxed.box_pos, dtype=np.float64) * np.asarray(probe_scaling)
+        half_width = boxed.box_size[0] * boxed._box_scaling[0]
+        # The top of the channel subplots does not move when the waveforms are scaled up, or the
+        # labels would leave the view.
+        top = _to_pixels(np.c_[center[:, 0], center[:, 1] + boxed.box_size[1]])
+        # Horizontal extent of all channels: labels inside it stay inside it.
+        left, right = _to_pixels([[-1.0, -1.0], [1.0, 1.0]])[:, 0]
+
+        channel_ids = np.asarray(self.channel_ids)
+        shanks = (
+            np.array([self._shank_labels[c] for c in channel_ids])
+            if self._shank_labels is not None
+            else np.full(len(channel_ids), '')
+        )
+        columns = _channel_columns(boxed.box_pos[:, 0], boxed.box_size[0])
+
+        # The labels of every cluster, at the top of every column of channels of every shank.
+        labels = []
+        for bunch in bunchs:
+            cluster_id = self.cluster_ids[bunch.index]
+            text = str(cluster_id)
+            color = self._highlight_color(cluster_id, tuple(bunch.base_color[:3]) + (1.0,))
+            # When the waveforms of all clusters overlap, their labels are still side by side.
+            slot = float(_overlap_transform(0.0, offset=bunch.offset, n=bunch.n_clu))
+            highest = {}
+            for i in np.unique(_index_of(np.asarray(bunch.channel_ids), channel_ids)):
+                key = (shanks[i], columns[i])
+                if key not in highest or center[i, 1] > center[highest[key], 1]:
+                    highest[key] = i
+            for i in highest.values():
+                x = center[i, 0] + slot * half_width
+                labels.append((top[i, 1], _to_pixels([x, 0.0])[0], text, color, i))
+        # Stack the labels from the bottom up, and from left to right.
+        labels.sort(key=lambda label: label[:2])
+
+        out = []
+
+        def _add(text, color, i, x, y, gap):
+            w, h = self._label_size(text)
+            x0 = x - 0.5 * w
+            if left <= x <= right:
+                x0 = max(min(x0, right - w), left)
+            y0 = _stack_label((x0, y, x0 + w, y + h), [label.rect for label in out], gap)
+            out.append(
+                Bunch(
+                    text=text,
+                    color=color,
+                    box_index=int(i),
+                    rect=(x0, y0, x0 + w, y0 + h),
+                    origin=tuple(top[i]),
+                )
+            )
+
+        for y, x, text, color, i in labels:
+            _add(text, color, i, x, y, gap=0.5 * self._label_size(' ')[0])
+
+        if self._shank_labels is None:
+            return out
+        # The labels of the shanks, above those of their clusters.
+        highest = {}
+        for label in out:
+            shank = shanks[label.box_index]
+            if shank not in highest or label.rect[3] > highest[shank].rect[3]:
+                highest[shank] = label
+        for shank, label in sorted(highest.items(), key=lambda item: item[1].rect[3]):
+            x = top[shanks == shank, 0]
+            # Follow the same channel as the cluster label just below. The box positions are
+            # rounded on the GPU, so labels following different channels shift when zoomed in.
+            _add(
+                str(shank),
+                self.shank_label_color,
+                label.box_index,
+                0.5 * (x.min() + x.max()),
+                label.rect[3],
+                gap=self._label_size(' ')[0],
+            )
+        return out
+
+    def _update_header_labels(self):
+        """Draw the labels of the clusters and of the shanks above the waveforms."""
+        labels = self._layout_header_labels(
+            zoom=self.canvas.panzoom._zoom_aspect(),
+            probe_scaling=self.canvas.boxed._layout_scaling,
+        )
+        self._header_labels = tuple(labels)
+        visual = self.header_text_visual
+        if not labels:
+            visual.hide()
+            return
+        # The labels follow the top of a channel subplot, whose height is scaled with the
+        # waveforms, with an offset in pixels given in units of the size of the label.
+        y = 1.0 / self.canvas.boxed._box_scaling[1]
+        rects = np.array([label.rect for label in labels])
+        origins = np.array([label.origin for label in labels])
+        self.canvas.update_visual(
+            visual,
+            pos=np.tile([[0.0, y]], (len(labels), 1)),
+            text=[label.text for label in labels],
+            anchor=1.0 + 2.0 * (rects[:, :2] - origins) / (rects[:, 2:] - rects[:, :2]),
+            color=np.array([label.color for label in labels]),
+            # The text visual has six vertices per character.
+            box_index=np.repeat(
+                [label.box_index for label in labels], [6 * len(label.text) for label in labels]
+            ),
+        )
+        visual.show()
+
+    def _update_boxes(self):
+        """Update the positions of the channel subplots as a function of the displayed channels,
+        leaving room for the cluster and shank labels at the top of the view.
+
+        The room does not depend on the zoom level and on the probe scaling, so that the
+        waveforms do not move when the view is resized slightly.
+
+        """
+        if not self.channel_ids:
+            return
+        boxed = self.canvas.boxed
+        boxed.update_boxes(_get_box_pos(self._displayed_bunchs, self.channel_ids))
+        height = self.canvas.get_size()[1]
+        # The vertical scaling that brings the top of every label below the top of the view,
+        # keeping the bottom of the view fixed.
+        scale = 1.0
+        for label in self._layout_header_labels():
+            above = label.rect[3] - label.origin[1]
+            if label.origin[1] > 0:
+                scale = min(scale, (height - above) / label.origin[1])
+        # Keep at least half of the view for the waveforms.
+        scale = max(scale, 0.5)
+        boxed.box_pos[:, 1] = (boxed.box_pos[:, 1] + 1.0) * scale - 1.0
+        boxed.box_size = (boxed.box_size[0], boxed.box_size[1] * scale)
+
+    def _on_layout_updated(self, sender=None, *args):
+        """Place the cluster and shank labels again after a zoom or a change of scaling."""
+        if self._displayed_bunchs:
+            self._update_header_labels()
+            self.canvas.update()
+
+    def _on_canvas_resize(self, sender, width, height):
+        """The room for the labels, whose size is fixed, depends on the height of the view."""
+        if self._displayed_bunchs:
+            self._update_boxes()
+            # This places the labels too.
+            self.canvas.boxed.update()
 
     def plot(self, **kwargs):
         """Update the view with the current cluster selection."""
@@ -1177,8 +1432,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self._channel_labels = channel_labels
 
         # Update the Boxed box positions as a function of the selected channels.
-        if channel_ids:
-            self.canvas.boxed.update_boxes(_get_box_pos(bunchs, channel_ids))
+        self._update_boxes()
 
         self.data_bounds = self.data_bounds or self._get_data_bounds(bunchs)
 
@@ -1243,6 +1497,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self._add_split_box_gestures()
 
         connect(self.on_request_split)
+        connect(self._on_layout_updated, event='layout_updated', sender=self.canvas.boxed)
+        connect(self._on_layout_updated, event='zoom', sender=self.canvas.panzoom)
+        connect(self._on_canvas_resize, event='resize', sender=self.canvas)
 
         @connect(event='close_view', sender=self)
         def on_close_view(view, gui):
@@ -1255,6 +1512,8 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
             self._hovered_trace = None
             self._send_hovered_trace()
             unconnect(self.on_request_split)
+            unconnect(self._on_layout_updated)
+            unconnect(self._on_canvas_resize)
             unconnect(on_close_view)
 
         # Box scaling.
@@ -1412,9 +1671,14 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     # -------------------------------------------------------------------------
 
     def toggle_show_labels(self, checked):
-        """Whether to show the channel ids or not."""
+        """Whether to show the channel ids, the cluster numbers and the shank labels or not."""
         self.do_show_labels = checked
         self.text_visual.show() if checked else self.text_visual.hide()
+        if self._displayed_bunchs:
+            # The cluster and shank labels take room at the top of the view.
+            self._update_boxes()
+            self.canvas.boxed.update()
+            self._render_bunchs()
         self.canvas.update()
 
     def on_mouse_click(self, e):

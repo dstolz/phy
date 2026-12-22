@@ -280,6 +280,11 @@ class Boxed(BaseLayout):
         boxes.set_box_index(box_index)
         canvas.update()
 
+    def update(self):
+        """Update all visuals in the attached canvas, and emit `layout_updated`."""
+        super().update()
+        emit('layout_updated', self)
+
     # Change the box bounds, positions, or size
     # --------------------------------------------------------------------------
 

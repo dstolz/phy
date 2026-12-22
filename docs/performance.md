@@ -22,7 +22,7 @@ limits do not discard spikes from the dataset or change the saved clustering.
 
 The default `None` total settings give every cluster the corresponding
 per-cluster budget, so selecting more clusters does not reduce the sampling
-accuracy of any one cluster. For example, eight large clusters in the
+accuracy of any one cluster. For example, 32 large clusters in the
 Waveform View may each display 100 waveforms. `None` disables only the
 secondary shared cap; it does not disable the per-cluster limit or load all
 spikes.
@@ -41,8 +41,8 @@ limit. The Amplitude dialog also exposes
 `n_spikes_amplitudes_background`. Changes apply immediately and are saved in
 the global Template GUI state when phy closes normally.
 
-Other common cluster display limits are eight clusters for the Waveform,
-Feature, Amplitude, and scatter views, and 20 for histogram and Probe views.
+Other common cluster display limits are 32 clusters for the Waveform View, eight
+for the Feature, Amplitude, and scatter views, and 20 for histogram and Probe views.
 These limits control what a view plots; they do not change the table selection.
 
 Waveform, Amplitude, and Correlogram views also defer selection plotting while
