@@ -506,8 +506,14 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
     highlighted_spike_color = (1.0, 1.0, 0.0, 1.0)
     # Same color as the amplitude threshold preview: spikes that would be split off.
     split_preview_color = (1.0, 0.4, 0.1, 1.0)
-    split_box_color = (1.0, 0.4, 0.1, 1.0)
-    split_box_fill_color = (1.0, 0.4, 0.1, 0.12)
+    # The boxes are drawn over waveforms of any color, including the split color: a white outline
+    # on a black halo contrasts with all of them, and with the background.
+    split_box_color = (1.0, 1.0, 1.0, 1.0)
+    split_box_halo_color = (0.0, 0.0, 0.0, 1.0)
+    split_box_fill_color = (1.0, 1.0, 1.0, 0.15)
+    # Widths in pixels of the outline and of the halo, which extends on both sides of it.
+    split_box_line_width = 2.0
+    split_box_halo_width = 6.0
     # Opacity of the error band behind the mean waveforms, which keeps the band fainter than
     # the opaque mean line of the same color.
     error_band_alpha = 0.3
@@ -710,7 +716,12 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.split_box_fill_visual = PatchVisual(primitive_type='triangles')
         self.split_box_fill_visual.hide()
         self.canvas.add_visual(self.split_box_fill_visual)
-        self.split_box_visual = LineVisual()
+        self.split_box_halo_visual = PlotAggVisual(
+            line_width=self.split_box_halo_width, closed=True
+        )
+        self.split_box_halo_visual.hide()
+        self.canvas.add_visual(self.split_box_halo_visual)
+        self.split_box_visual = PlotAggVisual(line_width=self.split_box_line_width, closed=True)
         self.split_box_visual.hide()
         self.canvas.add_visual(self.split_box_visual)
 
@@ -720,7 +731,7 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
         self.canvas.add_visual(self.header_text_visual)
 
         # Number of captured spikes, in the top left corner, outside the channel subplots.
-        self.split_capture_text_visual = TextVisual(color=self.split_box_color)
+        self.split_capture_text_visual = TextVisual(color=self.split_preview_color)
         self.split_capture_text_visual.hide()
         self.canvas.add_visual(
             self.split_capture_text_visual,
@@ -1920,25 +1931,34 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
                 channel_index = self._channel_index(box.channel_id)
                 if channel_index is not None:
                     boxes.append((box, channel_index))
+        visuals = (self.split_box_fill_visual, self.split_box_halo_visual, self.split_box_visual)
         if not boxes:
-            self.split_box_visual.hide()
-            self.split_box_fill_visual.hide()
+            for visual in visuals:
+                visual.hide()
             return
         to_ndc = Range(self.data_bounds, NDC)
-        self.split_box_visual.reset_batch()
-        self.split_box_fill_visual.reset_batch()
+        for visual in visuals:
+            visual.reset_batch()
         for box, channel_index in boxes:
             corners = np.array([[box.x0, box.y0], [box.x1, box.y1]], dtype=np.float64)
-            (x0, y0), (x1, y1) = to_ndc.apply(corners)
-            outline = np.array(
-                [[x0, y0, x1, y0], [x1, y0, x1, y1], [x1, y1, x0, y1], [x0, y1, x0, y0]],
-                dtype=np.float64,
-            )
-            self.split_box_visual.add_batch_data(
-                pos=outline,
-                color=self.split_box_color,
-                box_index=np.full(2 * len(outline), channel_index),
-            )
+            corners = to_ndc.apply(corners)
+            # The outline has no direction where two corners coincide: draw a box without width
+            # or height as a very thin one.
+            center, half_size = corners.mean(axis=0), np.diff(corners, axis=0)[0] / 2
+            half_size = np.maximum(half_size, 5e-4)
+            (x0, y0), (x1, y1) = center - half_size, center + half_size
+            for visual, color in (
+                (self.split_box_halo_visual, self.split_box_halo_color),
+                (self.split_box_visual, self.split_box_color),
+            ):
+                visual.add_batch_data(
+                    x=np.array([[x0, x1, x1, x0]]),
+                    y=np.array([[y0, y0, y1, y1]]),
+                    color=color,
+                    # A closed line of n points has 2 * (n + 3) vertices.
+                    box_index=np.full(2 * (4 + 3), channel_index),
+                    data_bounds=NDC,
+                )
             triangles = np.array(
                 [[x0, y0], [x1, y0], [x1, y1], [x0, y0], [x1, y1], [x0, y1]], dtype=np.float64
             )
@@ -1947,10 +1967,9 @@ class WaveformView(SplitSelectionMixin, ScalingMixin, ManualClusteringView):
                 color=self.split_box_fill_color,
                 box_index=np.full(len(triangles), channel_index),
             )
-        self.canvas.update_visual(self.split_box_fill_visual)
-        self.canvas.update_visual(self.split_box_visual)
-        self.split_box_fill_visual.show()
-        self.split_box_visual.show()
+        for visual in visuals:
+            self.canvas.update_visual(visual)
+            visual.show()
 
     @staticmethod
     def _clipped_box(box):

@@ -15,6 +15,7 @@ from pytest import raises
 
 from phy.gui.qt import QApplication, QEvent, QProgressDialog, QPushButton, Qt
 from phy.plot.tests import key_press, key_release, mouse_click, mouse_drag, mouse_move
+from phy.utils.color import selected_cluster_color
 
 from ..waveform import (
     WAVEFORM_ERROR_BANDS,
@@ -656,6 +657,49 @@ def test_waveform_view_split_box_preview(qtbot, gui):
     v.on_select(cluster_ids=[0, 1])
     with np.testing.assert_raises(ValueError):
         v.add_split_box(_box(-0.1, 0.1, 0, 1))
+    _stop_and_close(qtbot, v)
+
+
+def test_waveform_view_split_box_contrast(qtbot, gui):
+    """The boxes stand out from the waveforms under them, including the captured ones."""
+    v = _box_view(qtbot, gui)
+
+    def luminance(color):
+        rgb = np.asarray(color[:3], dtype=np.float64)
+        rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+        return rgb @ [0.2126, 0.7152, 0.0722]
+
+    def contrast(color0, color1):
+        low, high = sorted((luminance(color0), luminance(color1)))
+        return (high + 0.05) / (low + 0.05)
+
+    # The outline or its halo contrasts with whatever is under the box.
+    assert contrast(v.split_box_color, v.split_box_halo_color) > 7
+    under = [selected_cluster_color(i) for i in range(20)]
+    under += [v.split_preview_color, v.split_capture_color, (0, 0, 0, 1), (1, 1, 1, 1)]
+    for color in under:
+        assert max(contrast(color, c) for c in (v.split_box_color, v.split_box_halo_color)) > 4.5
+
+    # The halo is drawn over the waveforms, and the narrower outline over the halo.
+    visuals = [item.visual for item in v.canvas.visuals]
+    order = [
+        visuals.index(visual)
+        for visual in (v.split_capture_visual, v.split_box_halo_visual, v.split_box_visual)
+    ]
+    assert order == sorted(order)
+    assert v.split_box_halo_visual.line_width > v.split_box_visual.line_width
+
+    # One closed line of four corners per box, even for boxes without width or height.
+    outlines = (v.split_box_halo_visual, v.split_box_visual)
+    assert all(visual._hidden for visual in outlines)
+    v.add_split_box(_box(-0.1, 0.1, 25, 35))
+    v.add_split_box(_box(0.0, 0.0, 25, 35, channel_id=1))
+    v.add_split_box(_box(-0.1, 0.1, 25, 25, channel_id=2))
+    for visual in outlines:
+        assert not visual._hidden
+        assert visual.n_vertices == 3 * 14
+    v.clear_waveform_split_boxes()
+    assert all(visual._hidden for visual in outlines)
     _stop_and_close(qtbot, v)
 
 

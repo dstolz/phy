@@ -152,6 +152,7 @@ behavior they verify rather than listed separately.
   when the waveforms are scaled up, or outside every plot when they are larger
   than the y axis set by the first selection shown. A box through no waveform
   applies to the channel whose zero line is nearest.
+  Boxes have a white outline with a black border, visible over waveforms of any color.
   Waveforms passing through every box are previewed in orange as the
   boxes change, and `K` splits every matching spike of the cluster, not only the
   displayed ones. The split loads and filters waveforms only on the channels

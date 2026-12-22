@@ -279,7 +279,8 @@ voltage/time boxes drawn on its individual spike waveforms, like a window
 discriminator:
 
 * **Alt+left-drag** on a channel draws a box on that channel. Draw as many
-  boxes as you need, on one or several channels.
+  boxes as you need, on one or several channels. Boxes have a white outline with
+  a black border, which stays visible over waveforms of any color.
 * **Alt+left-drag** inside a box moves it; on an edge or a corner, it resizes it.
 
 Waveforms can be drawn outside their channel's plot: when they are scaled up
