@@ -155,6 +155,16 @@ def _trace_colors(
     return colors
 
 
+def _dim_color(color, luminance):
+    """Return a RGB color darkened to a relative luminance, between 0 and 1, with the same hue
+    and saturation. A color that is already darker does not change."""
+    rgb = np.asarray(color[:3], dtype=np.float64)
+    # With a power law, scaling the color scales its luminance.
+    gamma = 2.2
+    current = np.dot((0.2126, 0.7152, 0.0722), rgb**gamma)
+    return rgb * (luminance / current) ** (1 / gamma) if current > luminance else rgb
+
+
 def _channel_groups(channel_y_ranks, channel_shanks=None, channel_probes=None):
     """Return the groups of channels of a trace view, one per pair of probe and shank indices,
     in the order of their boxes.
@@ -368,6 +378,11 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     The groups show when the channel order keeps the channels of each together, and
     `toggle_show_groups` in the view menu hides them.
 
+    With `toggle_spike_blocks` checked in the view menu, a block in a dimmed version of the
+    color of its cluster is drawn behind the traces at every spike, on the channels of its
+    waveform, instead of drawing the waveform in color over the traces. It is off by default,
+    and the choice is remembered across sessions.
+
     The split selection of another view, such as the split boxes of the Waveform View or the
     lasso of the Feature View, is previewed here: the waveforms of the displayed spikes that the
     split action (`K`) would split off are drawn in `split_preview_color`, over the others (see
@@ -441,6 +456,13 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     # Factor of the colors of the `depth`, `shank` and `probe` trace color schemes, which are
     # dimmed so that the spike waveforms drawn over the traces stand out.
     trace_color_brightness = 0.7
+
+    # Relative luminance of the blocks drawn behind the traces at the spikes, see
+    # `do_show_spike_blocks`: dark enough for the traces to stand out against them, whatever
+    # the color of the cluster.
+    spike_block_luminance = 0.025
+    # Minimum width of a block in pixels, so that none falls between two pixels.
+    spike_block_min_width = 2
 
     # The spike hovered in another view, see `set_hovered_spike()`.
     hovered_spike_color = (1.0, 1.0, 1.0, 1.0)
@@ -521,6 +543,7 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     ):
         self.do_show_labels = True
         self._do_show_groups = True
+        self._do_show_spike_blocks = False
         self.show_all_spikes = False
         # Worker-thread access is explicit permission for this view and this session only.
         self.background_prefetch = False
@@ -586,6 +609,7 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             'origin',
             'do_show_labels',
             'do_show_groups',
+            'do_show_spike_blocks',
             'show_all_spikes',
             'auto_scale',
             'go_to_hovered_spike',
@@ -618,6 +642,12 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         _fix_coordinate_in_visual(self.group_band_visual, 'x')
         self.group_band_visual.hide()
         self.canvas.add_visual(self.group_band_visual, exclude_origins=(self.canvas.stacked,))
+
+        # The blocks at the spikes, on the channels of their waveforms, behind the traces. They
+        # are outside the channels' layout, whose boxes overlap when the traces are scaled up.
+        self.spike_block_visual = PatchVisual(primitive_type='triangles')
+        self.spike_block_visual.hide()
+        self.canvas.add_visual(self.spike_block_visual, exclude_origins=(self.canvas.stacked,))
 
         # The band across every channel at the time of the hovered spike, behind the traces,
         # in the coordinates of the whole canvas rather than of one channel.
@@ -718,6 +748,14 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             box_index=box_index.ravel(),
         )
 
+    def _spike_color(self, bunch):
+        """Return the color of a displayed spike, that of its cluster."""
+        i = bunch.select_index
+        c = bunch.spike_cluster
+        if i is not None:
+            return selected_cluster_color(self.cluster_color_index(c, i), alpha=1)
+        return self.color_schemes.get().get(c, alpha=1)
+
     def _plot_spike(self, bunch, color=None):
         # The spike time corresponds to the first sample of the waveform.
         n_samples, n_channels = bunch.data.shape
@@ -728,16 +766,8 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         t = np.tile(t, (n_channels, 1))  # (n_unmasked_channels, n_samples)
 
         # Determine the spike color.
-        i = bunch.select_index
-        c = bunch.spike_cluster
-        cs = self.color_schemes.get()
-        color_index = self.cluster_color_index(c, i) if i is not None else None
         if color is None:
-            color = (
-                selected_cluster_color(color_index, alpha=1)
-                if color_index is not None
-                else cs.get(c, alpha=1)
-            )
+            color = self._spike_color(bunch)
 
         # We could tweak the color of each spike waveform depending on the template amplitude
         # on each of its best channels.
@@ -777,10 +807,12 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         self._draw_waveforms()
 
     def _draw_waveforms(self):
-        """Draw the displayed spike waveforms, those of the split preview in its color."""
+        """Draw the displayed spike waveforms, or the blocks at the spikes, those of the split
+        preview in its color."""
         previewed = set(self._split_preview_spike_ids.tolist())
         self._draw_preview_bands(previewed)
-        if not self._displayed_waveforms:
+        self._draw_spike_blocks(previewed)
+        if not self._displayed_waveforms or self._do_show_spike_blocks:
             self.waveform_visual.hide()
             return
         self.waveform_visual.show()
@@ -792,15 +824,50 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             )
         self.canvas.update_visual(self.waveform_visual)
 
-    def _band_x(self, x0, x1, center):
-        """Widen a band from `x0` to `x1`, in seconds, to at least `hovered_spike_band_width`
-        pixels around `center`, at the current zoom."""
+    def _draw_spike_blocks(self, previewed):
+        """Draw a block behind the traces at every displayed spike, on the channels of its
+        waveform, or hide the blocks.
+
+        The blocks are opaque, in dimmed colors, rather than translucent: overlapping spikes do
+        not add up to a brighter block that would hide the traces.
+        """
+        visual = self.spike_block_visual
+        db = getattr(self, 'data_bounds', None)
+        if not self._do_show_spike_blocks or not self._displayed_waveforms or db is None:
+            visual.hide()
+            return
+        pos, colors = [], []
+        # The same order as the waveforms, the spikes of the split preview last.
+        for w in sorted(self._displayed_waveforms, key=lambda w: w.spike_id in previewed):
+            color = self.split_preview_color if w.spike_id in previewed else self._spike_color(w)
+            t0, t1 = w.start_time, w.start_time + self.dt * (len(w.data) - 1)
+            x0, x1 = self._band_x(t0, t1, 0.5 * (t0 + t1), min_width=self.spike_block_min_width)
+            y0, y1 = self._group_extent(self.channel_y_ranks[w.channel_ids], 1)
+            x0, x1 = np.full_like(y0, x0), np.full_like(y0, x1)
+            # Two triangles per channel.
+            x = np.c_[x0, x1, x0, x0, x1, x1].ravel()
+            y = np.c_[y0, y0, y1, y1, y0, y1].ravel()
+            pos.append(np.c_[x, y])
+            rgb = _dim_color(color, self.spike_block_luminance)
+            colors.append(np.tile(np.r_[rgb, 1.0], (len(x), 1)))
+        # Not `canvas.update_visual()`: the blocks are outside the channels' layout.
+        visual.set_data(
+            pos=np.concatenate(pos),
+            color=np.concatenate(colors),
+            data_bounds=(db[0], -1.0, db[2], 1.0),
+        )
+        visual.show()
+
+    def _band_x(self, x0, x1, center, min_width=None):
+        """Widen a band from `x0` to `x1`, in seconds, to at least `min_width` pixels,
+        `hovered_spike_band_width` by default, around `center`, at the current zoom."""
+        min_width = self.hovered_spike_band_width if min_width is None else min_width
         db = self.data_bounds
         w = self.canvas.get_size()[0]
         panzoom = getattr(self.canvas, 'panzoom', None)
         zoom = float(np.asarray(panzoom._zoom_aspect())[0]) if panzoom is not None else 1.0
         if w > 0 and zoom > 0:
-            half = 0.5 * self.hovered_spike_band_width * (db[2] - db[0]) / (w * zoom)
+            half = 0.5 * min_width * (db[2] - db[0]) / (w * zoom)
             x0, x1 = min(x0, center - half), max(x1, center + half)
         return x0, x1
 
@@ -848,7 +915,8 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         """Return the bottom and top of consecutive channel boxes, before zoom, as the stacked
         layout places them."""
         n = self.n_channels
-        step = (2.0 - 2.0 / n + 0.1 / n) / max(1, n - 1)
+        # A single channel takes the whole height.
+        step = (2.0 - 2.0 / n + 0.1 / n) / (n - 1) if n > 1 else 2.0
         bottom = -1.0 + 1.9 / (2 * n)  # center of the lowest box
         u = n - first_box - n_boxes if self.origin == 'top' else first_box
         return bottom + (u - 0.5) * step, bottom + (u + n_boxes - 0.5) * step
@@ -920,6 +988,32 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         """Toggle the grouping of the channels by shank and probe."""
         logger.debug('Set show groups to %s.', checked)
         self.do_show_groups = checked
+        self.canvas.update()
+
+    # Blocks at the spikes
+    # -------------------------------------------------------------------------
+
+    @property
+    def do_show_spike_blocks(self):
+        """Whether to show the spikes as colored blocks behind the traces rather than as
+        colored waveforms over them."""
+        return self._do_show_spike_blocks
+
+    @do_show_spike_blocks.setter
+    def do_show_spike_blocks(self, value):
+        if value is None or bool(value) == self._do_show_spike_blocks:
+            return
+        self._do_show_spike_blocks = bool(value)
+        if getattr(self, 'spike_block_visual', None) is None:
+            return
+        self._update_trace_colors()
+        self._draw_waveforms()
+
+    def toggle_spike_blocks(self, checked):
+        """Show the spikes as colored blocks behind the traces instead of coloring their
+        waveforms."""
+        logger.debug('Set show spike blocks to %s.', checked)
+        self.do_show_spike_blocks = checked
         self.canvas.update()
 
     # Split preview of another view
@@ -1089,6 +1183,12 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         self.actions.add(
             self.toggle_highlighted_spikes, checkable=True, checked=self.show_all_spikes
         )
+        self.actions.add(
+            self.toggle_spike_blocks,
+            checkable=True,
+            checked=self.do_show_spike_blocks,
+            show_shortcut=False,
+        )
         if self.hover_linked:
             self.actions.add(
                 self.toggle_go_to_hovered_spike,
@@ -1159,6 +1259,8 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         if self.canvas.layout:
             self.canvas.layout.origin = value
             self._update_group_visuals()
+            if self._do_show_spike_blocks:
+                self._draw_waveforms()
             self._refresh_hover_zoom()
         else:  # pragma: no cover
             logger.warning(
@@ -1266,7 +1368,8 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             channel_shanks=self.channel_shanks,
             channel_probes=self.channel_probes,
             channel_y_ranks=self.channel_y_ranks,
-            brightness=self.trace_color_brightness,
+            # The traces are not dimmed when no waveform is drawn over them.
+            brightness=1.0 if self._do_show_spike_blocks else self.trace_color_brightness,
         )
         # A texture needs at least one texel, even without channels.
         if len(colors) == 0:
@@ -1857,10 +1960,9 @@ class TraceImageView(TraceView):
 
         super().__init__(**kwargs)
 
-        # The image has its own colormap, and no groups of channels.
-        self.state_attrs = tuple(
-            a for a in self.state_attrs if a not in ('trace_color_scheme', 'do_show_groups')
-        )
+        # The image has its own colormap, and no groups of channels nor spikes.
+        excluded = ('trace_color_scheme', 'do_show_groups', 'do_show_spike_blocks')
+        self.state_attrs = tuple(a for a in self.state_attrs if a not in excluded)
         self.state_attrs += ('origin', 'auto_scale')
         self.local_state_attrs += (
             'interval',

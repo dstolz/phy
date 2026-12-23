@@ -12782,6 +12782,16 @@ Toggle the display of the channel ids.
 
 ---
 
+#### TraceImageView.toggle_spike_blocks
+
+
+**`TraceImageView.toggle_spike_blocks(self, checked)`**
+
+Show the spikes as colored blocks behind the traces instead of coloring their
+waveforms.
+
+---
+
 #### TraceImageView.toggle_zoom_to_hovered_channels
 
 
@@ -12853,6 +12863,16 @@ Current color scheme.
 **`TraceImageView.do_show_groups`**
 
 Whether to show the groups of channels, one per shank or probe.
+
+---
+
+#### TraceImageView.do_show_spike_blocks
+
+
+**`TraceImageView.do_show_spike_blocks`**
+
+Whether to show the spikes as colored blocks behind the traces rather than as
+colored waveforms over them.
 
 ---
 
@@ -12948,6 +12968,11 @@ With several shanks or probes, the channels of each are grouped: a label and a c
 in the left margin mark every group, and the background of every other group is lighter.
 The groups show when the channel order keeps the channels of each together, and
 `toggle_show_groups` in the view menu hides them.
+
+With `toggle_spike_blocks` checked in the view menu, a block in a dimmed version of the
+color of its cluster is drawn behind the traces at every spike, on the channels of its
+waveform, instead of drawing the waveform in color over the traces. It is off by default,
+and the choice is remembered across sessions.
 
 The split selection of another view, such as the split boxes of the Waveform View or the
 lasso of the Feature View, is previewed here: the waveforms of the displayed spikes that the
@@ -13486,6 +13511,16 @@ Toggle the display of the channel ids.
 
 ---
 
+#### TraceView.toggle_spike_blocks
+
+
+**`TraceView.toggle_spike_blocks(self, checked)`**
+
+Show the spikes as colored blocks behind the traces instead of coloring their
+waveforms.
+
+---
+
 #### TraceView.toggle_zoom_to_hovered_channels
 
 
@@ -13557,6 +13592,16 @@ Current color scheme.
 **`TraceView.do_show_groups`**
 
 Whether to show the groups of channels, one per shank or probe.
+
+---
+
+#### TraceView.do_show_spike_blocks
+
+
+**`TraceView.do_show_spike_blocks`**
+
+Whether to show the spikes as colored blocks behind the traces rather than as
+colored waveforms over them.
 
 ---
 
@@ -13745,6 +13790,11 @@ split color, and so are the waveforms of the spikes inside the lasso that the ot
 shows and this view does not, at most `split_preview_max_spikes` of them, loaded with
 `spike_waveforms` in batches of `split_preview_batch_size`.
 
+With `toggle_show_primary_channel` checked in the view menu, the primary channel of every
+displayed cluster, as given by `best_channel`, is marked with a `*` in the cluster's color
+above the channel label. A label that is the primary channel of one cluster only takes
+that color too. The marks are hidden with the channel labels.
+
 With `toggle_highlight_waveform_on_hover` checked in the view menu, the individual
 waveform under the mouse cursor is drawn in white and its spike is shown in the status bar.
 The view then emits `spike_hovered` with the keyword argument `spike_id`, the spike of that
@@ -13814,6 +13864,10 @@ created. **Help > Show shortcuts and commands** lists the box gestures with this
 
 * `channel_probes : array-like (optional)`
     The probe index of every channel of the recording.
+
+* `best_channel : function (optional)`
+    Maps a cluster id to the id of its primary (best) channel. No channel is marked
+    without this function.
 
 ---
 
@@ -14241,6 +14295,15 @@ Switch to the `mean_waveforms` type, if it is available.
 **`WaveformView.toggle_show_labels(self, checked)`**
 
 Whether to show the channel ids, the cluster numbers and the shank labels or not.
+
+---
+
+#### WaveformView.toggle_show_primary_channel
+
+
+**`WaveformView.toggle_show_primary_channel(self, checked)`**
+
+Mark the primary channel of every displayed cluster.
 
 ---
 

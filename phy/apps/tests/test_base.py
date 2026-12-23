@@ -665,9 +665,10 @@ def test_sparse_waveform_selection_filters_small_exported_pool(tempdir):
     bunch = controller._get_waveforms_with_n_spikes(0, 3)
     assert bunch.data.shape[0] == 3
     eligible = subset_spikes[controller.supervisor.clustering.spike_clusters[subset_spikes] == 0]
-    expected_indices = [0, (len(eligible) - 1) // 2, len(eligible) - 1]
-    np.testing.assert_array_equal(selected[0], eligible[expected_indices])
-    np.testing.assert_array_equal(bunch.spike_ids, selected[0])
+    # The candidates whose peak amplitude is measured, then the displayed spikes.
+    np.testing.assert_array_equal(selected[0], eligible)
+    np.testing.assert_array_equal(bunch.spike_ids, selected[-1])
+    assert np.isin(bunch.spike_ids, eligible).all()
     controller.close()
 
 

@@ -19,6 +19,13 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **View > Toggle show primary channel** in the Waveform View marks the primary (best) channel of
+  every selected cluster with a `*` in the cluster's color above the channel label.
+- The waveforms that the Waveform View samples from a cluster now follow the distribution of its
+  peak amplitudes (the voltage on the best channel where the spikes are aligned), instead of being
+  taken evenly over the recording. The mean waveform and its error bands use the same spikes. Phy
+  measures up to 2,000 spikes per cluster (`controller.n_spikes_waveforms_pool`), spread over the
+  recording, to choose them.
 - **Similarity Matrix View** (**View > Add view**): a colored matrix of the similarities, with their
   values, between all selected clusters, using the metric chosen in **Similarity metric**, with one
   matrix per shank when the selection spans several. Hovering a cell, or a row or column label,
@@ -246,6 +253,9 @@ behavior they verify rather than listed separately.
   spike. When the spike is outside the displayed interval, the Trace View goes
   to it after the mouse rests on it for 0.3 s; **Toggle go to hovered spike** in
   the Trace View's menu turns this off.
+- **Toggle spike blocks** in the Trace View's menu, off by default, marks the
+  spikes with a block in a dark shade of the color of their cluster behind the
+  traces, instead of coloring their waveforms, so the raw traces stay visible.
 - **Toggle zoom to hovered channels** in the Trace View's menu, off by default,
   zooms vertically to the shank of the selected clusters while the mouse is over
   the Waveform View or the Feature View, or to the shank of the cluster under

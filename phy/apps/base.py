@@ -373,6 +373,9 @@ class RawDataFilter(RotatingProperty):
 class WaveformMixin:
     n_spikes_waveforms = 100
     n_spikes_waveforms_total = None
+    # Number of spikes of a cluster whose peak amplitude is measured to choose the displayed
+    # waveforms.
+    n_spikes_waveforms_pool = 2000
     batch_size_waveforms = 10
     # Number of waveforms loaded at once when testing a whole cluster against split boxes.
     batch_size_split_waveforms = 1000
@@ -592,26 +595,57 @@ class WaveformMixin:
         )
         return batches()
 
+    def _sample_spikes_by_peak_amplitude(self, cluster_id, spike_ids, n_spikes, channel_ids):
+        """Return `n_spikes` of the spikes whose peak amplitudes follow the distribution of the
+        peak amplitudes of all of them.
+
+        The peak amplitude is the voltage, on the cluster's best channel, at the sample where
+        the spikes are aligned. The spikes are sorted by this value and taken at evenly spaced
+        quantiles. They are returned in increasing order.
+
+        """
+        if len(spike_ids) <= n_spikes:
+            return spike_ids
+        # Load the best channel only, unless the filter combines channels.
+        load_channels = np.asarray(self._get_split_channels(cluster_id, channel_ids[:1]))
+        data = self._preprocess_waveforms(self.model.get_waveforms(spike_ids, load_channels))
+        if data is None:
+            return _sample_spikes_evenly(spike_ids, n_spikes)
+        traces = data[..., list(load_channels).index(channel_ids[0])]
+        # Spikes are aligned at the middle of the window, give or take a few samples: take the
+        # sample near it where the mean waveform is the largest.
+        center = traces.shape[1] // 2
+        jitter = int(round(0.0002 * self.model.sample_rate))
+        start = max(center - jitter, 0)
+        window = traces[:, start : center + jitter + 1]
+        peaks = window[:, np.argmax(np.abs(window.mean(axis=0)))]
+        order = np.argsort(peaks, kind='stable')
+        quantiles = ((np.arange(n_spikes) + 0.5) * len(order) / n_spikes).astype(np.int64)
+        return np.sort(spike_ids[order[quantiles]])
+
     def _get_waveforms_with_n_spikes(self, cluster_id, n_spikes_waveforms, current_filter=None):
         # HACK: we pass self.raw_data_filter.current_filter so that it is cached properly.
         pos = self.model.channel_positions
+        # Candidate spikes, spread over the recording, from which the displayed ones are chosen.
+        n_pool = max(n_spikes_waveforms, self.n_spikes_waveforms_pool)
 
         # Only keep spikes from the spike waveforms selection.
         if self.model.spike_waveforms is not None:
             subset_spikes = self.model.spike_waveforms.spike_ids
             subset_clusters = self.supervisor.clustering.spike_clusters[subset_spikes]
             eligible_spikes = subset_spikes[subset_clusters == cluster_id]
-            spike_ids = _sample_spikes_evenly(eligible_spikes, n_spikes_waveforms)
+            pool = _sample_spikes_evenly(eligible_spikes, n_pool)
         # Or keep spikes from a subset of the chunks for performance reasons (decompression will
         # happen on the fly here).
         else:
-            spike_ids = _select_spikes_evenly(
-                self.selector, n_spikes_waveforms, [cluster_id], subset_chunks=True
-            )
+            pool = _select_spikes_evenly(self.selector, n_pool, [cluster_id], subset_chunks=True)
 
         # Get the best channels.
         channel_ids = self.get_best_channels(cluster_id)
         channel_labels = self._get_channel_labels(channel_ids)
+        spike_ids = self._sample_spikes_by_peak_amplitude(
+            cluster_id, pool, n_spikes_waveforms, channel_ids
+        )
 
         # Load the waveforms, either from the raw data directly, or from the _phy_spikes* files.
         data = self._preprocess_waveforms(self.model.get_waveforms(spike_ids, channel_ids))
@@ -695,6 +729,7 @@ class WaveformMixin:
             split_cache_key=lambda: self.raw_data_filter.current,
             channel_shanks=getattr(self.model, 'channel_shanks', None),
             channel_probes=getattr(self.model, 'channel_probes', None),
+            best_channel=self.get_best_channel,
         )
         view.ex_status = self.raw_data_filter.current
         preview_amplitude_cache = {}

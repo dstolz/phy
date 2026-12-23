@@ -208,7 +208,17 @@ This view shows the waveforms of a selection of spikes, on the relevant channels
 The parameter `controller.n_spikes_waveforms=100` specifies the maximum number
 of spikes per cluster. By default,
 `controller.n_spikes_waveforms_total=None`, so every displayed cluster gets
-its own budget. Set the total to an integer, such as `400`, to share that fixed
+its own budget.
+
+The displayed spikes represent the amplitudes of the cluster. Phy takes up to
+`controller.n_spikes_waveforms_pool=2000` spikes spread over the recording, reads
+their voltage on the cluster's best channel where the spikes are aligned, and
+displays the spikes at evenly spaced quantiles of these values. A large-amplitude
+group that makes up 10% of the spikes therefore makes up 10% of the waveforms.
+The most extreme amplitudes, rarer than one displayed waveform stands for, are
+usually not shown.
+
+Set the total to an integer, such as `400`, to share that fixed
 number across all displayed clusters.
 Choose **View settings** in the Waveform View menu to edit both limits
 together. Each limit has its own enable checkbox; disabling a limit stores
@@ -261,6 +271,13 @@ the channel boxes; use `Ctrl+Down` to shrink the waveforms. To change the band's
 opacity, set `WaveformView.error_band_alpha` (default `0.3`) in a plugin before
 the view is created, and `WaveformView.default_error_band` to change the band
 used when no choice has been saved.
+
+**View > Toggle show primary channel** marks the primary channel of every
+selected cluster (the best channel of the cluster view's `ch` column) with a `*`
+in the cluster's color, above the channel label. When the channel is the
+primary one of a single selected cluster, its label takes that color too. The
+marks are hidden along with the channel labels (`Ctrl+L`), and the choice is
+remembered across sessions.
 
 **View > Toggle highlight waveform on hover** draws the individual waveform
 under the mouse cursor in white over the others, and the view's status bar
@@ -637,6 +654,15 @@ menu.
 The colors of the depth, shank and probe schemes are dimmed so that the spike
 waveforms drawn over the traces stand out. The choice is remembered across
 sessions.
+
+**Toggle spike blocks** in the view menu marks the spikes with a colored block
+behind the traces instead of coloring their waveforms, so the raw trace of each
+spike keeps its own color. A block spans the duration of the waveform on the
+channels where the waveform would be colored. It has the color of the cluster,
+darkened so that the traces stay visible over it, and the traces are no longer
+dimmed. Where the blocks of two spikes overlap, only one of them shows. **Grey
+traces** or **White traces** give the most even contrast. The option is off by
+default, and the choice is remembered across sessions.
 
 With several shanks or probes, the Trace View groups their channels. A margin
 on the left names each group and marks its channels with a colored bar, and the

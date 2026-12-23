@@ -432,6 +432,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     shows and this view does not, at most `split_preview_max_spikes` of them, loaded with
     `spike_waveforms` in batches of `split_preview_batch_size`.
 
+    With `toggle_show_primary_channel` checked in the view menu, the primary channel of every
+    displayed cluster, as given by `best_channel`, is marked with a `*` in the cluster's color
+    above the channel label. A label that is the primary channel of one cluster only takes
+    that color too. The marks are hidden with the channel labels.
+
     With `toggle_highlight_waveform_on_hover` checked in the view menu, the individual
     waveform under the mouse cursor is drawn in white and its spike is shown in the status bar.
     The view then emits `spike_hovered` with the keyword argument `spike_id`, the spike of that
@@ -494,6 +499,9 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         The shank index of every channel of the recording, relative to its probe.
     channel_probes : array-like (optional)
         The probe index of every channel of the recording.
+    best_channel : function (optional)
+        Maps a cluster id to the id of its primary (best) channel. No channel is marked
+        without this function.
 
     """
 
@@ -546,6 +554,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     # Seconds between two updates of the captured spikes in the other views while they are
     # counted. The other views are updated at once when the count ends.
     split_preview_publish_interval = 0.25
+    # Mark the primary channel of every displayed cluster.
+    show_primary_channel = False
     # Waveform under the mouse cursor.
     highlight_waveform_on_hover = False
     hovered_waveform_color = (1.0, 1.0, 1.0, 1.0)
@@ -587,9 +597,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         split_cache_key=None,
         channel_shanks=None,
         channel_probes=None,
+        best_channel=None,
         **kwargs,
     ):
         self._overlap = False
+        self._best_channel = best_channel
         self._error_band = self.default_error_band
         self.do_show_labels = True
         # The label of the shank of every channel, or None.
@@ -653,6 +665,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             'waveforms_type',
             'overlap',
             'do_show_labels',
+            'show_primary_channel',
             'highlight_waveform_on_hover',
             'error_band',
         )
@@ -725,6 +738,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.split_box_visual = PlotAggVisual(line_width=self.split_box_line_width, closed=True)
         self.split_box_visual.hide()
         self.canvas.add_visual(self.split_box_visual)
+
+        # Marks of the primary channels, above the waveforms.
+        self.primary_channel_visual = TextVisual()
+        self.primary_channel_visual.hide()
+        self.canvas.add_visual(self.primary_channel_visual)
 
         # Cluster and shank labels, above the waveforms.
         self.header_text_visual = TextVisual()
@@ -1228,15 +1246,51 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if not self.do_show_labels:
             return
         self.text_visual.reset_batch()
+        primary = self._primary_channel_colors()
+        marks = self.primary_channel_visual
+        marks.reset_batch()
         for i, ch in enumerate(channel_ids):
-            label = channel_labels[ch]
+            label = str(channel_labels[ch])
+            colors = primary.get(ch, [])
             self.text_visual.add_batch_data(
                 pos=[-1, 0],
-                text=str(label),
+                text=label,
                 anchor=[-1.25, 0],
+                color=colors[0] if len(colors) == 1 else None,
                 box_index=i,
             )
+            # One mark per cluster above the label, from left to right, starting at its right
+            # edge: there is no room left of the labels at the left edge of the view. The anchor
+            # is in units of the size of the string, here a single character.
+            for k, color in enumerate(colors):
+                marks.add_batch_data(
+                    pos=[-1, 0],
+                    text='*',
+                    anchor=[-0.25 * len(label) - 1 + 2 * k, 1.8],
+                    color=color,
+                    box_index=i,
+                )
         self.canvas.update_visual(self.text_visual)
+        if primary:
+            self.canvas.update_visual(marks)
+            marks.show()
+        else:
+            marks.hide()
+
+    def _primary_channel_colors(self):
+        """Return the colors of the displayed clusters that every channel is the primary
+        channel of, as a dict `{channel_id: [color, ...]}`."""
+        out = {}
+        if not self.show_primary_channel or self._best_channel is None:
+            return out
+        for bunch in self._displayed_bunchs:
+            cluster_id = self.cluster_ids[bunch.index]
+            color = self._highlight_color(cluster_id, tuple(bunch.base_color[:3]) + (1.0,))
+            colors = out.setdefault(self._best_channel(cluster_id), [])
+            # A cluster may have several sets of waveforms.
+            if color not in colors:
+                colors.append(color)
+        return out
 
     # Cluster and shank labels
     # -------------------------------------------------------------------------
@@ -1499,6 +1553,12 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.actions.add(self.next_error_band)
         self.actions.add(self.previous_error_band)
         self.actions.add(
+            self.toggle_show_primary_channel,
+            checkable=True,
+            checked=self.show_primary_channel,
+            show_shortcut=False,
+        )
+        self.actions.add(
             self.toggle_highlight_waveform_on_hover,
             checkable=True,
             checked=self.highlight_waveform_on_hover,
@@ -1686,12 +1746,20 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         """Whether to show the channel ids, the cluster numbers and the shank labels or not."""
         self.do_show_labels = checked
         self.text_visual.show() if checked else self.text_visual.hide()
+        if not checked:
+            self.primary_channel_visual.hide()
         if self._displayed_bunchs:
             # The cluster and shank labels take room at the top of the view.
             self._update_boxes()
             self.canvas.boxed.update()
             self._render_bunchs()
         self.canvas.update()
+
+    def toggle_show_primary_channel(self, checked):
+        """Mark the primary channel of every displayed cluster."""
+        self.show_primary_channel = bool(checked)
+        if self._displayed_bunchs:
+            self._render_bunchs()
 
     def on_mouse_click(self, e):
         """Select a channel by clicking on a box in the waveform view, or delete a split box
