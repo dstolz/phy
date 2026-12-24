@@ -25,6 +25,16 @@ behavior they verify rather than listed separately.
   and look at the raw traces. Each layout remembers how you last arranged it. Right-click its
   button to rename it, replace it with the current arrangement, or reset it. See
   [View layouts](gui.md#view-layouts).
+- The Probe View sizes the dots of the selected clusters by spike amplitude: the diameter of a
+  cluster's dot on a channel is proportional to the maximum absolute voltage of each of its spikes
+  on that channel, averaged over the spikes that the Waveform View samples. The largest dot is the
+  largest amplitude among the selected clusters. Without waveforms, all dots have the same size.
+  The dots of three or more clusters on a channel no longer hide each other.
+- **Refresh waveform sample** (`Shift+R`, and a button in the title bar of the Waveform View) shows
+  the waveforms, or their mean, of other spikes of the selected clusters, on the same axes, to see
+  how consistent they are. The samples have few or no spikes in common and follow the same
+  distribution of amplitudes. The view's status bar tells which one is shown, such as
+  `sample 2/20`; selecting clusters goes back to the first.
 - **View > Toggle show primary channel** in the Waveform View marks the primary (best) channel of
   every selected cluster with a `*` in the cluster's color above the channel label.
 - The waveforms that the Waveform View samples from a cluster now follow the distribution of its
@@ -73,6 +83,20 @@ behavior they verify rather than listed separately.
   The rule applies to all clusters or to the selected ones, as one undo step, and `:nt 20` applies
   it without the dialog. See
   [Removing artifact spikes from clusters](clustering.md#removing-artifact-spikes-from-clusters).
+- The rule that removes artifact spikes has two more criteria, each with a check box: **missing
+  spike** (amplitude below 25 % of the mean waveform of the cluster) and **whole waveform**
+  (distance to the cluster above a value), which find the noise waveforms and the slow deflections
+  that the deviation at one sample misses. The distance is measured on the waveforms (RMS) or on
+  the features saved by the sorter (PCA, without reading the raw data); the choice is in the
+  dialog and in the menu of the Waveform View, under **Outlier distance**. `:nt 20` still uses
+  the deviation alone.
+- **Preview outliers** (`Shift+O`, a toolbar button, or the button of the Noise rules dialog)
+  draws the spikes that the rule would take from the selected clusters in orange in every view,
+  before anything changes. A small window shows the thresholds as sliders that move by dragging
+  or with the mouse wheel, and `Shift`+wheel in the Waveform View moves the last one changed; the
+  orange spikes follow at once. **Move to noise** (`Ctrl+Shift+O`) moves them to a new `noise`
+  cluster as one undo step. See
+  [Previewing outlier spikes](clustering.md#previewing-outlier-spikes).
 - Optional unit classifier for the Template GUI (`phy[classifier]`, scikit-learn).
   `phy classifier-train` learns from curated datasets to suggest a `good`, `mua`
   or `noise` group for every cluster, from the template shape on the peak
@@ -337,7 +361,7 @@ behavior they verify rather than listed separately.
 - Select every cluster labeled `good` that Cluster View shows with `Shift+G`
   (**Select > Select all good**), in table order. Good clusters hidden by the
   Cluster View filter are left out, and the status bar reports how many.
-- Select every cluster on shank 1 to 9 that Cluster View shows with `Ctrl+1` to `Ctrl+9`
+- Select every cluster on shank 1 to 9 that Cluster View shows with `1` to `9`
   (**Select > Select shank**). The number is the one in the `sh` column. Clusters hidden by the
   Cluster View filter are left out, and the status bar reports how many.
 - Cluster View remembers a sort on several columns across sessions, such as

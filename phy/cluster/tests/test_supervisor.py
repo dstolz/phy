@@ -2491,6 +2491,7 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
         'Unsorted',
         'Label…',
         'Noise rules…',
+        'Preview outliers',
         '|',
         'Undo',
         'Redo',

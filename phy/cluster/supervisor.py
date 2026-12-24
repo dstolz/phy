@@ -42,15 +42,16 @@ from ._merge_preview import MergePreview
 from ._noise_rules import (
     DEFAULT_NOISE_RULES,
     MIN_TRIM_SPIKES,
+    ClusterScores,
     NoiseRulesDialog,
     TrimRule,
     default_noise_rule,
-    iter_artifact_spikes,
     noise_rules_from_state,
     noise_rules_to_state,
     trim_rule_from_state,
     trim_rule_to_state,
 )
+from ._outlier_preview import OutlierPreview
 from ._proposition_view import MergePropositionsView
 from ._propositions import PropositionStatus
 from ._selection import CurationSelectionController, SelectionChange
@@ -679,7 +680,12 @@ _NAVIGATION_TOOLBAR = (
 )
 _CURATION_TOOLBAR = (
     ('toggle_merge_mode', 'merge', 'preview_merge', 'split'),
-    (*(f'move_best_to_{group}' for group in _GROUP_TITLES), 'label', 'noise_rules'),
+    (
+        *(f'move_best_to_{group}' for group in _GROUP_TITLES),
+        'label',
+        'noise_rules',
+        'preview_outliers',
+    ),
     ('undo', 'redo'),
 )
 # Button texts that differ from the action names.
@@ -688,6 +694,7 @@ _TOOLBAR_LABELS = {
     'preview_merge': 'Preview merge',
     'label': 'Label…',
     'noise_rules': 'Noise rules…',
+    'preview_outliers': 'Preview outliers',
     'move_best_to_good': 'Good',
     'move_best_to_mua': 'MUA',
     'move_best_to_noise': 'Noise',
@@ -727,6 +734,9 @@ class ActionCreator:
         'move_all_to_good': 'ctrl+alt+g',
         'move_all_to_unsorted': 'ctrl+alt+u',
         'noise_rules': 'shift+n',
+        # Toggles the outlier preview: see `OutlierPreview`.
+        'preview_outliers': 'shift+o',
+        'move_outliers_to_noise': 'ctrl+shift+o',
         # Wizard.
         'first': 'home',
         'last': 'end',
@@ -741,7 +751,7 @@ class ActionCreator:
         'unselect_similar': 'backspace',
         'select_all': 'ctrl+a',
         'select_all_good': 'shift+g',
-        **{f'select_shank_{shank}': f'ctrl+{shank}' for shank in range(1, 10)},
+        **{f'select_shank_{shank}': str(shank) for shank in range(1, 10)},
         'cycle_group_filter': 'f',
         'toggle_merge_mode': 'v',
         'next_best': 'down',
@@ -889,6 +899,25 @@ class ActionCreator:
                 tooltip='Mark clusters as noise by amplitude or spike count, or remove '
                 'artifact spikes',
             )
+            # Not a curation action either: the preview changes nothing.
+            self.edit_actions.add(
+                self.supervisor.outlier_preview.toggle,
+                name='preview_outliers',
+                checkable=True,
+                icon='f002',
+                docstring='Draw the spikes that do not fit the mean waveform of the selected '
+                'clusters in orange in every view, with sliders for the thresholds, until '
+                'pressed again',
+                tooltip='Draw the spikes that do not fit the mean waveform of the selected '
+                'clusters in orange, and adjust the thresholds; press again to leave',
+            )
+            self.edit_actions.get('preview_outliers').setAutoRepeat(False)
+        self.add(
+            w,
+            'move_outliers_to_noise',
+            set_busy=True,
+            tooltip='Move the spikes of the outlier preview to a new noise cluster',
+        )
         # The dialog replaces these in the menu; they remain as commands to type.
         edit_menu = self.edit_actions.gui.get_menu(self.edit_actions.menu)
         for name in (
@@ -1148,6 +1177,16 @@ class Supervisor:
         from the `info` of each candidate. A candidate without a value shows an empty cell.
         Names already used by the similarity view (`id`, `similarity`, a metric, a label,
         `group`, `is_masked`) are left out with a warning.
+    spike_waveforms : function
+        Maps `(cluster_id, spike_ids)` to the waveforms of these spikes on the channels of the
+        cluster, an array `(n_spikes, n_samples, n_channels)`, or to None when they are not
+        available. The trim rule and the outlier preview compare them with the mean waveform
+        of the cluster.
+    spike_features : function
+        Maps `(cluster_id, spike_ids)` to the features of these spikes on the channels of the
+        cluster, an array `(n_spikes, n_channels, n_pcs)` with NaN where a spike has no
+        features, or to None. The trim rule and the outlier preview use them when the distance
+        of a spike to its cluster is measured with the PCA.
 
     Events
     ------
@@ -1188,10 +1227,14 @@ class Supervisor:
         similarity_columns=None,
         label_suggestions=None,
         spike_waveforms=None,
+        spike_features=None,
     ):
         super().__init__()
         # Function (cluster_id, spike_ids) => array (n_spikes, n_samples, n_channels) or None.
         self.spike_waveforms = spike_waveforms
+        # Function (cluster_id, spike_ids) => array (n_spikes, n_channels, n_pcs) with NaN where
+        # a spike has no features, or None.
+        self.spike_features = spike_features
         # Function cluster_id => (group, confidence) or None: the unit classifier.
         self.label_suggestions = label_suggestions
         self.context = context
@@ -1246,6 +1289,8 @@ class Supervisor:
         )
         # Shows the selected clusters as merged while a key is held.
         self.merge_preview = MergePreview(self)
+        # Shows the spikes that the trim rule would take out of the selected clusters.
+        self.outlier_preview = OutlierPreview(self)
 
         # Cache the spikes_per_cluster array.
         self._save_spikes_per_cluster()
@@ -1401,6 +1446,7 @@ class Supervisor:
         gui.state['skip_masked_clusters'] = self.skip_masked_clusters
         gui.state['noise_rules'] = noise_rules_to_state(self.noise_rules)
         gui.state['trim_rule'] = trim_rule_to_state(self.trim_rule)
+        self.outlier_preview.exit()
         if self._noise_rules_dialog is not None:
             self._noise_rules_dialog.close()
             self._noise_rules_dialog = None
@@ -2006,6 +2052,9 @@ class Supervisor:
         )
         if active:
             self.cluster_view.dock.set_status('MERGE MODE — Cluster View disabled')
+            # Spikes cannot be split off in Merge mode.
+            if self.outlier_preview.exit('Outlier preview left for Merge mode.'):
+                self.outlier_preview._check_action(False)
         else:
             ids = self.selection.state.cluster_ids
             self.cluster_view.dock.set_status(f'clusters: {", ".join(map(str, ids))}')
@@ -2249,6 +2298,7 @@ class Supervisor:
             'reject_high_amplitude',
             'reject_few_spikes',
             'trim_artifact_spikes',
+            'move_outliers_to_noise',
             'select',
             'select_all',
             'select_all_good',
@@ -2296,6 +2346,7 @@ class Supervisor:
             'reject_high_amplitude',
             'reject_few_spikes',
             'trim_artifact_spikes',
+            'move_outliers_to_noise',
             'undo',
             'redo',
             'save',
@@ -2651,6 +2702,7 @@ class Supervisor:
         # Create all supervisor actions (edit and view menu).
         self.action_creator.attach(gui)
         self.merge_preview.attach(gui)
+        self.outlier_preview.attach(gui)
         self.actions = self.action_creator.edit_actions  # clustering actions
         self.select_actions = self.action_creator.select_actions
         self.view_actions = gui.view_actions
@@ -2956,13 +3008,15 @@ class Supervisor:
             dialog = NoiseRulesDialog(
                 self.noise_rules,
                 trim_rule=self.trim_rule,
-                can_trim=self.spike_waveforms is not None,
+                can_trim=self.spike_waveforms is not None or self.spike_features is not None,
                 parent=self.gui,
             )
             dialog.rules_changed.connect(self._set_noise_rules)
             dialog.apply_requested.connect(self._request_noise_rules)
             dialog.trim_rule_changed.connect(self._set_trim_rule)
             dialog.trim_requested.connect(self._request_trim)
+            dialog.preview_requested.connect(self.outlier_preview.toggle)
+            dialog.set_preview_checked(self.outlier_preview.is_active)
             self._noise_rules_dialog = dialog
         self._noise_rules_dialog.show()
         self._noise_rules_dialog.raise_()
@@ -2972,7 +3026,13 @@ class Supervisor:
         self.noise_rules = rules
 
     def _set_trim_rule(self, rule):
+        """Take the trim rule from the dialog or from the panel of the outlier preview, and
+        show it in the other one."""
         self.trim_rule = rule
+        dialog = self._noise_rules_dialog
+        if dialog is not None and dialog.trim_row.rule() != rule:
+            dialog.set_trim_rule(rule)
+        self.outlier_preview.update()
 
     def _request_noise_rules(self, rules):
         """Apply rules from the dialog, as an action."""
@@ -2980,7 +3040,11 @@ class Supervisor:
 
     def _request_trim(self, rule):
         """Apply the trim rule from the dialog, as an action."""
-        self._request_noise_action('trim_artifact_spikes', rule.n_sds, rule.selected_only)
+        self._request_noise_action('trim_artifact_spikes', rule)
+
+    def _request_move_outliers(self):
+        """Move the spikes of the outlier preview to noise, as an action."""
+        emit('action', self.action_creator, 'move_outliers_to_noise')
 
     def _request_noise_action(self, name, *args):
         if self.selection.state.is_merge_mode:
@@ -3085,16 +3149,24 @@ class Supervisor:
         with too few spikes for a reliable SD, or those that would lose more than half of their
         spikes. The change is one undo step.
 
+        `n_sds` can also be a `TrimRule`, as the Noise rules dialog gives: the spikes that
+        meet one of its criteria are moved, in the clusters that it tells.
+
         """
         self._settle_selection()
         output = None
         if self.selection.state.is_merge_mode:
             logger.warning('Trimming spikes is unavailable in Merge mode.')
-        elif self.spike_waveforms is None:
+        elif self.spike_waveforms is None and not (
+            isinstance(n_sds, TrimRule) and self.spike_features is not None
+        ):
             self._show_noise_rules_message('This dataset has no spike waveforms.')
         else:
             try:
-                rule = TrimRule(n_sds=n_sds, selected_only=selected_only)
+                if isinstance(n_sds, TrimRule):
+                    rule = n_sds
+                else:
+                    rule = TrimRule.peak_only(n_sds=n_sds, selected_only=selected_only)
             except ValueError as e:
                 logger.warning(str(e))
                 self._show_noise_rules_message(str(e))
@@ -3105,22 +3177,25 @@ class Supervisor:
         return output
 
     def _trim_artifact_spikes(self, rule):
+        if not rule.is_used:
+            self._show_noise_rules_message('No criterion is checked: no spike was moved.')
+            return
         cluster_ids = self.selected if rule.selected_only else self.clustering.cluster_ids
         cluster_ids = [
             c for c in map(int, cluster_ids) if self.cluster_meta.get('group', c) != 'noise'
         ]
-        found = self._find_artifact_spikes(cluster_ids, rule.n_sds)
+        found = self._find_artifact_spikes(cluster_ids, rule)
         if found is None:
             self._show_noise_rules_message('Cancelled: no spike was moved.')
             return
         artifacts, skipped = found
-        messages = [f'No spike is beyond {rule.n_sds:g} SD of the mean waveform of its cluster.']
+        messages = [f'No spike is {rule.condition}.']
         out = None
         if artifacts:
             spike_ids = np.sort(np.concatenate(list(artifacts.values())))
             out, noise_id = self._move_spikes_to_noise(spike_ids)
             messages = [
-                f'Moved {_count(spike_ids, "spike")} beyond {rule.n_sds:g} SD from '
+                f'Moved {_count(spike_ids, "spike")} {rule.condition} from '
                 f'{_count(artifacts, "cluster")} to the new noise cluster {noise_id}.'
             ]
         for reason, ids in skipped.items():
@@ -3131,14 +3206,15 @@ class Supervisor:
         self._show_noise_rules_message(' '.join(messages))
         return out
 
-    def _find_artifact_spikes(self, cluster_ids, n_sds):
-        """Return the artifact spikes of every cluster that has some, and the clusters that
-        cannot be trimmed for every reason, or None if the user cancels."""
+    def _find_artifact_spikes(self, cluster_ids, rule):
+        """Return the spikes of every cluster that a trim rule takes, and the clusters that
+        cannot be trimmed for every reason, or None if the user cancels. A number stands for
+        the rule of the deviation alone."""
+        if not isinstance(rule, TrimRule):
+            rule = TrimRule.peak_only(n_sds=rule)
         artifacts = {}
-        few = f'fewer than {MIN_TRIM_SPIKES} spikes'
-        missing = 'no waveforms'
         most = 'more than half of the spikes would be moved'
-        skipped = {few: [], missing: [], most: []}
+        skipped = {}
         spikes_per_cluster = self.clustering.spikes_per_cluster
         n_total = sum(len(spikes_per_cluster[c]) for c in cluster_ids)
         n_done = 0
@@ -3146,35 +3222,73 @@ class Supervisor:
         dialog = self._noise_rules_dialog
         parent = dialog if dialog is not None and dialog.isVisible() else self.gui
         progress = _SplitProgress(parent, 'Trim artifact spikes', self.trim_progress_delay)
+        waveforms, features = self.spike_waveforms, self.spike_features
         try:
             for i, cluster_id in enumerate(cluster_ids):
                 spike_ids = spikes_per_cluster[cluster_id]
                 text = f'Testing the spikes of cluster {cluster_id} ({i + 1}/{len(cluster_ids)})'
-                n_before = n_done
-                found = []
-                if len(spike_ids) < MIN_TRIM_SPIKES:
-                    skipped[few].append(cluster_id)
-                else:
-                    load = partial(self.spike_waveforms, cluster_id)
-                    for n_tested, batch in iter_artifact_spikes(spike_ids, load, n_sds):
-                        if batch is None:
-                            skipped[missing].append(cluster_id)
-                            found = []
-                            break
-                        found.append(batch)
-                        n_done += n_tested
-                        if not progress.update(text, n_done, n_total):
-                            return
-                n_done = n_before + len(spike_ids)
-                found = np.concatenate(found or [[]]).astype(np.int64)
-                if 2 * len(found) > len(spike_ids):
+                scores = ClusterScores(
+                    cluster_id,
+                    spike_ids,
+                    load_waveforms=partial(waveforms, cluster_id) if waveforms else None,
+                    load_features=partial(features, cluster_id) if features else None,
+                )
+                while scores.pending(rule):
+                    scores.advance(rule)
+                    done, total = scores.progress(rule)
+                    fraction = done / total if total else 1.0
+                    if not progress.update(text, n_done + fraction * len(spike_ids), n_total):
+                        return
+                n_done += len(spike_ids)
+                reasons = scores.reasons(rule)
+                found = scores.taken(rule)
+                if reasons:
+                    # The rule cannot be applied in full: the cluster is left as it is.
+                    skipped.setdefault(reasons[0], []).append(cluster_id)
+                elif 2 * len(found) > len(spike_ids):
                     # The mean waveform does not describe this cluster, or the threshold is low.
-                    skipped[most].append(cluster_id)
+                    skipped.setdefault(most, []).append(cluster_id)
                 elif len(found):
                     artifacts[cluster_id] = found
         finally:
             progress.close()
         return artifacts, skipped
+
+    def move_outliers_to_noise(self, callback=None):
+        """Move the spikes shown by the outlier preview, those of the selected clusters that
+        the trim rule takes, to one new noise cluster.
+
+        The clusters get a new id, as with a split, keep their group and labels, and stay
+        selected. The change is one undo step. Nothing happens without the preview.
+
+        """
+        self._settle_selection()
+        output = None
+        preview = self.outlier_preview
+        if not preview.is_active:
+            message = 'Start the outlier preview to move outlier spikes to noise.'
+            logger.warning(message)
+            if self.gui is not None:
+                self.gui.status_message = message
+        elif not preview.finish():
+            self._show_noise_rules_message('Cancelled: no spike was moved.')
+        elif not len(preview.spike_ids):
+            self._show_noise_rules_message('The outlier preview shows no spike to move.')
+        else:
+            spike_ids = preview.spike_ids.copy()
+            n_clusters = len(np.unique(self.clustering.spike_clusters[spike_ids]))
+            condition = self.trim_rule.condition
+            output, noise_id = self._move_spikes_to_noise(spike_ids)
+            message = (
+                f'Moved {_count(spike_ids, "spike")} {condition} from '
+                f'{n_clusters} cluster{"s" if n_clusters > 1 else ""} to the new noise '
+                f'cluster {noise_id}.'
+            )
+            logger.info(message)
+            self._show_noise_rules_message(message)
+        if callback is not None:
+            callback(output)
+        return output
 
     def _move_spikes_to_noise(self, spike_ids):
         """Move spikes of any clusters to one new noise cluster, as one undo step, and keep the

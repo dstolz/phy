@@ -468,6 +468,9 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
           has it, is drawn from `lower` to `upper` behind every waveform, in the waveform's
           color with the opacity `error_band_alpha`. The controllers give them with the mean
           waveforms.
+        * `spike_sample` : optional, a pair `(index, count)`: which sample of the spikes of the
+          cluster the waveforms come from, and how many different ones there are. See
+          `refresh_waveform_sample()`.
 
         The keys of the dictionary are called **waveform types**. The `next_waveforms_type`
         action cycles through all available waveform types. The key `waveforms` is mandatory.
@@ -502,6 +505,10 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     best_channel : function (optional)
         Maps a cluster id to the id of its primary (best) channel. No channel is marked
         without this function.
+    set_spike_sample : function (optional)
+        Called with the index of a sample of spikes, it makes the functions of `waveforms`
+        return the waveforms of that sample from then on. `refresh_waveform_sample` is
+        unavailable without this function.
 
     """
 
@@ -570,6 +577,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         'toggle_mean_waveforms': 'm',
         'next_error_band': 'e',
         'previous_error_band': 'shift+e',
+        # NOTE: R alone resets the pan and zoom of every view.
+        'refresh_waveform_sample': 'shift+r',
         # Box scaling.
         'widen': 'ctrl+right',
         'narrow': 'ctrl+left',
@@ -598,10 +607,12 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         channel_shanks=None,
         channel_probes=None,
         best_channel=None,
+        set_spike_sample=None,
         **kwargs,
     ):
         self._overlap = False
         self._best_channel = best_channel
+        self._set_spike_sample = set_spike_sample
         self._error_band = self.default_error_band
         self.do_show_labels = True
         # The label of the shank of every channel, or None.
@@ -1534,6 +1545,16 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.actions.add(self.next_waveforms_type)
         self.actions.add(self.previous_waveforms_type)
         self.actions.add(self.toggle_mean_waveforms, checkable=True)
+        if self._set_spike_sample is not None:
+            self.actions.add(self.refresh_waveform_sample, set_busy=True)
+            button = self.dock.add_button(
+                callback=lambda checked: self.actions.get('refresh_waveform_sample').trigger(),
+                name='refresh_waveform_sample',
+                icon='f074',
+            )
+            shortcut = self.shortcuts.get('refresh_waveform_sample')
+            label = 'Show the waveforms of other spikes'
+            button.setToolTip(f'{label} ({shortcut})' if shortcut else label)
 
         # Error band actions.
         def _make_error_band_action(name):
@@ -1617,6 +1638,9 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             b.get('error_bands', None) for b in self._displayed_bunchs
         ):
             parts.append(f'error band: {WAVEFORM_ERROR_BANDS[self.error_band]}')
+        sample, n_samples = self._displayed_spike_sample() or (0, 1)
+        if n_samples > 1:
+            parts.append(f'sample {sample + 1}/{n_samples}')
         if self.split_boxes and self._split_boxes_visible():
             n_boxes = len(self.split_boxes)
             n_pass, n_shown = self._preview_counts
@@ -1633,6 +1657,47 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             cluster = f' (cluster {cluster_id})' if cluster_id is not None else ''
             parts.append(f'spike {spike_id:,}{cluster}')
         return ' · '.join(parts)
+
+    # Sample of spikes
+    # -------------------------------------------------------------------------
+
+    def _displayed_spike_sample(self):
+        """Return `(index, count)` for the displayed sample of spikes, of the cluster that has
+        the most samples, or None if the waveforms do not tell."""
+        samples = [b.get('spike_sample', None) for b in self._displayed_bunchs]
+        return max((s for s in samples if s is not None), key=lambda s: s[1], default=None)
+
+    def refresh_waveform_sample(self):
+        """Show the waveforms of other spikes of the selected clusters, to see how consistent
+        the waveforms are. After the last sample of spikes, the first one is shown again."""
+        if self._set_spike_sample is None or not self._can_replot_spike_sample():
+            return
+        if self._waveforms_units(self.waveforms_type) != self._waveforms_units('waveforms'):
+            self.dock.set_status('Show the individual or mean waveforms to refresh the spikes.')
+            return
+        sample, n_samples = self._displayed_spike_sample() or (0, None)
+        if n_samples == 1:
+            self.dock.set_status('No other spikes to show: all the sampled spikes are displayed.')
+            return
+        # Without a number of samples, the waveforms function draws other spikes by itself.
+        if n_samples is not None:
+            self._set_spike_sample((sample + 1) % n_samples)
+        self.replot_spike_sample()
+        emit('waveform_sample_changed', self)
+
+    def _can_replot_spike_sample(self):
+        # A hidden view loads the waveforms of its pending selection when it is shown.
+        return (
+            not self._closed
+            and bool(self._displayed_bunchs)
+            and getattr(self, '_pending_selection', None) is None
+        )
+
+    def replot_spike_sample(self):
+        """Load and draw the current sample of spikes, on the same axes."""
+        if self._can_replot_spike_sample():
+            self.plot()
+            self.update_status()
 
     # Error band
     # -------------------------------------------------------------------------

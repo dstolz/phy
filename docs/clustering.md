@@ -183,10 +183,10 @@ session count, saved or not. A Cluster View filter applies: hidden good clusters
 and the status bar says how many there are, so press `Esc` first to select them all. When no good
 cluster is shown, the selection does not change. The action is unavailable in Merge mode.
 
-Press `Ctrl+1` to `Ctrl+9` (**Select > Select shank**, `Cmd` on macOS) to select every cluster on
+Press `1` to `9` (**Select > Select shank**) to select every cluster on
 shank 1 to 9 that Cluster View shows, in table order. The number is the one in the `sh` column: the
 shank of the cluster's best channel, from `channel_shanks.npy`. If the file numbers shanks from 0,
-`Ctrl+1` selects shank 1, the second one. With several probes, clusters on that shank of every probe
+`1` selects shank 1, the second one. With several probes, clusters on that shank of every probe
 are selected. As with `Shift+G`, hidden clusters stay unselected and are counted in the status bar,
 and the selection does not change when there is nothing to select.
 
@@ -241,7 +241,8 @@ Depending on the quality of the clusters, you can move them to the `good`, `mua`
 
 **Edit > Noise rules** (`Shift+N`, or the **Noise rules…** toolbar button) opens a dialog with
 three rules, each of which moves the clusters beyond a value to `noise` (a fourth one
-[removes single spikes](#removing-artifact-spikes-from-clusters)):
+[removes single spikes](#removing-artifact-spikes-from-clusters), with a
+[preview](#previewing-outlier-spikes)):
 
 | Rule | Default |
 |---|---|
@@ -266,31 +267,84 @@ every group changed by a button or a command.
 ### Removing artifact spikes from clusters
 
 The last rule of the **Noise rules** dialog does not classify clusters. It takes single spikes out
-of them: clear artifacts that the sorter put in a unit. phy never deletes spikes, so they move to
-one new `noise` cluster. The rest of each trimmed cluster gets a new id, as after a split, and
-keeps its group and labels.
+of them: spikes that the sorter put in a unit and that do not fit its mean waveform. phy never
+deletes spikes, so they move to one new `noise` cluster. The rest of each trimmed cluster gets a
+new id, as after a split, and keeps its group and labels.
 
-A spike is an artifact if its waveform is more than a number of standard deviations (**20 SD** by
-default) away from the mean waveform of its cluster, above or below, at one sample or more of one
-of the cluster's channels. The mean and SD are computed at every sample and channel, on up to 1000
-spikes, with the raw data filter of the Waveform View. They leave out the artifacts, which would
-otherwise inflate the SD and hide themselves in small clusters.
+A spike is moved if it meets one checked criterion or more:
 
-The default is high on purpose. At 10 to 15 SD, many of the spikes found are real ones that overlap
-with a large spike of another unit; a few can remain at 20 SD on dense recordings. Look at the new
-noise cluster after applying the rule, and undo and raise the value if it holds real spikes.
+| Criterion | Default | What it finds |
+|---|---|---|
+| **Missing spike**: amplitude below | 25 % | Waveforms without the spike of the cluster: noise, or another event. |
+| **Whole waveform**: distance above | 10 (waveform RMS), 20 (PCA) | Large deflections that last or spread over channels, without being extreme at any sample. |
+| **One sample**: deviation above | 20 SD | A large, short deflection at one sample of one channel or more. |
 
-Choose **all clusters** or **selected clusters**, then click the button at the end of the row.
-**Apply checked rules** does not include this rule. These clusters are not trimmed:
+* The **amplitude** of a spike is how much of the mean waveform of its cluster is in it: the
+  factor that fits the mean waveform to the spike best, at the samples and channels where the mean
+  waveform reaches 30 % of its peak. It is about 100 % for an ordinary spike, and about 0 % when
+  the waveform holds no spike of the cluster. In a cluster of small spikes the amplitudes spread
+  down to zero, so a small one tells nothing: a spike is taken only if its amplitude is also
+  3 robust standard deviations below the median amplitude of its cluster.
+* The **distance** of a spike to its cluster is counted in robust standard deviations above the
+  median distance of the cluster. The box next to the value chooses how it is measured. With
+  **waveform RMS**, it is the root mean square, over all samples and channels, of the distance
+  from the mean waveform in standard deviations. With **PCA of the features**, it is the
+  Mahalanobis distance of the features that the sorter saved (`pc_features.npy`, the principal
+  components of the waveforms) from the median features of the cluster: it needs no raw data, and
+  is computed at once. The two distances are not on the same scale, so each keeps its own value.
+  The same choice is in the menu of the Waveform View, under **Outlier distance**.
+* The **deviation** is the distance from the mean waveform in standard deviations, above or below,
+  at the sample and channel where it is the largest.
+
+The mean waveform and the standard deviations are computed at every sample and channel, on up to
+1000 spikes of the cluster, with the raw data filter of the Waveform View. They leave out the
+artifacts, which would otherwise inflate the SD and hide themselves in small clusters.
+
+The defaults are conservative on purpose, for applying the rule to clusters that you have not
+looked at. With lower thresholds, more of the spikes taken are real ones: at a deviation of 10 to
+15 SD, for example, many are spikes that overlap with a large spike of another unit. Look at the
+new noise cluster after applying the rule, and undo if it holds real spikes, or use the
+[outlier preview](#previewing-outlier-spikes) to set the thresholds while looking at the spikes.
+
+Choose **all clusters** or **selected clusters**, then click the scissors button. **Apply checked
+rules** does not include this rule. These clusters are not trimmed:
 
 * `noise` clusters;
 * clusters with fewer than 30 spikes, whose SD is not reliable;
 * clusters that would lose more than half of their spikes;
-* clusters whose waveforms are not available, because the raw data are missing.
+* clusters without the data that a checked criterion needs: the waveforms when the raw data are
+  missing, or the features for the PCA distance.
 
 Testing all clusters reads the waveform of every spike, which can take from seconds to minutes: a
-progress window lets you cancel, and nothing changes then. The command `:nt 20` trims all clusters
-without opening the dialog. A single undo puts every spike back.
+progress window lets you cancel, and nothing changes then. A single undo puts every spike back.
+The command `:nt 20` trims all clusters with the deviation criterion alone, at 20 SD, without
+opening the dialog or using its values.
+
+### Previewing outlier spikes
+
+**Edit > Preview outliers** (`Shift+O`, the **Preview outliers** toolbar button, or **Preview on
+the selected clusters** in the Noise rules dialog) shows what the rule above would take from the
+selected clusters before anything changes. While the preview is on:
+
+* The spikes that the rule would move are drawn in orange in every view, like the spikes inside a
+  lasso. The Waveform View also draws the waveforms of outliers that are not in its sample of
+  spikes (show the individual waveforms, not the mean waveforms, to see them).
+* The **Outlier preview** window shows the three thresholds as sliders, with the number of
+  outliers and what proportion of the cluster they are. **Drag a slider**, or **scroll the mouse
+  wheel over it**, and the orange spikes follow at once. Uncheck a criterion to ignore it.
+* In the Waveform View, `Shift`+mouse wheel changes the threshold shown in bold in the window,
+  the last one you changed there.
+* **Move to noise** (`Ctrl+Shift+O`) moves the orange spikes to a new `noise` cluster, as one undo
+  step. The rest of the cluster stays selected. The split action (`K`) splits them off instead,
+  without a group.
+* The preview follows the selection, so you can step through the clusters with it on. Press
+  `Shift+O` again, or close the window, to leave. The window never takes the keyboard: the
+  shortcuts of the main window keep working.
+
+The thresholds are those of the Noise rules dialog: changing them in one place changes them in the
+other, and they are remembered between sessions. The spikes of large clusters are tested in the
+background, and the window shows the progress. Clusters with fewer than 30 spikes are not tested.
+Starting a lasso or split boxes in a view leaves the preview, as does Merge mode.
 
 
 ## First-pass group suggestions

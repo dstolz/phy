@@ -8,7 +8,7 @@ import numpy as np
 from pytest import fixture, mark
 
 from phy.gui import GUI
-from phy.gui.qt import Qt
+from phy.gui.qt import QLineEdit, Qt
 
 from ..supervisor import Supervisor
 
@@ -74,12 +74,46 @@ def test_select_shank_shortcuts(qtbot, gui, supervisor, key, expected, message):
     for view in (supervisor.cluster_view, supervisor.similarity_view):
         _select(supervisor, [0])
         view.table_view.setFocus()
-        qtbot.keyClick(view.table_view, key, Qt.ControlModifier)
+        qtbot.keyClick(view.table_view, key)
         supervisor.block()
         assert supervisor.selected_clusters == expected
         assert supervisor.selected_similar == []
         assert supervisor.task_logger.has_finished()
         assert gui.status_message == message
+
+
+def test_select_shank_numeric_keypad(qtbot, supervisor):
+    _select(supervisor, [0])
+    view = supervisor.cluster_view.table_view
+    view.setFocus()
+    qtbot.keyClick(view, Qt.Key_2, Qt.KeypadModifier)
+    supervisor.block()
+    assert supervisor.selected_clusters == [20, 2]
+
+
+def test_select_shank_leaves_typed_digits_alone(qtbot, gui, supervisor):
+    _select(supervisor, [0])
+
+    # In a text field, such as the Cluster View filter, digits are text.
+    edit = QLineEdit(gui)
+    edit.show()
+    edit.setFocus()
+    qtbot.waitUntil(edit.hasFocus)
+    qtbot.keyClicks(edit, 'id > 12')
+    supervisor.block()
+    assert edit.text() == 'id > 12'
+    assert supervisor.selected_clusters == [0]
+
+    # In a snippet, they are part of the command.
+    view = supervisor.cluster_view.table_view
+    view.setFocus()
+    qtbot.keyClicks(view, ':c 20')
+    supervisor.block()
+    assert gui.snippets.command == ':c 20'
+    assert supervisor.selected_clusters == [0]
+    qtbot.keyClick(view, Qt.Key_Return)
+    supervisor.block()
+    assert supervisor.selected_clusters == [20]
 
 
 def test_select_shank_respects_filter(gui, supervisor):
