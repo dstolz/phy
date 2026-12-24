@@ -701,19 +701,16 @@ the mouse has rested on it for a moment. **Toggle go to hovered spike** in the
 Trace View's menu turns this off, so that only spikes inside the interval are
 emphasized; the choice is remembered across sessions.
 
-Check **Toggle zoom to hovered channels** in the Trace View's menu to zoom
-vertically to the local channels while the mouse is over the Waveform View or
-the Feature View. The Trace View then shows the whole shank of the selected
-clusters, or of the cluster of the spike under the mouse cursor. In the Cluster
-Scatter View, it shows the shank of the cluster under the mouse cursor. A shank
-of fewer than 12 channels, such as a single site, is shown with its nearest
-channels in the current channel order, 12 in all; so is a cluster's best channel
-when the recording has a single shank or no shank information. Clusters on
-different shanks are shown together, with the channels between them. With an
-order that mixes the shanks, such as **Order channels by depth**, the channels
-of the other shanks in between are shown too. The time axis does not change, and
-the previous vertical zoom comes back half a second after the mouse leaves. The
-option is off by default, and the choice is remembered across sessions.
+Check **Toggle zoom to hovered channels** in the Trace View's menu to center the
+channels of a cluster while the mouse is over the Waveform View or the Feature
+View. The Trace View keeps its current zoom and pans vertically to the best
+channel of the selected clusters, or of the cluster of the spike under the mouse
+cursor. In the Cluster Scatter View, it uses the cluster under the mouse cursor.
+With several clusters, the middle of their best channels is centered, or the
+first one when they do not all fit in the view. The time axis does not change,
+and the previous vertical position comes back half a second after the mouse
+leaves. The option is off by default, and the choice is remembered across
+sessions.
 
 #### Keyboard shortcuts
 
@@ -957,9 +954,12 @@ clusters. **Toggle sort by similarity** in the view menu reorders each matrix to
 clusters next to each other, using the leaf order of an average linkage clustering of the
 similarities. The choice is remembered.
 
-Move the mouse over a cell, or over the label of a row or column, to highlight its clusters. Their
-rows are outlined in the cluster and similarity views, and the Waveform, Feature, Amplitude and
-Probe views draw the other selected clusters in dark gray.
+Move the mouse over a cell to show its two clusters in the other views, as if they alone were
+selected, or over the label of a row or column to show that cluster. Their rows are outlined in the
+cluster and similarity views at once, and the other views follow when the mouse rests. The selection
+does not change, and moving the mouse out of the matrix shows all selected clusters again. The Trace
+View, and a view where you are drawing a split, draw the other selected clusters in dark gray
+instead. A view with **Toggle auto update** unchecked does not change.
 
 Click a cell to select its two clusters. Clicking a label or the diagonal
 does nothing.

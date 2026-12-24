@@ -48,6 +48,15 @@ Keyboard shortcuts
 - select_all_good                          shift+g
 - select_first_similar                     ctrl+space
 - select_previous_similar                  ctrl+shift+space
+- select_shank_1                           ctrl+1
+- select_shank_2                           ctrl+2
+- select_shank_3                           ctrl+3
+- select_shank_4                           ctrl+4
+- select_shank_5                           ctrl+5
+- select_shank_6                           ctrl+6
+- select_shank_7                           ctrl+7
+- select_shank_8                           ctrl+8
+- select_shank_9                           ctrl+9
 - split                                    k
 - split_good                               shift+k
 - split_noise                              ctrl+k

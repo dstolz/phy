@@ -29,8 +29,8 @@ behavior they verify rather than listed separately.
 - **Similarity Matrix View** (**View > Add view**): a colored matrix of the similarities, with their
   values, between all selected clusters, using the metric chosen in **Similarity metric**, with one
   matrix per shank when the selection spans several. Hovering a cell, or a row or column label,
-  outlines the two clusters in the cluster and similarity tables and dims the other clusters in the
-  Waveform, Feature, Amplitude and Probe views. Clicking a cell selects its two clusters.
+  outlines its clusters in the cluster and similarity tables and shows only them in the other views,
+  without changing the selection. Clicking a cell selects its two clusters.
   **Toggle sort by similarity** in the view menu puts similar clusters next to each other.
   `X` and `Shift+X`, or the arrow buttons in the title bar of the view, step through the similarity
   metrics in the matrix without changing the Similarity View's ranking or selection.
@@ -257,11 +257,10 @@ behavior they verify rather than listed separately.
   spikes with a block in a dark shade of the color of their cluster behind the
   traces, instead of coloring their waveforms, so the raw traces stay visible.
 - **Toggle zoom to hovered channels** in the Trace View's menu, off by default,
-  zooms vertically to the shank of the selected clusters while the mouse is over
-  the Waveform View or the Feature View, or to the shank of the cluster under
-  the mouse cursor in the Cluster Scatter View. At least 12 channels stay
-  visible, also around a shank of a single channel, and the previous zoom comes
-  back when the mouse leaves.
+  keeps the current zoom and pans vertically to center the best channel of the
+  selected clusters while the mouse is over the Waveform View or the Feature
+  View, or of the cluster under the mouse cursor in the Cluster Scatter View.
+  The previous position comes back when the mouse leaves.
 - Display elapsed recording time in seconds, minutes, or hours in Amplitude
   and Firing Rate views. Choose the shared preference from **View > Recording
   time unit** and see open views update immediately. Axis labels use thousands
@@ -331,6 +330,9 @@ behavior they verify rather than listed separately.
   left out, and the status bar reports how many.
 - Select every cluster labeled `good` that Cluster View shows with `Shift+G`
   (**Select > Select all good**), in table order. Good clusters hidden by the
+  Cluster View filter are left out, and the status bar reports how many.
+- Select every cluster on shank 1 to 9 that Cluster View shows with `Ctrl+1` to `Ctrl+9`
+  (**Select > Select shank**). The number is the one in the `sh` column. Clusters hidden by the
   Cluster View filter are left out, and the status bar reports how many.
 - Cluster View remembers a sort on several columns across sessions, such as
   descending spike count and then shank, not only the last column clicked.

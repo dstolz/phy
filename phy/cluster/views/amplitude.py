@@ -614,6 +614,9 @@ class AmplitudeView(
         super().clear_split_selection()
         self.clear_amplitude_split_threshold()
 
+    def _has_split_selection(self):
+        return self.split_threshold is not None or super()._has_split_selection()
+
     def on_select(self, cluster_ids=None, **kwargs):
         self.clear_amplitude_split_threshold()
         super().on_select(cluster_ids=cluster_ids, **kwargs)

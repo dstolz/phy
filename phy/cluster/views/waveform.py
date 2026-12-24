@@ -1510,6 +1510,9 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self._schedule_capture()
         self._render_bunchs()
 
+    def _has_split_selection(self):
+        return bool(self.split_boxes) or super()._has_split_selection()
+
     def on_select(self, sender=None, cluster_ids=None, **kwargs):
         """Clear transient highlighting when the displayed selection changes."""
         self._highlighted_spike_ids = np.array([], dtype=np.int64)

@@ -6226,6 +6226,19 @@ Update the view with the current cluster selection.
 
 ---
 
+#### AmplitudeView.preview_clusters
+
+
+**`AmplitudeView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### AmplitudeView.previous_amplitudes_type
 
 
@@ -6737,6 +6750,19 @@ Compute the marker positions.
 **`ClusterScatterView.prepare_size(self)`**
 
 Compute the marker sizes.
+
+---
+
+#### ClusterScatterView.preview_clusters
+
+
+**`ClusterScatterView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
 
 ---
 
@@ -7888,6 +7914,19 @@ Update the view with the current cluster selection.
 
 ---
 
+#### CorrelogramView.preview_clusters
+
+
+**`CorrelogramView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### CorrelogramView.reset_scaling
 
 
@@ -8266,6 +8305,19 @@ Update the view with the selected clusters.
 
 ---
 
+#### FeatureView.preview_clusters
+
+
+**`FeatureView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### FeatureView.reset_marker_size
 
 
@@ -8559,6 +8611,19 @@ Update the view with the selected clusters.
 
 ---
 
+#### FiringRateView.preview_clusters
+
+
+**`FiringRateView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### FiringRateView.reset_scaling
 
 
@@ -8821,6 +8886,19 @@ Update the view with the selected clusters.
 
 ---
 
+#### HistogramView.preview_clusters
+
+
+**`HistogramView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### HistogramView.reset_scaling
 
 
@@ -9076,6 +9154,19 @@ Update the view with the selected clusters.
 
 ---
 
+#### ISIView.preview_clusters
+
+
+**`ISIView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### ISIView.reset_scaling
 
 
@@ -9319,6 +9410,19 @@ Update the view with the current cluster selection.
 
 ---
 
+#### ManualClusteringView.preview_clusters
+
+
+**`ManualClusteringView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### ManualClusteringView.screenshot
 
 
@@ -9549,6 +9653,19 @@ Callback function when clusters are selected. May be overridden.
 **`MissedSpikesView.plot(self, **kwargs)`**
 
 Update the view with the current cluster selection.
+
+---
+
+#### MissedSpikesView.preview_clusters
+
+
+**`MissedSpikesView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
 
 ---
 
@@ -9812,6 +9929,19 @@ Update the view with the current cluster selection.
 
 ---
 
+#### ProbeView.preview_clusters
+
+
+**`ProbeView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### ProbeView.screenshot
 
 
@@ -10064,6 +10194,19 @@ Callback function when clusters are selected. May be overridden.
 **`RasterView.plot(self, **kwargs)`**
 
 Make the raster plot.
+
+---
+
+#### RasterView.preview_clusters
+
+
+**`RasterView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
 
 ---
 
@@ -10387,6 +10530,19 @@ Update the view with the current cluster selection.
 
 ---
 
+#### ScatterView.preview_clusters
+
+
+**`ScatterView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### ScatterView.reset_marker_size
 
 
@@ -10507,8 +10663,9 @@ cluster of the row, colored from the lowest to the highest similarity. A cell is
 the similarity function does not give the pair a value.
 
 Hovering a cell, or the label of a row or column, emits `highlight_clusters` with the
-keyword argument `cluster_ids`, and the other views emphasize these clusters. Leaving the
-cells emits it with no cluster.
+keyword argument `cluster_ids` to outline these clusters in the tables, then, once the mouse
+rests for `preview_delay` milliseconds, `preview_clusters` for the other views to show these
+clusters only. Leaving the cells emits both with no cluster.
 
 Clicking a cell that compares two clusters emits `request_select` with these two clusters,
 that of the row first, and the GUI selects them.
@@ -10632,6 +10789,15 @@ Callback function when clusters are selected. May be overridden.
 **`SimilarityMatrixView.plot(self, **kwargs)`**
 
 Recompute the matrices of the selected clusters.
+
+---
+
+#### SimilarityMatrixView.preview_clusters
+
+
+**`SimilarityMatrixView.preview_clusters(self, cluster_ids=())`**
+
+The matrices always show the whole selection.
 
 ---
 
@@ -11715,6 +11881,20 @@ Select the preceding batch of eligible similar clusters in visible order.
 
 ---
 
+#### Supervisor.select_shank
+
+
+**`Supervisor.select_shank(self, shank, callback=None)`**
+
+Select every cluster on a shank that the cluster view shows, in table order.
+
+The shank is the number in the `sh` column: the shank of the best channel of the
+cluster. With several probes, clusters on that shank of any probe are selected.
+Clusters hidden by the cluster view filter are left out. When the cluster view shows
+no cluster on the shank, the selection is left unchanged.
+
+---
+
 #### Supervisor.set_similarity
 
 
@@ -12119,6 +12299,19 @@ Callback function when clusters are selected. May be overridden.
 **`TemplateView.plot(self, **kwargs)`**
 
 Make the template plot.
+
+---
+
+#### TemplateView.preview_clusters
+
+
+**`TemplateView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
 
 ---
 
@@ -12582,6 +12775,19 @@ Update the view with the current cluster selection.
 
 ---
 
+#### TraceImageView.preview_clusters
+
+
+**`TraceImageView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### TraceImageView.previous_color_scheme
 
 
@@ -12625,16 +12831,15 @@ with no cluster.
 
 **`TraceImageView.set_hovered_channels(self, channel_ids=None)`**
 
-Zoom vertically to the channels of the clusters hovered in another view, such as
-their best channels, or zoom back out with `channel_ids=None`.
+Center vertically the channels of the clusters hovered in another view, such as
+their best channels, or go back with `channel_ids=None`.
 
-The view shows the whole shank of every channel, and at least `min_zoomed_channels`
-channels, the nearest ones in the current channel order. With a single shank, it shows
-the `min_zoomed_channels` channels nearest to each channel. It zooms after
+The zoom does not change. With several channels, the middle of them is centered, or the
+first one when they do not all fit in the view. The view pans after
 `zoom_to_hovered_channels_delay` seconds, and `zoom_back_delay` seconds after the
-channels are no longer hovered it goes back to the previous vertical pan and zoom,
-unless the user has changed them meanwhile. The time axis does not change. Nothing
-happens while `zoom_to_hovered_channels` is off or the view is hidden.
+channels are no longer hovered it goes back to the previous vertical position, unless
+the user has panned or zoomed vertically meanwhile. The time axis does not change.
+Nothing happens while `zoom_to_hovered_channels` is off or the view is hidden.
 
 ---
 
@@ -12797,8 +13002,8 @@ waveforms.
 
 **`TraceImageView.toggle_zoom_to_hovered_channels(self, checked)`**
 
-Zoom to the shank, or the nearest dozen channels, of the clusters hovered in the
-Waveform, Feature or Cluster Scatter View.
+Center, at the current zoom, the channels of the clusters hovered in the Waveform,
+Feature or Cluster Scatter View.
 
 ---
 
@@ -12988,10 +13193,10 @@ displayed interval, the view goes to it once it has stayed hovered for
 `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
 when the GUI sets `hover_linked`, switches this off.
 
-With `toggle_zoom_to_hovered_channels` checked in the view menu, the view zooms vertically
-to the shank of the clusters hovered in another view, the Waveform, Feature or Cluster
-Scatter View, and at least to `min_zoomed_channels` channels, while the mouse is over that
-view (see `set_hovered_channels()`). It is off by default.
+With `toggle_zoom_to_hovered_channels` checked in the view menu, the view pans vertically,
+at the current zoom, to center the channels of the clusters hovered in another view, the
+Waveform, Feature or Cluster Scatter View, while the mouse is over that view (see
+`set_hovered_channels()`). It is off by default.
 
 **Constructor**
 
@@ -13311,6 +13516,19 @@ Update the view with the current cluster selection.
 
 ---
 
+#### TraceView.preview_clusters
+
+
+**`TraceView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
 #### TraceView.previous_color_scheme
 
 
@@ -13354,16 +13572,15 @@ with no cluster.
 
 **`TraceView.set_hovered_channels(self, channel_ids=None)`**
 
-Zoom vertically to the channels of the clusters hovered in another view, such as
-their best channels, or zoom back out with `channel_ids=None`.
+Center vertically the channels of the clusters hovered in another view, such as
+their best channels, or go back with `channel_ids=None`.
 
-The view shows the whole shank of every channel, and at least `min_zoomed_channels`
-channels, the nearest ones in the current channel order. With a single shank, it shows
-the `min_zoomed_channels` channels nearest to each channel. It zooms after
+The zoom does not change. With several channels, the middle of them is centered, or the
+first one when they do not all fit in the view. The view pans after
 `zoom_to_hovered_channels_delay` seconds, and `zoom_back_delay` seconds after the
-channels are no longer hovered it goes back to the previous vertical pan and zoom,
-unless the user has changed them meanwhile. The time axis does not change. Nothing
-happens while `zoom_to_hovered_channels` is off or the view is hidden.
+channels are no longer hovered it goes back to the previous vertical position, unless
+the user has panned or zoomed vertically meanwhile. The time axis does not change.
+Nothing happens while `zoom_to_hovered_channels` is off or the view is hidden.
 
 ---
 
@@ -13526,8 +13743,8 @@ waveforms.
 
 **`TraceView.toggle_zoom_to_hovered_channels(self, checked)`**
 
-Zoom to the shank, or the nearest dozen channels, of the clusters hovered in the
-Waveform, Feature or Cluster Scatter View.
+Center, at the current zoom, the channels of the clusters hovered in the Waveform,
+Feature or Cluster Scatter View.
 
 ---
 
@@ -14105,6 +14322,19 @@ Clear transient highlighting when the displayed selection changes.
 **`WaveformView.plot(self, **kwargs)`**
 
 Update the view with the current cluster selection.
+
+---
+
+#### WaveformView.preview_clusters
+
+
+**`WaveformView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
 
 ---
 

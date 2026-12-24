@@ -9,7 +9,7 @@ from numpy.testing import assert_allclose as ac
 from phylib.utils import Bunch
 from phylib.utils.geometry import linear_positions
 
-from ..trace import TraceImageView, TraceView, _local_channel_boxes, select_traces
+from ..trace import TraceImageView, TraceView, select_traces
 from . import _stop_and_close
 
 # ------------------------------------------------------------------------------
@@ -243,77 +243,55 @@ def test_trace_image_view_has_no_hovered_spike(qtbot, gui):
 SHANKS = np.r_[np.repeat(np.arange(4), 14), np.arange(4, 12)]
 
 
-def test_local_channel_boxes():
-    ranks = np.arange(64)
-
-    def boxes(channel_ids, shanks=SHANKS, **kwargs):
-        return _local_channel_boxes(ranks, channel_ids, channel_shanks=shanks, **kwargs)
-
-    # The whole shank, however far the channel is from its center.
-    assert boxes([14]) == boxes([20]) == boxes([27]) == (14, 14)
-    # A shank of a single channel: the nearest dozen, inside the view.
-    assert boxes([56]) == (51, 12)
-    assert boxes([63]) == (52, 12)
-    assert boxes([0], min_channels=20) == (0, 20)
-    # Several channels: everything between their shanks.
-    assert boxes([0, 20]) == (0, 28)
-    # The same shank index on two probes.
-    probes = np.repeat([0, 1], 32)
-    assert boxes([40], shanks=np.zeros(64), channel_probes=probes) == (32, 32)
-    # A single shank, or unknown shanks: the nearest dozen channels.
-    assert boxes([30], shanks=np.zeros(64)) == boxes([30], shanks=None) == (25, 12)
-    # Fewer channels than the minimum.
-    assert _local_channel_boxes(np.arange(5), [4]) == (0, 5)
-    # The boxes follow the channel order.
-    assert _local_channel_boxes(ranks[::-1], [0], channel_shanks=SHANKS) == (50, 14)
+def _center_y(v, channel_id):
+    return sum(v._group_extent(int(v.channel_y_ranks[channel_id]), 1)) / 2
 
 
-def _visible_channels(v):
-    """The channels whose center is visible, from the pan and zoom."""
+def _view_center(v):
     _, y0, _, y1 = v.canvas.panzoom.get_range()
-    centers = [sum(v._group_extent(int(rank), 1)) / 2 for rank in v.channel_y_ranks]
-    return [ch for ch, y in enumerate(centers) if y0 < y < y1]
+    return (y0 + y1) / 2
 
 
-def test_trace_view_zooms_to_the_hovered_channels(qtbot, gui):
+def test_trace_view_centers_the_hovered_channels(qtbot, gui):
     v = _trace_view(qtbot, gui, _traces(64), channel_shanks=SHANKS)
     v.zoom_to_hovered_channels_delay = v.zoom_back_delay = 0
     panzoom = v.canvas.panzoom
-    everything = list(range(64))
 
     # Off by default.
     action = v.actions.get('toggle_zoom_to_hovered_channels')
     assert not action.isChecked()
+    panzoom.set_pan_zoom(pan=np.array([0.1, 0.0]), zoom=np.array([2.0, 4.0]))
     v.set_hovered_channels([20])
-    assert _visible_channels(v) == everything
+    ac(panzoom.pan, (0.1, 0.0))
     action.trigger()
     assert v.zoom_to_hovered_channels
 
-    # The shank of the channel, with the same time axis, from either origin.
-    panzoom.set_pan_zoom(pan=np.array([0.1, 0.0]), zoom=np.array([2.0, 1.0]))
+    # The channel is centered at the same zoom, from either origin.
     v.set_hovered_channels([20])
-    assert _visible_channels(v) == list(range(14, 28))
-    ac((panzoom.pan[0], panzoom.zoom[0]), (0.1, 2.0))
+    ac(_view_center(v), _center_y(v, 20), atol=1e-6)
+    ac((panzoom.pan[0], *panzoom.zoom), (0.1, 2.0, 4.0))
     v.switch_origin()
-    assert _visible_channels(v) == list(range(14, 28))
+    ac(_view_center(v), _center_y(v, 20), atol=1e-6)
 
-    # Another shank, of a single channel, then back to the first pan and zoom.
-    v.set_hovered_channels([60])
-    assert _visible_channels(v) == list(range(52, 64))
+    # The middle of channels that fit, else the first one, then back.
+    v.set_hovered_channels([20, 24])
+    ac(_view_center(v), (_center_y(v, 20) + _center_y(v, 24)) / 2, atol=1e-6)
+    v.set_hovered_channels([60, 2])
+    ac(_view_center(v), _center_y(v, 60), atol=1e-6)
     v.set_hovered_channels(None)
     ac(panzoom.pan, (0.1, 0.0))
-    ac(panzoom.zoom, (2.0, 1.0))
+    ac(panzoom.zoom, (2.0, 4.0))
 
-    # The user's own zoom while zoomed to the channels stays.
+    # The user's own zoom while centered on the channels stays.
     v.set_hovered_channels([20])
     panzoom.set_pan_zoom(pan=np.array([0.0, 0.5]), zoom=np.array([1.0, 3.0]))
     v.set_hovered_channels(None)
     ac(panzoom.pan, (0.0, 0.5))
     ac(panzoom.zoom, (1.0, 3.0))
 
-    # Switching the option off zooms back out.
+    # Switching the option off goes back.
     v.set_hovered_channels([20])
-    assert _visible_channels(v) == list(range(14, 28))
+    ac(_view_center(v), _center_y(v, 20), atol=1e-6)
     action.trigger()
     ac(panzoom.pan, (0.0, 0.5))
     ac(panzoom.zoom, (1.0, 3.0))
@@ -321,27 +299,31 @@ def test_trace_view_zooms_to_the_hovered_channels(qtbot, gui):
     _stop_and_close(qtbot, v)
 
 
-def test_trace_view_waits_before_zooming_to_the_hovered_channels(qtbot, gui):
+def test_trace_view_waits_before_centering_the_hovered_channels(qtbot, gui):
     v = _trace_view(qtbot, gui, _traces(64), channel_shanks=SHANKS)
     v.zoom_to_hovered_channels = True
     v.zoom_to_hovered_channels_delay = 0.05
     v.zoom_back_delay = 0.2
     panzoom = v.canvas.panzoom
+    panzoom.set_pan_zoom(pan=np.array([0.0, 0.0]), zoom=np.array([1.0, 4.0]))
+
+    def centered(channel_id):
+        return abs(_view_center(v) - _center_y(v, channel_id)) < 1e-6
 
     # Crossing a view does nothing.
     v.set_hovered_channels([20])
     v.set_hovered_channels(None)
     qtbot.wait(300)
-    assert panzoom.zoom[1] == 1
+    assert panzoom.pan[1] == 0
 
-    # From one view to another, the zoom goes from one shank to the other.
+    # From one view to another, the view goes from one channel to the other.
     v.set_hovered_channels([20])
-    qtbot.waitUntil(lambda: _visible_channels(v) == list(range(14, 28)))
+    qtbot.waitUntil(lambda: centered(20))
     v.set_hovered_channels(None)
-    v.set_hovered_channels([0])
-    assert panzoom.zoom[1] > 1
-    qtbot.waitUntil(lambda: _visible_channels(v) == list(range(14)))
+    v.set_hovered_channels([2])
+    assert panzoom.pan[1] != 0
+    qtbot.waitUntil(lambda: centered(2))
     v.set_hovered_channels(None)
-    assert panzoom.zoom[1] > 1
-    qtbot.waitUntil(lambda: panzoom.zoom[1] == 1)
+    assert panzoom.pan[1] != 0
+    qtbot.waitUntil(lambda: panzoom.pan[1] == 0)
     _stop_and_close(qtbot, v)

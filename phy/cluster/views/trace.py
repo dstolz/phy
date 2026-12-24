@@ -250,38 +250,6 @@ def _channel_group_labels(groups):
     return out
 
 
-def _local_channel_boxes(
-    channel_y_ranks, channel_ids, channel_shanks=None, channel_probes=None, min_channels=12
-):
-    """Return the consecutive boxes of a trace view around some channels, as
-    `(first_box, n_boxes)`.
-
-    They span the whole shank of every channel. A shank of fewer than `min_channels` channels,
-    down to a single one, is extended to the `min_channels` nearest boxes. When there is a single
-    shank, or when the shanks are unknown, the shank would be the whole view: the boxes are the
-    `min_channels` nearest to the channel instead.
-
-    """
-    ranks = np.asarray(channel_y_ranks)
-    n_channels = len(ranks)
-    size = min(min_channels, n_channels)
-    indices = [np.asarray(a) for a in (channel_probes, channel_shanks) if a is not None]
-    groups = np.c_[tuple(indices)] if indices else np.zeros((n_channels, 1))
-    several = len(np.unique(groups, axis=0)) > 1
-    starts, stops = [], []
-    for channel_id in channel_ids:
-        boxes = ranks[[channel_id]]
-        if several:
-            boxes = ranks[(groups == groups[channel_id]).all(axis=1)]
-        start, stop = int(boxes.min()), int(boxes.max()) + 1
-        if stop - start < size:
-            start = int(np.clip(start - (size - (stop - start)) // 2, 0, n_channels - size))
-            stop = start + size
-        starts.append(start)
-        stops.append(stop)
-    return min(starts), max(stops) - min(starts)
-
-
 def _next_short_isi(spike_times, time, refractory_period, sample_rate, block_size=10000):
     """Return the leading spike time of the next short-ISI pair, wrapping once.
 
@@ -329,10 +297,15 @@ def _iter_spike_waveforms(
     n_samples_waveforms=None,
     get_best_channels=None,
     show_all_spikes=False,
+    selected=None,
 ):
-    """Iterate through the spike waveforms belonging in the current trace view."""
+    """Iterate through the spike waveforms belonging in the current trace view.
+
+    `selected` are the clusters shown as selected, by default those of the supervisor.
+
+    """
     m = model
-    p = supervisor
+    selected = supervisor.selected if selected is None else selected
     sr = m.sample_rate
     a, b = m.spike_times.searchsorted(interval)
     s0, s1 = int(round(interval[0] * sr)), int(round(interval[1] * sr))
@@ -342,14 +315,13 @@ def _iter_spike_waveforms(
         for i in range(a, b):
             t = m.spike_times[i]
             c = m.spike_clusters[i]
-            is_selected = c in p.selected
+            is_selected = c in selected
             # Show non selected spikes first, then selected spikes so that they appear on top.
             if is_selected is not show_selected:
                 continue
             # Skip non-selected spikes if requested.
-            if not show_all_spikes and c not in supervisor.selected:
+            if not show_all_spikes and not is_selected:
                 continue
-            # cg = p.cluster_meta.get('group', c)
             channel_ids, channel_amps = get_best_channels(c)
             s = int(round(t * sr)) - s0
             # Skip partial spikes.
@@ -364,7 +336,7 @@ def _iter_spike_waveforms(
                 spike_time=t,
                 spike_cluster=c,
                 channel_amps=channel_amps,  # for each of the channel_ids, the relative amp
-                select_index=p.selected.index(c) if c in p.selected else None,
+                select_index=selected.index(c) if is_selected else None,
             )
             assert wave.data.shape == (ns, len(channel_ids))
             yield wave
@@ -397,10 +369,10 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
     when the GUI sets `hover_linked`, switches this off.
 
-    With `toggle_zoom_to_hovered_channels` checked in the view menu, the view zooms vertically
-    to the shank of the clusters hovered in another view, the Waveform, Feature or Cluster
-    Scatter View, and at least to `min_zoomed_channels` channels, while the mouse is over that
-    view (see `set_hovered_channels()`). It is off by default.
+    With `toggle_zoom_to_hovered_channels` checked in the view menu, the view pans vertically,
+    at the current zoom, to center the channels of the clusters hovered in another view, the
+    Waveform, Feature or Cluster Scatter View, while the mouse is over that view (see
+    `set_hovered_channels()`). It is off by default.
 
     Constructor
     -----------
@@ -485,12 +457,11 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     # seconds of hovering it.
     go_to_hovered_spike = True
     go_to_hovered_spike_delay = 0.3
-    # Whether to zoom to the channels of the clusters hovered in another view, showing at least
-    # this many channels, see `set_hovered_channels()`.
+    # Whether to center the channels of the clusters hovered in another view, see
+    # `set_hovered_channels()`.
     zoom_to_hovered_channels = False
-    min_zoomed_channels = 12
-    # Seconds before zooming in, so that crossing a view does nothing, and before zooming back
-    # out, so that going from one view to another does not.
+    # Seconds before centering, so that crossing a view does nothing, and before going back, so
+    # that going from one view to another does not.
     zoom_to_hovered_channels_delay = 0.2
     zoom_back_delay = 0.5
     # Whether the GUI sends the spikes hovered in its other views, set before attaching the
@@ -753,8 +724,19 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         i = bunch.select_index
         c = bunch.spike_cluster
         if i is not None:
-            return selected_cluster_color(self.cluster_color_index(c, i), alpha=1)
-        return self.color_schemes.get().get(c, alpha=1)
+            color = selected_cluster_color(self.cluster_color_index(c, i), alpha=1)
+        else:
+            color = self.color_schemes.get().get(c, alpha=1)
+        return self._highlight_color(c, color)
+
+    # The traces show the spikes of the whole selection: a preview dims the other ones.
+    previews_clusters = False
+
+    def _update_cluster_highlight(self):
+        # Redraw the loaded spikes, as waveforms or as blocks, without reading the data again.
+        if self._displayed_waveforms:
+            self._draw_waveforms()
+            self.canvas.update()
 
     def _plot_spike(self, bunch, color=None):
         # The spike time corresponds to the first sample of the waveform.
@@ -1727,16 +1709,15 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     # -------------------------------------------------------------------------
 
     def set_hovered_channels(self, channel_ids=None):
-        """Zoom vertically to the channels of the clusters hovered in another view, such as
-        their best channels, or zoom back out with `channel_ids=None`.
+        """Center vertically the channels of the clusters hovered in another view, such as
+        their best channels, or go back with `channel_ids=None`.
 
-        The view shows the whole shank of every channel, and at least `min_zoomed_channels`
-        channels, the nearest ones in the current channel order. With a single shank, it shows
-        the `min_zoomed_channels` channels nearest to each channel. It zooms after
+        The zoom does not change. With several channels, the middle of them is centered, or the
+        first one when they do not all fit in the view. The view pans after
         `zoom_to_hovered_channels_delay` seconds, and `zoom_back_delay` seconds after the
-        channels are no longer hovered it goes back to the previous vertical pan and zoom,
-        unless the user has changed them meanwhile. The time axis does not change. Nothing
-        happens while `zoom_to_hovered_channels` is off or the view is hidden.
+        channels are no longer hovered it goes back to the previous vertical position, unless
+        the user has panned or zoomed vertically meanwhile. The time axis does not change.
+        Nothing happens while `zoom_to_hovered_channels` is off or the view is hidden.
 
         """
         channels = None
@@ -1762,8 +1743,8 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         self._hover_zoom_timer.start(int(1000 * delay))
 
     def toggle_zoom_to_hovered_channels(self, checked):
-        """Zoom to the shank, or the nearest dozen channels, of the clusters hovered in the
-        Waveform, Feature or Cluster Scatter View."""
+        """Center, at the current zoom, the channels of the clusters hovered in the Waveform,
+        Feature or Cluster Scatter View."""
         self.zoom_to_hovered_channels = bool(checked)
         if not checked:
             self._hovered_channels = None
@@ -1775,32 +1756,27 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             self._update_hover_zoom()
 
     def _update_hover_zoom(self):
-        """Zoom to the hovered channels, or back to the vertical pan and zoom before them."""
+        """Center the hovered channels, or go back to the vertical pan and zoom before them."""
         if self._hover_zoom_timer is not None:
             self._hover_zoom_timer.stop()
         if self._closed:
             return
         previous = self._hover_zoom
         current = self._vertical_pan_zoom()
-        # A pan or zoom by the user while zoomed to the hovered channels takes over.
+        # A pan or zoom by the user while centered on the hovered channels takes over.
         changed = previous is not None and not np.allclose(current, previous.zoomed)
         if self._hovered_channels is None:
             self._hover_zoom = None
             if previous is not None and not changed:
                 self._set_vertical_pan_zoom(*previous.initial)
             return
-        first_box, n_boxes = _local_channel_boxes(
-            self.channel_y_ranks,
-            self._hovered_channels,
-            channel_shanks=self.channel_shanks,
-            channel_probes=self.channel_probes,
-            min_channels=self.min_zoomed_channels,
-        )
-        y0, y1 = self._group_extent(first_box, n_boxes)
-        # A small margin, a fraction of a channel, inside the view.
-        margin = 0.25 * (y1 - y0) / n_boxes
-        y0, y1 = max(-1.0, y0 - margin), min(1.0, y1 + margin)
-        self._set_vertical_pan_zoom(-0.5 * (y0 + y1), 2.0 / (y1 - y0))
+        ranks = self.channel_y_ranks[list(self._hovered_channels)]
+        centers = [sum(self._group_extent(int(rank), 1)) / 2 for rank in ranks]
+        zoom = current[1]
+        low, high = min(centers), max(centers)
+        # The view is 2 / zoom high: channels further apart cannot all be shown.
+        center = 0.5 * (low + high) if high - low < 2.0 / zoom else centers[0]
+        self._set_vertical_pan_zoom(-center, zoom)
         self._hover_zoom = Bunch(
             initial=current if previous is None or changed else previous.initial,
             zoomed=self._vertical_pan_zoom(),

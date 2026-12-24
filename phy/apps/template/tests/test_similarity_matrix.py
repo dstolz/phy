@@ -62,10 +62,13 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
         pair = matrix.cluster_ids[:2]
         assert len(pair) == 2
         center = view.cell_rect(k, 0, 1).center()
+        selected = list(self.selected)
+        shown_waveforms = list(waveform.cluster_ids)
         view._hover_at(center.x(), center.y())
         table = self.cluster_view
         assert view.hovered_cluster_ids == pair
-        assert waveform._highlighted_cluster_ids == set(pair)
+        self.qtbot.waitUntil(lambda: list(waveform.cluster_ids) == pair)
+        assert self.selected == selected
         assert table._highlighted_ids == set(pair)
         assert f'{pair[0]} vs {pair[1]}' in view.status
         view.canvas.repaint()
@@ -76,8 +79,8 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
         assert view.hovered_cluster_ids == pair[1:]
 
         view._hover_at(-10, -10)
-        assert not waveform._highlighted_cluster_ids
         assert not table._highlighted_ids
+        self.qtbot.waitUntil(lambda: list(waveform.cluster_ids) == shown_waveforms)
 
         # Clicking a label or the diagonal keeps the selection, clicking a cell selects its
         # two clusters.
@@ -98,9 +101,11 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
         # Closing the view while hovering clears the highlight.
         center = view.cell_rect(k, 0, 1).center()
         view._hover_at(center.x(), center.y())
+        view._emit_preview()
         view.dock.close()
         self.qtbot.wait(100)
-        assert not waveform._highlighted_cluster_ids
+        assert sorted(waveform.cluster_ids) == sorted(pair)
+        assert waveform._preview_restore is None
         assert not table._highlighted_ids
 
     def test_step_similarity_metric(self):

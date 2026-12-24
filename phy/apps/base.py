@@ -1994,12 +1994,13 @@ class TraceMixin:
                 ),
                 get_best_channels=self.get_channel_amplitudes,
                 show_all_spikes=show_all_spikes,
+                selected=self._displayed_clusters(self.supervisor.selected),
             )
         )
         return out
 
     def _trace_spike_times(self):
-        cluster_ids = self.supervisor.selected
+        cluster_ids = self._displayed_clusters(self.supervisor.selected)
         if len(cluster_ids) == 0:
             return
         spc = self.supervisor.clustering.spikes_per_cluster
@@ -2047,6 +2048,7 @@ class TraceMixin:
         def _zoom_to_clusters(cluster_ids):
             """Zoom to the channels of the clusters hovered in another view, if enabled."""
             if view.zoom_to_hovered_channels and len(cluster_ids):
+                cluster_ids = self._displayed_clusters(cluster_ids)
                 view.set_hovered_channels([self.get_best_channel(c) for c in cluster_ids])
 
         @connect(event='view_hovered')
@@ -2724,6 +2726,20 @@ class BaseController:
             return cached(*args, **kwargs)
 
         return f
+
+    def _displayed_clusters(self, cluster_ids):
+        """Replace the clusters that a merge preview hides by the merged cluster it shows.
+
+        During the preview, `supervisor.selected` still lists the selected clusters, but they
+        have no spikes: views must use the merged cluster instead.
+
+        """
+        preview = self.supervisor.clustering.merge_preview
+        if preview is None:
+            return list(cluster_ids)
+        return list(
+            dict.fromkeys(preview.to if c in preview.cluster_ids else c for c in cluster_ids)
+        )
 
     def _get_channel_labels(self, channel_ids=None):
         """Return the labels of a list of channels."""
@@ -3846,7 +3862,8 @@ class BaseController:
             # Update the waveform view.
             for v in gui.list_views(WaveformView):
                 if v.auto_update:
-                    v.on_select_threaded(self.supervisor, self.supervisor.selected, gui=gui)
+                    cluster_ids = self._displayed_clusters(self.supervisor.selected)
+                    v.on_select_threaded(self.supervisor, cluster_ids, gui=gui)
                     v.ex_status = filter_name
                     v.update_status()
 

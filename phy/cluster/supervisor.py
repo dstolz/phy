@@ -741,6 +741,7 @@ class ActionCreator:
         'unselect_similar': 'backspace',
         'select_all': 'ctrl+a',
         'select_all_good': 'shift+g',
+        **{f'select_shank_{shank}': f'ctrl+{shank}' for shank in range(1, 10)},
         'cycle_group_filter': 'f',
         'toggle_merge_mode': 'v',
         'next_best': 'down',
@@ -946,6 +947,15 @@ class ActionCreator:
         self.add(w, 'unselect_similar', icon='f00d', tooltip='Deselect the similar clusters')
         self.add(w, 'select_all', icon='f14a', tooltip='Select every cluster shown')
         self.add(w, 'select_all_good', icon='f560', tooltip='Select every good cluster')
+        for shank in range(1, 10):
+            self.add(
+                w,
+                f'select_shank_{shank}',
+                method_name='select_shank',
+                method_args=(shank,),
+                submenu='Select shank',
+                docstring=f'Select every cluster on shank {shank} that the cluster view shows.',
+            )
         self.add(w, 'toggle_merge_mode', icon='f542', tooltip='Enter or leave Merge mode')
         self.add(
             w,
@@ -2242,6 +2252,7 @@ class Supervisor:
             'select',
             'select_all',
             'select_all_good',
+            'select_shank',
             'sort',
             'filter',
             'clear_filter',
@@ -2390,23 +2401,7 @@ class Supervisor:
         """
         if self._reject_cluster_action_in_merge_mode('select_all'):
             return
-        shown = self.cluster_view.get_ids()
-        n_hidden = len(self.clustering.cluster_ids) - len(shown)
-        if shown:
-            message = f'Selected {len(shown)} cluster{"s" if len(shown) > 1 else ""}.'
-        else:
-            message = 'No cluster to select.'
-        if n_hidden:
-            message += f' Not selected, hidden by the Cluster View filter: {n_hidden}.'
-        logger.info(message)
-        if self.gui is not None:
-            self.gui.status_message = message
-        if not shown:
-            # Leave the selection as it is, but complete the task for the TaskLogger.
-            if callback:
-                callback(None)
-            return
-        self.cluster_view.select(shown, callback=callback)
+        self._select_shown(self.clustering.cluster_ids, 'cluster', callback=callback)
 
     def select_all_good(self, callback=None):
         """Select every cluster labeled good that the cluster view shows, in table order.
@@ -2419,13 +2414,39 @@ class Supervisor:
             return
         # Live labels, including the unsaved changes of this session.
         meta = self.cluster_meta
-        good = {c for c in self.clustering.cluster_ids if meta.get('group', c) == 'good'}
-        shown = [c for c in self.cluster_view.get_ids() if c in good]
-        n_hidden = len(good) - len(shown)
+        good = [c for c in self.clustering.cluster_ids if meta.get('group', c) == 'good']
+        self._select_shown(good, 'good cluster', callback=callback)
+
+    def select_shank(self, shank, callback=None):
+        """Select every cluster on a shank that the cluster view shows, in table order.
+
+        The shank is the number in the `sh` column: the shank of the best channel of the
+        cluster. With several probes, clusters on that shank of any probe are selected.
+        Clusters hidden by the cluster view filter are left out. When the cluster view shows
+        no cluster on the shank, the selection is left unchanged.
+
+        """
+        if self._reject_cluster_action_in_merge_mode('select_shank'):
+            return
+        get_shank = self.cluster_metrics.get('sh')
+        # Without shanks, no cluster matches: the selection stays and the task completes.
+        on_shank = [
+            c
+            for c in self.clustering.cluster_ids
+            if get_shank is not None and get_shank(c) == shank
+        ]
+        self._select_shown(on_shank, 'cluster', where=f' on shank {shank}', callback=callback)
+
+    def _select_shown(self, cluster_ids, noun, where='', callback=None):
+        """Select those of some clusters that the cluster view shows, in table order, and
+        report how many its filter hides. Without any, leave the selection unchanged."""
+        cluster_ids = set(cluster_ids)
+        shown = [c for c in self.cluster_view.get_ids() if c in cluster_ids]
+        n_hidden = len(cluster_ids) - len(shown)
         if shown:
-            message = f'Selected {len(shown)} good cluster{"s" if len(shown) > 1 else ""}.'
+            message = f'Selected {_count(shown, noun)}{where}.'
         else:
-            message = 'No good cluster to select.'
+            message = f'No {noun} to select{where}.'
         if n_hidden:
             message += f' Not selected, hidden by the Cluster View filter: {n_hidden}.'
         logger.info(message)

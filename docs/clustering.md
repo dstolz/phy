@@ -183,6 +183,13 @@ session count, saved or not. A Cluster View filter applies: hidden good clusters
 and the status bar says how many there are, so press `Esc` first to select them all. When no good
 cluster is shown, the selection does not change. The action is unavailable in Merge mode.
 
+Press `Ctrl+1` to `Ctrl+9` (**Select > Select shank**, `Cmd` on macOS) to select every cluster on
+shank 1 to 9 that Cluster View shows, in table order. The number is the one in the `sh` column: the
+shank of the cluster's best channel, from `channel_shanks.npy`. If the file numbers shanks from 0,
+`Ctrl+1` selects shank 1, the second one. With several probes, clusters on that shank of every probe
+are selected. As with `Shift+G`, hidden clusters stay unselected and are counted in the status bar,
+and the selection does not change when there is nothing to select.
+
 Press `F` (**Select > Cycle group filter**, or the filter button in the main toolbar) to switch the
 Cluster View between all units, good units only, and unclassified units only (no group, or moved to
 `unsorted`), in that order. The button names what Cluster View shows. Each press sets the Cluster

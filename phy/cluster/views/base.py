@@ -89,6 +89,11 @@ class ManualClusteringView:
     # Color of the other clusters while some are highlighted. Lowering only their opacity
     # would not show where thousands of points or traces overlap.
     dimmed_color = (0.22, 0.22, 0.22)
+    # Whether `preview_clusters()` redraws the view with the previewed clusters only, instead of
+    # dimming the other clusters.
+    previews_clusters = True
+    # The clusters to show again at the end of a preview.
+    _preview_restore = None
 
     def __init__(self, shortcuts=None, **kwargs):
         self._lock = None
@@ -209,6 +214,12 @@ class ManualClusteringView:
         if not cluster_ids:
             return
         self._update_cluster_color_indices(sender, cluster_ids)
+        # A new selection replaces any preview.
+        self._preview_restore = None
+        self._render_selection(cluster_ids, gui, **kwargs)
+
+    def _render_selection(self, cluster_ids, gui=None, **kwargs):
+        """Plot some clusters, keeping the current cluster colors."""
         # Limit the number of displayed clusters for performance reasons. Keep the
         # selection order so that a large selection still refreshes the view rather
         # than leaving its previous contents on screen.
@@ -298,12 +309,40 @@ class ManualClusteringView:
             return
         cluster_ids, kwargs = self._pending_selection
         self._pending_selection = None
-        self.on_select_threaded(
-            self,
-            cluster_ids=cluster_ids,
-            gui=self.gui,
-            **kwargs,
-        )
+        if self.auto_update:
+            self._render_selection(cluster_ids, self.gui, **kwargs)
+
+    def preview_clusters(self, cluster_ids=()):
+        """Show only some of the selected clusters for a while, or the selection again with no
+        cluster. The selection does not change.
+
+        A view with a split selection in progress, or with `previews_clusters` set to False, dims
+        the other clusters instead, as redrawing it would lose what the user is doing.
+
+        """
+        cluster_ids = list(cluster_ids or ())
+        if not cluster_ids:
+            self.set_highlighted_clusters(())
+            restore, self._preview_restore = self._preview_restore, None
+            if restore is not None and not self._closed:
+                self._render_selection(restore, self.gui)
+            return
+        selected = self._preview_restore
+        if selected is None:
+            selected = list(self.cluster_ids if self.cluster_ids is not None else ())
+        if not self.auto_update or self._closed or not selected:
+            return
+        if not self.previews_clusters or self._has_split_selection():
+            self.set_highlighted_clusters(cluster_ids)
+            return
+        self._preview_restore = selected
+        if list(self.cluster_ids) != cluster_ids:
+            self._render_selection(cluster_ids, self.gui)
+
+    def _has_split_selection(self):
+        """Whether the user has drawn, in this view, a selection of spikes to split."""
+        lasso = getattr(self.canvas, 'lasso', None)
+        return lasso is not None and len(lasso.polygon) > 0
 
     def set_highlighted_clusters(self, cluster_ids=()):
         """Emphasize some of the displayed clusters by dimming the others, or restore them all
@@ -406,11 +445,11 @@ class ManualClusteringView:
         on_select = partial(self.on_select_threaded, gui=gui)
         connect(on_select, event='select')
 
-        def on_highlight_clusters(sender, cluster_ids=()):
+        def on_preview_clusters(sender, cluster_ids=()):
             if getattr(sender, 'gui', None) is self.gui and not self._closed:
-                self.set_highlighted_clusters(cluster_ids)
+                self.preview_clusters(cluster_ids)
 
-        connect(on_highlight_clusters, event='highlight_clusters')
+        connect(on_preview_clusters, event='preview_clusters')
 
         # Save the view state in the GUI state.
         @connect
@@ -423,7 +462,7 @@ class ManualClusteringView:
             self.dock.visibilityChanged.disconnect(on_visibility_changed)
             gui.remove_menu(self.name)
             unconnect(on_select)
-            unconnect(on_highlight_clusters)
+            unconnect(on_preview_clusters)
             gui.state.update_view_state(self, self.state)
             self.canvas.close()
             gc.collect(0)

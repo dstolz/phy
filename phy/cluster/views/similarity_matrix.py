@@ -9,7 +9,7 @@ import logging
 
 import numpy as np
 from phylib.utils import Bunch, connect, emit, unconnect
-from PyQt5.QtCore import QRectF
+from PyQt5.QtCore import QRectF, QTimer
 from scipy.cluster.hierarchy import leaves_list, linkage
 from scipy.spatial.distance import squareform
 
@@ -139,8 +139,9 @@ class SimilarityMatrixView(ManualClusteringView):
     the similarity function does not give the pair a value.
 
     Hovering a cell, or the label of a row or column, emits `highlight_clusters` with the
-    keyword argument `cluster_ids`, and the other views emphasize these clusters. Leaving the
-    cells emits it with no cluster.
+    keyword argument `cluster_ids` to outline these clusters in the tables, then, once the mouse
+    rests for `preview_delay` milliseconds, `preview_clusters` for the other views to show these
+    clusters only. Leaving the cells emits both with no cluster.
 
     Clicking a cell that compares two clusters emits `request_select` with these two clusters,
     that of the row first, and the GUI selects them.
@@ -174,6 +175,9 @@ class SimilarityMatrixView(ManualClusteringView):
     # Number of pairs grows with the square of the number of clusters.
     max_matrix_clusters = 50
 
+    # Rest of the mouse, in milliseconds, before the other views are redrawn.
+    preview_delay = 120
+
     _margin = 6
     _title_height = 18
     _max_cell_size = 72
@@ -201,6 +205,11 @@ class SimilarityMatrixView(ManualClusteringView):
         self._vmin, self._vmax = 0.0, 1.0
         # (matrix index, row, column), a row or column of -1 being the labels.
         self._hover = None
+        # Clusters last sent to the other views.
+        self._previewed = []
+        self._preview_timer = QTimer(self.canvas)
+        self._preview_timer.setSingleShot(True)
+        self._preview_timer.timeout.connect(self._emit_preview)
 
     # Data
     # -------------------------------------------------------------------------
@@ -258,6 +267,8 @@ class SimilarityMatrixView(ManualClusteringView):
     def on_select(self, cluster_ids=None, **kwargs):
         self.cluster_ids = cluster_ids
         self._set_hover(None)
+        # The views plot a new selection without a preview.
+        self._previewed = []
         self._compute(cluster_ids or ())
         self.canvas.update()
         self.update_status()
@@ -290,6 +301,7 @@ class SimilarityMatrixView(ManualClusteringView):
             cluster_ids = self.hovered_cluster_ids
             if cluster_ids != previous:
                 emit('highlight_clusters', self, cluster_ids=cluster_ids)
+                self._preview_timer.start(self.preview_delay)
         self.update_status()
 
     def next_similarity_metric(self):
@@ -459,6 +471,17 @@ class SimilarityMatrixView(ManualClusteringView):
         self.update_status()
         if cluster_ids != previous:
             emit('highlight_clusters', self, cluster_ids=cluster_ids)
+            self._preview_timer.start(self.preview_delay)
+
+    def _emit_preview(self):
+        self._preview_timer.stop()
+        cluster_ids = self.hovered_cluster_ids
+        if cluster_ids != self._previewed:
+            self._previewed = cluster_ids
+            emit('preview_clusters', self, cluster_ids=cluster_ids)
+
+    def preview_clusters(self, cluster_ids=()):
+        """The matrices always show the whole selection."""
 
     @property
     def status(self):
@@ -520,5 +543,6 @@ class SimilarityMatrixView(ManualClusteringView):
         def on_close_dock_widget(sender):
             # The other views must not stay highlighted after the view is closed.
             self._set_hover(None)
+            self._emit_preview()
             unconnect(on_similarity_changed)
             unconnect(on_close_dock_widget)

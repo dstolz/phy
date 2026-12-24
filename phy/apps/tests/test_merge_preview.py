@@ -5,11 +5,18 @@
 # ------------------------------------------------------------------------------
 
 import numpy as np
-from phylib.utils import Bunch
+from numpy.testing import assert_array_equal as ae
+from phylib.utils import Bunch, emit
 from pytest import raises
 
 from phy.cluster.clustering import Clustering
-from phy.cluster.views import AmplitudeView, CorrelogramView, WaveformView
+from phy.cluster.views import (
+    AmplitudeView,
+    ClusterScatterView,
+    CorrelogramView,
+    TraceView,
+    WaveformView,
+)
 
 from .._classifier import UnitClassifierSession
 from .test_base import MyControllerFull, _mock_controller
@@ -95,6 +102,68 @@ def test_merge_preview_in_every_view(qtbot, tempdir):
             supervisor.n_spikes(to) / controller.model.duration
         )
         assert supervisor.n_spikes(to) != n_spikes
+    finally:
+        gui.close()
+        controller.close()
+
+
+def test_trace_view_during_merge_preview(qtbot, tempdir):
+    # The selection still lists the clusters that the preview hides, which have no spikes.
+    controller = _mock_controller(tempdir, MyController)
+    supervisor = controller.supervisor
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        trace = gui.list_views(TraceView)[0]
+        waveform = gui.list_views(WaveformView)[0]
+        scatter = gui.list_views(ClusterScatterView)[0]
+        trace._dock_visible = True
+        trace.zoom_to_hovered_channels = True
+        trace.zoom_to_hovered_channels_delay = trace.zoom_back_delay = 0
+        supervisor.select([1, 2])
+        supervisor.block()
+        spike_ids = np.sort(
+            np.concatenate([supervisor.clustering.spikes_per_cluster[c] for c in (1, 2)])
+        )
+        interval = (0, controller.model.duration)
+
+        def selected_spikes():
+            return [w.spike_id for w in controller._get_traces(interval).waveforms]
+
+        shown = selected_spikes()
+        assert shown
+
+        supervisor.merge_preview.toggle()
+        to = supervisor.clustering.merge_preview.to
+        channels = (int(controller.get_best_channel(to)),)
+
+        # The mouse enters a view, or rests on the marker of a hidden cluster.
+        emit('view_hovered', waveform, hovered=True)
+        assert trace._hovered_channels == channels
+        emit('view_hovered', waveform, hovered=False)
+        assert trace._hovered_channels is None
+        emit('view_hovered', scatter, hovered=True, cluster_id=1)
+        assert trace._hovered_channels == channels
+        emit('view_hovered', scatter, hovered=False)
+
+        # The same spikes are drawn, as the first selected cluster, and the view goes through
+        # the spikes of the merged cluster.
+        assert selected_spikes() == shown
+        waveforms = controller._get_traces(interval).waveforms
+        assert {(w.spike_cluster, w.select_index) for w in waveforms} == {(to, 0)}
+        ae(controller._trace_spike_times(), controller.model.spike_times[spike_ids])
+        trace.go_to_next_spike()
+
+        # The Waveform View keeps showing the merged cluster with another filter.
+        gui.view_actions.get('switch_raw_data_filter').trigger()
+        assert waveform.cluster_ids == [to]
+
+        supervisor.merge_preview.toggle()
+        emit('view_hovered', waveform, hovered=True)
+        assert trace._hovered_channels == tuple(
+            int(controller.get_best_channel(c)) for c in (1, 2)
+        )
     finally:
         gui.close()
         controller.close()
