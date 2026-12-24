@@ -129,7 +129,7 @@ class MyModel:
         return artificial_features(len(spike_ids), len(channel_ids), self.n_pcs)
 
     def get_waveforms(self, spike_ids, channel_ids):
-        n_channels = len(channel_ids) if channel_ids else self.n_channels
+        n_channels = len(channel_ids) if channel_ids is not None else self.n_channels
         return artificial_waveforms(len(spike_ids), self.n_samples_waveforms, n_channels)
 
     def get_template(self, template_id):

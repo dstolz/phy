@@ -15,7 +15,8 @@ tabbed, floated outside the main window, duplicated, or closed.
 The first toolbar row moves through clusters: the arrows after **Clusters** move through the
 Cluster View, and those after **Similar** through the Similarity View. The buttons after **Layout**
 switch between [view layouts](#view-layouts). The second row changes
-clusters: Merge mode, Merge, Split, the cluster groups, Label, Noise rules, Undo, Redo, and Save. A
+clusters: Merge mode, Merge, Split, the cluster groups, Label, Noise rules, Preview outliers, Undo,
+Redo, and Save. A
 group button such as **Good** moves the Cluster View selection; its arrow moves the Similarity View
 selection or every selected cluster instead. Hover over a button to see what it does and its keyboard
 shortcuts.

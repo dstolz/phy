@@ -422,6 +422,11 @@ class WaveformMixin:
     # Number of spikes of a cluster whose peak amplitude is measured to choose the displayed
     # waveforms.
     n_spikes_waveforms_pool = 2000
+    # Which of the samples of spikes of every cluster is displayed, see
+    # `_sample_spikes_by_peak_amplitude()`. Selecting clusters goes back to the first one.
+    _waveform_sample = 0
+    # Number of clusters whose spikes sorted by peak amplitude are kept in memory.
+    _max_waveform_peak_orders = 64
     batch_size_waveforms = 10
     # Number of waveforms loaded at once when testing a whole cluster against split boxes.
     batch_size_split_waveforms = 1000
@@ -641,7 +646,14 @@ class WaveformMixin:
         )
         return batches()
 
-    def _sample_spikes_by_peak_amplitude(self, cluster_id, spike_ids, n_spikes, channel_ids):
+    @staticmethod
+    def _count_waveform_samples(n_candidates, n_spikes):
+        """Return how many samples of `n_spikes` spikes it takes to show every candidate."""
+        return max(1, -(-n_candidates // max(1, n_spikes)))
+
+    def _sample_spikes_by_peak_amplitude(
+        self, cluster_id, spike_ids, n_spikes, channel_ids, sample=0
+    ):
         """Return `n_spikes` of the spikes whose peak amplitudes follow the distribution of the
         peak amplitudes of all of them.
 
@@ -649,14 +661,46 @@ class WaveformMixin:
         the spikes are aligned. The spikes are sorted by this value and taken at evenly spaced
         quantiles. They are returned in increasing order.
 
+        `sample` shifts the quantiles, for other spikes with the same distribution. The
+        `_count_waveform_samples()` first samples contain every spike, with as few spikes in
+        common as possible, and the next ones repeat them.
+
         """
-        if len(spike_ids) <= n_spikes:
+        n_candidates = len(spike_ids)
+        if n_candidates <= n_spikes:
             return spike_ids
+        order = self._peak_amplitude_order(cluster_id, spike_ids, channel_ids)
+        if order is None:
+            return _sample_spikes_evenly(spike_ids, n_spikes)
+        # The quantiles are (i + phase) / n_spikes, with a phase in [0, 1) that starts at 1/2 and
+        # moves by 1 / n_samples. Integers avoid rounding errors, which would repeat spikes.
+        n_samples = self._count_waveform_samples(n_candidates, n_spikes)
+        phase = (n_samples + 2 * (sample % n_samples)) % (2 * n_samples)
+        steps = 2 * n_samples * np.arange(n_spikes, dtype=np.int64) + phase
+        return np.sort(spike_ids[order[steps * n_candidates // (2 * n_samples * n_spikes)]])
+
+    def _peak_amplitude_order(self, cluster_id, spike_ids, channel_ids):
+        """Return the indices that sort spikes by peak amplitude, or None without waveforms.
+
+        The last results are kept in memory, so that showing another sample of the same spikes
+        only loads the waveforms of that sample.
+
+        """
         # Load the best channel only, unless the filter combines channels.
         load_channels = np.asarray(self._get_split_channels(cluster_id, channel_ids[:1]))
+        cache = self.__dict__.setdefault('_waveform_peak_orders', OrderedDict())
+        key = (
+            np.asarray(spike_ids, dtype=np.int64).tobytes(),
+            tuple(load_channels.tolist()),
+            int(channel_ids[0]),
+            self.raw_data_filter.current,
+        )
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key]
         data = self._preprocess_waveforms(self.model.get_waveforms(spike_ids, load_channels))
         if data is None:
-            return _sample_spikes_evenly(spike_ids, n_spikes)
+            return None
         traces = data[..., list(load_channels).index(channel_ids[0])]
         # Spikes are aligned at the middle of the window, give or take a few samples: take the
         # sample near it where the mean waveform is the largest.
@@ -665,12 +709,19 @@ class WaveformMixin:
         start = max(center - jitter, 0)
         window = traces[:, start : center + jitter + 1]
         peaks = window[:, np.argmax(np.abs(window.mean(axis=0)))]
-        order = np.argsort(peaks, kind='stable')
-        quantiles = ((np.arange(n_spikes) + 0.5) * len(order) / n_spikes).astype(np.int64)
-        return np.sort(spike_ids[order[quantiles]])
+        return _get_cached(
+            cache,
+            key,
+            lambda: np.argsort(peaks, kind='stable'),
+            self._max_waveform_peak_orders,
+        )
 
     def _get_waveforms_with_n_spikes(self, cluster_id, n_spikes_waveforms, current_filter=None):
         # HACK: we pass self.raw_data_filter.current_filter so that it is cached properly.
+        return self._load_waveform_sample(cluster_id, n_spikes_waveforms)
+
+    def _load_waveform_sample(self, cluster_id, n_spikes_waveforms, sample=0):
+        """Return the waveforms of one of the samples of the spikes of a cluster."""
         pos = self.model.channel_positions
         # Candidate spikes, spread over the recording, from which the displayed ones are chosen.
         n_pool = max(n_spikes_waveforms, self.n_spikes_waveforms_pool)
@@ -690,8 +741,9 @@ class WaveformMixin:
         channel_ids = self.get_best_channels(cluster_id)
         channel_labels = self._get_channel_labels(channel_ids)
         spike_ids = self._sample_spikes_by_peak_amplitude(
-            cluster_id, pool, n_spikes_waveforms, channel_ids
+            cluster_id, pool, n_spikes_waveforms, channel_ids, sample=sample
         )
+        n_samples = self._count_waveform_samples(len(pool), n_spikes_waveforms)
 
         # Load the waveforms, either from the raw data directly, or from the _phy_spikes* files.
         data = self._preprocess_waveforms(self.model.get_waveforms(spike_ids, channel_ids))
@@ -705,11 +757,17 @@ class WaveformMixin:
             channel_ids=channel_ids,
             channel_labels=channel_labels,
             channel_positions=pos[channel_ids],
+            spike_sample=(sample % n_samples, n_samples),
         )
 
     def _get_waveforms(self, cluster_id):
         """Return a selection of waveforms for a cluster."""
         n_spikes_waveforms = self._get_waveform_spike_count(cluster_id)
+        if self._waveform_sample:
+            # Only the first sample, shown when clusters are selected, is cached on disk.
+            return self._load_waveform_sample(
+                cluster_id, n_spikes_waveforms, sample=self._waveform_sample
+            )
         return self._get_waveforms_with_n_spikes(
             cluster_id,
             n_spikes_waveforms,
@@ -746,6 +804,21 @@ class WaveformMixin:
         b['alpha'] = 1.0
         return b
 
+    def _get_channel_spike_amplitudes(self, cluster_id):
+        """Return the best channels of a cluster and the mean amplitude of its spikes on each,
+        for the Probe View, or None if there are no waveforms.
+
+        The amplitude of a spike on a channel is the maximum absolute value of its waveform. The
+        spikes are those that the Waveform View samples, with the same preprocessing.
+
+        """
+        if 'waveforms' not in self._get_waveforms_dict():
+            return None
+        b = self._get_waveforms(cluster_id)
+        if b.data is None or not b.data.size:
+            return None
+        return b.channel_ids, np.abs(b.data).max(axis=1).mean(axis=0)
+
     def _set_view_creator(self):
         super()._set_view_creator()
         self.view_creator['WaveformView'] = self.create_waveform_view
@@ -765,9 +838,13 @@ class WaveformMixin:
                 and not self.supervisor.selection.state.is_merge_mode
             )
 
+        def set_waveform_sample(sample):
+            self._waveform_sample = sample
+
         view = WaveformView(
             waveforms_dict,
             sample_rate=self.model.sample_rate,
+            set_spike_sample=set_waveform_sample,
             split_waveforms=self._get_split_waveforms,
             split_is_eligible=split_is_eligible,
             spike_waveforms=self._get_spike_waveforms,
@@ -827,6 +904,24 @@ class WaveformMixin:
         def on_amplitude_split_preview_changed(sender, cluster_id, amplitudes_type, threshold):
             update_amplitude_split_preview(sender, cluster_id, amplitudes_type, threshold)
 
+        @connect(event='waveform_sample_changed')
+        def on_waveform_sample_changed(sender):
+            """Show the new sample of spikes in every Waveform View of this GUI, with the split
+            threshold of the Amplitude View, if any."""
+            gui = getattr(view, 'gui', None)
+            if gui is None or getattr(sender, 'gui', None) is not gui:
+                return
+            if sender is not view:
+                view.replot_spike_sample()
+            for amplitude_view in gui.list_views(AmplitudeView):
+                if amplitude_view.split_threshold is not None and amplitude_view.cluster_ids:
+                    update_amplitude_split_preview(
+                        amplitude_view,
+                        amplitude_view.cluster_ids[0],
+                        amplitude_view.amplitudes_type,
+                        amplitude_view.split_threshold,
+                    )
+
         @connect(event='spike_hovered')
         def on_spike_hovered(sender, spike_id=None):
             """Highlight the waveform of the spike under the mouse cursor in another view of
@@ -845,6 +940,8 @@ class WaveformMixin:
             # A new waveform selection has different displayed identities and
             # must not reuse the previous preview cache.
             clear_amplitude_split_preview()
+            # This runs before the Waveform Views load the waveforms of the new selection.
+            self._waveform_sample = 0
             # Split boxes belong to one cluster's waveforms. Clear them here too, as a
             # hidden Waveform View defers its own selection update.
             if list(cluster_ids) != [view._split_cluster_id] or not split_is_eligible():
@@ -914,6 +1011,8 @@ class WaveformMixin:
             unconnect(on_select_channel)
             unconnect(on_view_attached)
             unconnect(on_amplitude_split_preview_changed)
+            self._waveform_sample = 0
+            unconnect(on_waveform_sample_changed)
             unconnect(on_spike_hovered)
             unconnect(on_select)
             unconnect(on_cluster)
@@ -1132,6 +1231,12 @@ class FeatureMixin:
         if rows is not None:  # pragma: no cover
             data[~np.isin(spike_ids, rows)] = np.nan
         return data
+
+    def _get_cluster_spike_features(self, cluster_id, spike_ids):
+        """Return the features of some spikes on the best channels of a cluster, with NaN
+        where a spike has no features, or None, for the rule that takes artifact spikes out of
+        clusters. See `_get_lasso_spike_features()`."""
+        return self._get_lasso_spike_features(spike_ids, self.get_best_channels(cluster_id))
 
     def create_feature_view(self):
         if self.model.features is None and getattr(self.model, 'spike_waveforms', None) is None:
@@ -2620,6 +2725,7 @@ class BaseController:
             merge_propositions=merge_propositions,
             label_suggestions=label_suggestions,
             spike_waveforms=getattr(self, '_get_cluster_spike_waveforms', None),
+            spike_features=getattr(self, '_get_cluster_spike_features', None),
         )
         if self.unit_classifier is not None:
             self.unit_classifier.attach(supervisor)
@@ -3779,6 +3885,8 @@ class BaseController:
             positions=self.model.channel_positions,
             best_channels=self.get_best_channels,
             channel_labels=self._get_channel_labels(),
+            # Only the controllers with waveforms know the amplitudes of the spikes.
+            channel_amplitudes=getattr(self, '_get_channel_spike_amplitudes', None),
         )
 
     # Histogram views
@@ -3908,6 +4016,8 @@ class BaseController:
         def switch_raw_data_filter():
             """Switch the raw data filter."""
             filter_name = self.raw_data_filter.next()
+            # The outlier preview compares waveforms loaded with this filter.
+            emit('raw_data_filter_changed', self, filter_name)
             # Update the trace view.
             for v in gui.list_views(TraceView):
                 if v.auto_update:
@@ -3921,6 +4031,10 @@ class BaseController:
                     v.on_select_threaded(self.supervisor, cluster_ids, gui=gui)
                     v.ex_status = filter_name
                     v.update_status()
+            # The markers of the probe view depend on the amplitudes of the filtered waveforms.
+            for v in gui.list_views(ProbeView):
+                cluster_ids = self._displayed_clusters(self.supervisor.selected)
+                v.on_select_threaded(self.supervisor, cluster_ids, gui=gui)
 
     def _set_recording_time_unit(self, unit, gui):
         """Set the elapsed recording-time display unit in compatible open views."""

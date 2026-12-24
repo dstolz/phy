@@ -167,7 +167,9 @@ def test_trim_all_clusters(make_supervisor, qtbot):
     # The same unit is selected.
     assert supervisor.selected == [rest[0]]
     message = dialog.message.text()
-    assert 'Moved 4 spikes beyond 20 SD from 3 clusters' in message
+    # The dialog applies every criterion of the rule.
+    assert f'Moved 4 spikes {TrimRule().condition} from 3 clusters' in message
+    assert TrimRule().condition.endswith('beyond 20 SD')
     assert '1 cluster not trimmed: fewer than 30 spikes' in message
 
     # One undo step.
@@ -193,12 +195,13 @@ def test_trim_selected_clusters(make_supervisor, qtbot):
     supervisor.block()
     changed = np.nonzero(supervisor.clustering.spike_clusters != _SPIKE_CLUSTERS)[0]
     np.testing.assert_array_equal(changed, _spikes(2))
-    assert 'Moved 1 spike beyond 20 SD from 1 cluster to' in dialog.message.text()
+    assert 'Moved 1 spike below 25%' in dialog.message.text()
+    assert 'beyond 20 SD from 1 cluster to' in dialog.message.text()
     # Applying the rule again finds nothing, and is not an undo step.
     position = supervisor._global_history.current_position
     qtbot.mouseClick(dialog.trim_row.apply, Qt.LeftButton)
     supervisor.block()
-    assert 'No spike is beyond 20 SD' in dialog.message.text()
+    assert f'No spike is {TrimRule().condition}.' in dialog.message.text()
     assert supervisor._global_history.current_position == position
 
 

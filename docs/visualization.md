@@ -218,6 +218,18 @@ group that makes up 10% of the spikes therefore makes up 10% of the waveforms.
 The most extreme amplitudes, rarer than one displayed waveform stands for, are
 usually not shown.
 
+Press `Shift+R`, or the button with the crossed arrows in the view's title bar, to
+show the waveforms of other spikes of the selected clusters and see how consistent
+the waveforms are. It works with the individual and the mean waveforms, and keeps
+the axes. Every sample follows the distribution of the amplitudes in the same way,
+and the samples have as few spikes in common as possible: with 100 waveforms from
+a pool of 2,000 spikes, there are 20 samples without any spike in common. The
+view's status bar shows which one is displayed (`sample 2/20`). After the last
+sample, the first one is shown again, and so it is when you select clusters. Only
+the spikes of the pool are shown: increase `controller.n_spikes_waveforms_pool` in
+a plugin to go through more spikes of large clusters. When a cluster has no other
+spikes in the pool, its waveforms stay the same.
+
 Set the total to an integer, such as `400`, to share that fixed
 number across all displayed clusters.
 Choose **View settings** in the Waveform View menu to edit both limits
@@ -416,6 +428,7 @@ Keyboard shortcuts
 - next_waveforms_type                      w
 - previous_error_band                      shift+e
 - previous_waveforms_type                  shift+w
+- refresh_waveform_sample                  shift+r
 - shrink_horizontally                      shift+left
 - shrink_vertically                        shift+down
 - toggle_mean_waveforms                    m

@@ -10011,6 +10011,9 @@ GUI is closed. To be overridden.
 This view displays the positions of all channels on the probe, highlighting channels
 where the selected clusters belong.
 
+The size of a cluster's marker on a channel shows the amplitude of its spikes on that channel,
+relative to the largest amplitude among the selected clusters.
+
 **Constructor**
 
 
@@ -10025,6 +10028,11 @@ where the selected clusters belong.
 
 * `dead_channels : list`
     List of dead channel ids.
+
+* `channel_amplitudes : function`
+    Maps `cluster_id` to a tuple `(channel_ids, amplitudes)` with the amplitude of the
+    cluster's spikes on some channels, or to None if it is unknown. By default, all markers
+    have the same size.
 
 ---
 
@@ -11633,6 +11641,18 @@ Component that brings manual clustering facilities to a GUI:
     Names already used by the similarity view (`id`, `similarity`, a metric, a label,
     `group`, `is_masked`) are left out with a warning.
 
+* `spike_waveforms : function`
+    Maps `(cluster_id, spike_ids)` to the waveforms of these spikes on the channels of the
+    cluster, an array `(n_spikes, n_samples, n_channels)`, or to None when they are not
+    available. The trim rule and the outlier preview compare them with the mean waveform
+    of the cluster.
+
+* `spike_features : function`
+    Maps `(cluster_id, spike_ids)` to the features of these spikes on the channels of the
+    cluster, an array `(n_spikes, n_channels, n_pcs)` with NaN where a spike has no
+    features, or to None. The trim rule and the outlier preview use them when the distance
+    of a spike to its cluster is measured with the PCA.
+
 **Events**
 
 When this component is attached to a GUI, the following events are emitted:
@@ -11839,6 +11859,19 @@ Merge the selected clusters.
 **`Supervisor.move(self, group, which)`**
 
 Assign a cluster group to some clusters.
+
+---
+
+#### Supervisor.move_outliers_to_noise
+
+
+**`Supervisor.move_outliers_to_noise(self, callback=None)`**
+
+Move the spikes shown by the outlier preview, those of the selected clusters that
+the trim rule takes, to one new noise cluster.
+
+The clusters get a new id, as with a split, keep their group and labels, and stay
+selected. The change is one undo step. Nothing happens without the preview.
 
 ---
 
@@ -12195,6 +12228,9 @@ split, and keep their group and labels. By default all clusters are trimmed, inc
 those that are hidden by the Cluster View filter, but never the noise clusters, those
 with too few spikes for a reliable SD, or those that would lose more than half of their
 spikes. The change is one undo step.
+
+`n_sds` can also be a `TrimRule`, as the Noise rules dialog gives: the spikes that
+meet one of its criteria are moved, in the clusters that it tells.
 
 ---
 
@@ -14222,6 +14258,9 @@ created. **Help > Show shortcuts and commands** lists the box gestures with this
       has it, is drawn from `lower` to `upper` behind every waveform, in the waveform's
       color with the opacity `error_band_alpha`. The controllers give them with the mean
       waveforms.
+    * `spike_sample` : optional, a pair `(index, count)`: which sample of the spikes of the
+      cluster the waveforms come from, and how many different ones there are. See
+      `refresh_waveform_sample()`.
 
     The keys of the dictionary are called **waveform types**. The `next_waveforms_type`
     action cycles through all available waveform types. The key `waveforms` is mandatory.
@@ -14264,6 +14303,11 @@ created. **Help > Show shortcuts and commands** lists the box gestures with this
 * `best_channel : function (optional)`
     Maps a cluster id to the id of its primary (best) channel. No channel is marked
     without this function.
+
+* `set_spike_sample : function (optional)`
+    Called with the index of a sample of spikes, it makes the functions of `waveforms`
+    return the waveforms of that sample from then on. `refresh_waveform_sample` is
+    unavailable without this function.
 
 ---
 
@@ -14535,12 +14579,31 @@ Switch to the previous waveforms type.
 
 ---
 
+#### WaveformView.refresh_waveform_sample
+
+
+**`WaveformView.refresh_waveform_sample(self)`**
+
+Show the waveforms of other spikes of the selected clusters, to see how consistent
+the waveforms are. After the last sample of spikes, the first one is shown again.
+
+---
+
 #### WaveformView.remove_split_box
 
 
 **`WaveformView.remove_split_box(self, index)`**
 
 Remove the split box with the given index.
+
+---
+
+#### WaveformView.replot_spike_sample
+
+
+**`WaveformView.replot_spike_sample(self)`**
+
+Load and draw the current sample of spikes, on the same axes.
 
 ---
 
