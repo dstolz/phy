@@ -225,7 +225,7 @@ class ManualClusteringView:
         # than leaving its previous contents on screen.
         if self.max_n_clusters and len(cluster_ids) > self.max_n_clusters:
             cluster_ids = cluster_ids[: self.max_n_clusters]
-        if self.defer_hidden_updates and not self._dock_visible:
+        if not self._dock_visible and (self.defer_hidden_updates or self._is_dock_hidden()):
             # Keep the public selection state current while retaining only the
             # latest small payload needed to redraw the view when it is shown.
             cluster_ids = list(cluster_ids)
@@ -302,6 +302,12 @@ class ManualClusteringView:
             # This is for OpenGL views, without threading.
             worker.run()
             self._lock = None
+
+    def _is_dock_hidden(self):
+        """Whether the dock is hidden, as in a view layout without this view. The dock of an
+        inactive tab is not."""
+        dock = getattr(self, 'dock', None)
+        return dock is not None and dock.isHidden()
 
     def _flush_pending_selection(self):
         """Render the latest selection deferred while this view was hidden."""
@@ -461,6 +467,12 @@ class ManualClusteringView:
             self._pending_selection = None
             self.dock.visibilityChanged.disconnect(on_visibility_changed)
             gui.remove_menu(self.name)
+            # The shortcuts and snippets of a closed view would conflict with those of the next
+            # view of the same type.
+            for action in self.actions._actions_dict.values():
+                gui.removeAction(action.qaction)
+            if self.actions in gui.actions:
+                gui.actions.remove(self.actions)
             unconnect(on_select)
             unconnect(on_preview_clusters)
             gui.state.update_view_state(self, self.state)

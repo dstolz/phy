@@ -19,6 +19,12 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
+  buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
+  arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
+  and look at the raw traces. Each layout remembers how you last arranged it. Right-click its
+  button to rename it, replace it with the current arrangement, or reset it. See
+  [View layouts](gui.md#view-layouts).
 - **View > Toggle show primary channel** in the Waveform View marks the primary (best) channel of
   every selected cluster with a `*` in the cluster's color above the channel label.
 - The waveforms that the Waveform View samples from a cluster now follow the distribution of its
@@ -369,6 +375,8 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- The keyboard shortcuts and snippets of a view work again after you close the view and add it
+  back. The closed view kept its shortcuts, so the new view did not react to them.
 - The Feature and Amplitude Views use the actual channels of the features exported by
   Kilosort 4.1.7. When the spikes of a detection template are in several clusters, Kilosort
   writes the wrong channels in `pc_feature_ind.npy` for some of the features, and replaces

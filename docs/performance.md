@@ -48,7 +48,8 @@ These limits control what a view plots; they do not change the table selection.
 Waveform, Amplitude, and Correlogram views also defer selection plotting while
 their dock is hidden or in an inactive tab. Their public cluster selection is
 updated immediately, but the canvas is redrawn only when it becomes visible.
-Only the latest pending selection is retained.
+Only the latest pending selection is retained. The other cluster views do the same
+while the current [view layout](gui.md#view-layouts) hides them.
 
 ## How spikes are chosen
 

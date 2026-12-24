@@ -50,6 +50,7 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 * [phy.gui.KeyValueWidget](#phyguikeyvaluewidget)
 * [phy.gui.Snippets](#phyguisnippets)
 * [phy.gui.Table](#phyguitable)
+* [phy.gui.ViewLayouts](#phyguiviewlayouts)
 * [phy.gui.ViewSettingsDialog](#phyguiviewsettingsdialog)
 * [phy.gui.Worker](#phyguiworker)
 
@@ -1194,6 +1195,10 @@ A Qt main window containing docking widgets. This class derives from `QMainWindo
 * `default_views : list-like`
     List of view names to create by default (overridden by `view_count` if not empty).
 
+* `default_layouts : list-like`
+    Up to four default view layouts, as tuples `(name, arrangement)` (see `ViewLayouts`). The
+    GUI has no view layouts without it.
+
 * `config_dir : str or Path`
     User configuration directory used to load/save the GUI state
 
@@ -1275,9 +1280,9 @@ Qt slot when the window is closed.
 #### GUI.create_and_add_view
 
 
-**`GUI.create_and_add_view(self, view_name)`**
+**`GUI.create_and_add_view(self, view_name, name=None)`**
 
-Create a view and add it to the GUI.
+Create a view and add it to the GUI, optionally with the unique name to give it.
 
 ---
 
@@ -1404,6 +1409,15 @@ Create the default actions (file, views, help...).
 **`GUI.show(self)`**
 
 Show the window.
+
+---
+
+#### GUI.show_or_create_view
+
+
+**`GUI.show_or_create_view(self, view_name)`**
+
+Show a view that the current layout hides, or create one if there is none.
 
 ---
 
@@ -2198,6 +2212,171 @@ with the same spike count by shank.
 **`Table.sort_keys`**
 
 Every sort key as a `(column_name, order)` pair, primary key first.
+
+---
+
+### phy.gui.ViewLayouts
+
+The view layouts of a GUI. One of them is active.
+
+A layout is an arrangement of docks: which views are shown, where, and with which size. The
+layouts share the views, so a view keeps its settings and its contents from one layout to
+another. Switching hides the views that the other layout does not show, and creates those
+that do not exist yet.
+
+The active layout follows what the user does with the docks: its arrangement is recorded when
+leaving it and when closing the GUI, in `gui.state['layouts']`.
+
+Events raised:
+
+- `layout_will_change(gui)`: before the arrangement of the active layout is recorded.
+- `layout_changed(gui, created)`: after a switch, with the list of the views it created.
+
+**Constructor**
+
+
+* `gui : GUI instance`
+
+* `defaults : list-like`
+    At most four tuples `(name, arrangement)`, the default layouts. An arrangement is a view
+    name, or a tuple `(direction, (weight, arrangement), ...)` that splits the space from left
+    to right (`'h'`) or from top to bottom (`'v'`). Views that are not available are left out.
+    An arrangement of None is the one of the default GUI state.
+
+---
+
+#### ViewLayouts.copy_to
+
+
+**`ViewLayouts.copy_to(self, index)`**
+
+Replace the arrangement of another layout by the current one. It keeps its name.
+
+---
+
+#### ViewLayouts.create_actions
+
+
+**`ViewLayouts.create_actions(self)`**
+
+Add the toolbar buttons and the menu items.
+
+---
+
+#### ViewLayouts.name
+
+
+**`ViewLayouts.name(self, index)`**
+
+Return the name of a layout.
+
+---
+
+#### ViewLayouts.prompt_copy_to
+
+
+**`ViewLayouts.prompt_copy_to(self, index)`**
+
+Replace a layout by the current one after a confirmation.
+
+---
+
+#### ViewLayouts.prompt_rename
+
+
+**`ViewLayouts.prompt_rename(self, index)`**
+
+Ask for the new name of a layout.
+
+---
+
+#### ViewLayouts.prompt_reset
+
+
+**`ViewLayouts.prompt_reset(self, index)`**
+
+Reset a layout after a confirmation.
+
+---
+
+#### ViewLayouts.rename
+
+
+**`ViewLayouts.rename(self, name, index=None)`**
+
+Rename a layout, the active one by default. An empty name restores the default one.
+
+---
+
+#### ViewLayouts.reset
+
+
+**`ViewLayouts.reset(self, index=None)`**
+
+Restore the default name and arrangement of a layout, the active one by default.
+
+---
+
+#### ViewLayouts.save_active
+
+
+**`ViewLayouts.save_active(self)`**
+
+Record the current arrangement in the active layout.
+
+---
+
+#### ViewLayouts.set_unavailable
+
+
+**`ViewLayouts.set_unavailable(self, view_name)`**
+
+Record that a view cannot be created in this GUI.
+
+---
+
+#### ViewLayouts.shown_views
+
+
+**`ViewLayouts.shown_views(self)`**
+
+Return the names of the views of the active layout.
+
+---
+
+#### ViewLayouts.startup_views
+
+
+**`ViewLayouts.startup_views(self)`**
+
+Return the names of the views to create when the GUI starts, by class name.
+
+---
+
+#### ViewLayouts.switch
+
+
+**`ViewLayouts.switch(self, index)`**
+
+Record the current arrangement in the active layout, and show another layout.
+
+---
+
+#### ViewLayouts.active
+
+
+**`ViewLayouts.active`**
+
+Index of the active layout.
+
+---
+
+#### ViewLayouts.indices
+
+
+**`ViewLayouts.indices`**
+
+The layout indices, starting from 1.
 
 ---
 

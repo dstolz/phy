@@ -2593,6 +2593,22 @@ class Supervisor:
 
         self._merge_close_callback = on_close_view
 
+        # The Merge View follows the mode and not the view layout: take it out of the layout
+        # that is left, and show it in the next one.
+        merge_view_shown = False
+
+        @connect(sender=gui)
+        def on_layout_will_change(sender):
+            nonlocal merge_view_shown
+            merge_view_shown = self.merge_view is not None and not self.merge_view.dock.isHidden()
+            if merge_view_shown:
+                self._hide_merge_view()
+
+        @connect(sender=gui)
+        def on_layout_changed(sender, created):
+            if merge_view_shown:
+                self._show_merge_view()
+
         @connect(sender=self)
         def on_cluster(sender, up):
             self._is_dirty = True

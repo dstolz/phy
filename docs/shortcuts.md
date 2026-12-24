@@ -94,8 +94,18 @@ Keyboard shortcuts
 - about                                    ?
 - enable_snippet_mode                      :
 - exit                                     ctrl+q
+- layout_1                                 alt+1
+- layout_2                                 alt+2
+- layout_3                                 alt+3
+- layout_4                                 alt+4
 - save                                     ctrl+s
 - show_all_shortcuts                       h
+
+Snippets
+- layout_1                                 :l1
+- layout_2                                 :l2
+- layout_3                                 :l3
+- layout_4                                 :l4
 
 AmplitudeView
 -------------

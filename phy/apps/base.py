@@ -92,6 +92,52 @@ from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
 logger = logging.getLogger(__name__)
 
+# Default view layouts after the first one. The tables are on the left in all of them.
+_TABLES = (
+    'v',
+    (0.5, 'ClusterView'),
+    (0.35, 'SimilarityView'),
+    (0.15, 'MergePropositionsView'),
+)
+# Are these clusters the same unit?
+_COMPARE_LAYOUT = (
+    'h',
+    (0.22, _TABLES),
+    (0.28, 'WaveformView'),
+    (0.25, ('v', (0.55, 'CorrelogramView'), (0.45, 'SimilarityMatrixView'))),
+    (0.25, ('v', (0.6, 'FeatureView'), (0.4, 'AmplitudeView'))),
+)
+# Is this cluster a well-isolated and stable unit?
+_QUALITY_LAYOUT = (
+    'h',
+    (0.22, _TABLES),
+    (0.26, ('v', (0.65, 'WaveformView'), (0.35, 'ProbeView'))),
+    (
+        0.52,
+        (
+            'v',
+            (0.38, 'AmplitudeView'),
+            (0.24, 'FiringRateView'),
+            (
+                0.38,
+                (
+                    'h',
+                    (1, 'CorrelogramView'),
+                    (1, 'ISIView'),
+                    (1, 'MissedSpikesView'),
+                ),
+            ),
+        ),
+    ),
+)
+# What do the spikes look like in the recording?
+_TRACES_LAYOUT = (
+    'h',
+    (0.2, _TABLES),
+    (0.58, ('v', (0.75, 'TraceView'), (0.25, 'AmplitudeView'))),
+    (0.22, ('v', (0.65, 'WaveformView'), (0.35, 'ProbeView'))),
+)
+
 # Keyword arguments of cached controller methods that hold cluster ids.
 _CLUSTER_ID_ARGUMENTS = ('cluster_id', 'cluster_ids', 'first_cluster')
 
@@ -2333,6 +2379,15 @@ class BaseController:
         'ProbeView',
     )
 
+    # Default view layouts, see `phy.gui.layouts.ViewLayouts`. The first one is the GUI as it
+    # was left in the last session.
+    default_layouts = (
+        ('Overview', None),
+        ('Compare', _COMPARE_LAYOUT),
+        ('Quality', _QUALITY_LAYOUT),
+        ('Traces', _TRACES_LAYOUT),
+    )
+
     default_shortcuts = {
         'toggle_spike_reorder': 'ctrl+r',
         'switch_raw_data_filter': 'alt+r',
@@ -3998,6 +4053,7 @@ class BaseController:
             default_state_path=Path(inspect.getfile(self.__class__)).parent / 'static/state.json',
             view_creator=self.view_creator,
             default_views=default_views,
+            default_layouts=self.default_layouts,
             enable_threading=self._enable_threading,
             **kwargs,
         )
@@ -4055,6 +4111,14 @@ class BaseController:
         self._create_similarity_actions(gui)
         gui.create_views()
 
+        @connect(sender=gui)
+        def on_layout_changed(sender, created):
+            # Attaching a view shows the clusters selected in the Cluster View only.
+            cluster_ids = self._displayed_clusters(self.supervisor.selected)
+            for view in created:
+                if isinstance(view, ManualClusteringView):
+                    view.on_select_threaded(self.supervisor, cluster_ids, gui=gui)
+
         # Bind the `select_more` event to add clusters to the existing selection.
         @connect
         def on_select_more(sender, cluster_ids):
@@ -4070,6 +4134,7 @@ class BaseController:
             unconnect(on_view_attached, self)
             unconnect(on_select_more, self)
             unconnect(on_request_select, self)
+            unconnect(on_layout_changed)
             # Show save prompt if an action was done.
             do_prompt_save = kwargs.get('do_prompt_save', True)
             if do_prompt_save and self.supervisor.is_dirty():  # pragma: no cover

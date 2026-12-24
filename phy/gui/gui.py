@@ -6,12 +6,15 @@
 # -----------------------------------------------------------------------------
 
 import logging
+import re
 from collections import defaultdict
 from functools import partial
+from itertools import zip_longest
 
 from phylib.utils import connect, emit
 
 from .actions import Actions, Snippets, _action_text, _get_shortcut_string
+from .layouts import N_LAYOUTS, ViewLayouts
 from .qt import (
     QAbstractItemView,
     QApplication,
@@ -244,6 +247,9 @@ class DockWidget(QDockWidget):
 
     confirm_before_close_view = False
     max_status_length = 64
+    # Whether closing the dock only hides it, and the view it is placed below by default.
+    persistent = False
+    below = None
 
     def __init__(self, *args, widget=None, **kwargs):
         super().__init__(*args, **kwargs)
@@ -587,6 +593,9 @@ class GUI(QMainWindow):
         view class.
     default_views : list-like
         List of view names to create by default (overridden by `view_count` if not empty).
+    default_layouts : list-like
+        Up to four default view layouts, as tuples `(name, arrangement)` (see `ViewLayouts`). The
+        GUI has no view layouts without it.
     config_dir : str or Path
         User configuration directory used to load/save the GUI state
     enable_threading : boolean
@@ -607,8 +616,11 @@ class GUI(QMainWindow):
         'about': '?',
         'show_all_shortcuts': 'h',
         'exit': 'ctrl+q',
+        **{f'layout_{index}': f'alt+{index}' for index in range(1, N_LAYOUTS + 1)},
     }
-    default_snippets = {}
+    default_snippets = {
+        **{f'layout_{index}': f'l{index}' for index in range(1, N_LAYOUTS + 1)},
+    }
     has_save_action = True
 
     def __init__(
@@ -622,6 +634,7 @@ class GUI(QMainWindow):
         default_views=None,
         config_dir=None,
         enable_threading=True,
+        default_layouts=None,
         **kwargs,
     ):
         # HACK to ensure that closeEvent is called only twice (seems like a
@@ -660,17 +673,27 @@ class GUI(QMainWindow):
         self._menus = {}
         ds = self.default_shortcuts
         self.file_actions = Actions(self, name='File', menu='&File', default_shortcuts=ds)
-        self.view_actions = Actions(self, name='View', menu='&View', default_shortcuts=ds)
+        self.view_actions = Actions(
+            self,
+            name='View',
+            menu='&View',
+            default_shortcuts=ds,
+            default_snippets=self.default_snippets,
+        )
         self.help_actions = Actions(self, name='Help', menu='&Help', default_shortcuts=ds)
 
         # Views,
         self._views = []
+        self._requested_view_name = None  # Name of the view being created, if it is imposed.
         self._view_class_indices = defaultdict(int)  # Dictionary {view_name: next_usable_index}
 
         # Create the GUI state.
         state_path = _gui_state_path(self.name, config_dir=config_dir)
         default_state_path = kwargs.pop('default_state_path', _get_default_state_path(self))
         self.state = GUIState(state_path, default_state_path=default_state_path, **kwargs)
+
+        # The view layouts, if this GUI has some.
+        self.layouts = ViewLayouts(self, default_layouts) if default_layouts else None
 
         # View creator: dictionary {view_class: function_that_adds_view}
         self.default_views = default_views or ()
@@ -745,13 +768,17 @@ class GUI(QMainWindow):
         # them, and they are secondary to the currently open views.
         for view_name in sorted(self.view_creator.keys()):
             self.view_actions.add(
-                partial(self.create_and_add_view, view_name),
+                partial(self.show_or_create_view, view_name),
                 name=f'Add {view_name}',
                 docstring=f'Add {view_name}',
                 submenu='Add view',
                 show_shortcut=False,
             )
         self.view_actions.separator()
+
+        if self.layouts:
+            self.layouts.create_actions()
+            self.view_actions.separator()
 
         # Help menu.
         @self.help_actions.add(shortcut=('HelpContents', 'h'), icon='f128', toolbar=True)
@@ -824,6 +851,13 @@ class GUI(QMainWindow):
             gs = self.save_geometry_state()
             self.state['geometry_state'] = gs
             self.state['view_count'] = self.view_count
+            if self.layouts:
+                self.layouts.save_active()
+                # The next session starts with the views of the active layout only.
+                self.state['view_count'] = {
+                    view_name: len(names)
+                    for view_name, names in self.layouts.startup_views().items()
+                }
             self.state.save()
         finally:
             # Accepted closure releases resources even if saving geometry fails.
@@ -885,6 +919,10 @@ class GUI(QMainWindow):
     def _set_view_name(self, view):
         """Set a unique name for a view: view class name, followed by the view index."""
         assert view not in self._views
+        if self._requested_view_name is not None:
+            # A view created again for a layout gets the name that the layout knows.
+            view.name, self._requested_view_name = self._requested_view_name, None
+            return view.name
         # Get all views of the same class.
         cls = view.__class__
         basename = cls.__name__
@@ -900,8 +938,8 @@ class GUI(QMainWindow):
         view.name = name
         return name
 
-    def create_and_add_view(self, view_name):
-        """Create a view and add it to the GUI."""
+    def create_and_add_view(self, view_name, name=None):
+        """Create a view and add it to the GUI, optionally with the unique name to give it."""
         assert isinstance(view_name, str)
         fn = self.view_creator.get(view_name, None)
         if fn is None:
@@ -910,14 +948,29 @@ class GUI(QMainWindow):
         view = fn()
         if view is None:  # pragma: no cover
             logger.warning('Could not create view %s.', view_name)
+            if self.layouts:
+                self.layouts.set_unavailable(view_name)
             return
         # Attach the view to the GUI if it has an attach(gui) method,
         # otherwise add the view.
-        if hasattr(view, 'attach'):
-            view.attach(self)
-        else:
-            self.add_view(view)
+        self._requested_view_name = name
+        try:
+            if hasattr(view, 'attach'):
+                view.attach(self)
+            else:
+                self.add_view(view)
+        finally:
+            self._requested_view_name = None
         return view
+
+    def show_or_create_view(self, view_name):
+        """Show a view that the current layout hides, or create one if there is none."""
+        for view in self.list_views(view_name):
+            if view.dock.isHidden() and not view.dock.persistent:
+                view.dock.show()
+                view.dock.raise_()
+                return view
+        return self.create_and_add_view(view_name)
 
     def create_views(self):
         """Create and add as many views as specified in view_count."""
@@ -929,14 +982,16 @@ class GUI(QMainWindow):
         )
         # Remove duplicates in view names.
         view_names = _remove_duplicates(view_names)
+        # The active layout knows its views by their unique names.
+        names = self.layouts.startup_views() if self.layouts else {}
         # We add the view in the order they appear in the default views.
         for view_name in view_names:
             n_views = self._requested_view_count[view_name]
             if n_views <= 0:
                 continue
             assert n_views >= 1
-            for i in range(n_views):
-                self.create_and_add_view(view_name)
+            for name, _ in zip_longest(names.get(view_name, ())[:n_views], range(n_views)):
+                self.create_and_add_view(view_name, name=name)
 
     def add_view(
         self,
@@ -975,7 +1030,11 @@ class GUI(QMainWindow):
 
         name = self._set_view_name(view)
         self._views.append(view)
-        self._view_class_indices[view.__class__] += 1
+        # The next index must be free, also after a view created with a given name.
+        match = re.search(r' \((\d+)\)$', name)
+        self._view_class_indices[view.__class__] = 1 + max(
+            self._view_class_indices[view.__class__], int(match.group(1)) if match else 0
+        )
 
         # Get the Qt canvas for matplotlib/OpenGL views.
         widget = _try_get_matplotlib_canvas(view)
@@ -992,6 +1051,8 @@ class GUI(QMainWindow):
         if floating is not None:
             dock.setFloating(floating)
         dock.view = view
+        dock.persistent = persistent
+        dock.below = below
         view.dock = dock
 
         # Emit the close_view event when the dock widget is closed.
@@ -1000,6 +1061,11 @@ class GUI(QMainWindow):
             if not persistent:
                 self._views.remove(view)
             emit('close_view', view, self)
+            if not persistent:
+                # Forget the closed dock: `restoreState()` finds docks by name, and would show it
+                # instead of a view created later with the same name.
+                self.removeDockWidget(dock)
+                dock.setObjectName('')
 
         dock.show()
         logger.log(5, 'Add %s to GUI.', name)

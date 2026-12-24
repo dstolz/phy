@@ -13,7 +13,8 @@ tabbed, floated outside the main window, duplicated, or closed.
 ### Toolbars
 
 The first toolbar row moves through clusters: the arrows after **Clusters** move through the
-Cluster View, and those after **Similar** through the Similarity View. The second row changes
+Cluster View, and those after **Similar** through the Similarity View. The buttons after **Layout**
+switch between [view layouts](#view-layouts). The second row changes
 clusters: Merge mode, Merge, Split, the cluster groups, Label, Noise rules, Undo, Redo, and Save. A
 group button such as **Good** moves the Cluster View selection; its arrow moves the Similarity View
 selection or every selected cluster instead. Hover over a button to see what it does and its keyboard
@@ -28,6 +29,35 @@ Each graphical view has controls for:
 * closing the view.
 
 The arrangement and most view settings are restored the next time phy opens.
+
+### View layouts
+
+The Template GUI has four layouts, which show different views for different steps of the curation.
+Switch between them with the **Layout** buttons in the first toolbar row, `Alt+1` to `Alt+4`,
+**View > Layouts**, or the `:l1` to `:l4` snippets:
+
+| Layout | Default views, beside the Cluster and Similarity tables | Use |
+|---|---|---|
+| 1 Overview | the arrangement of the window before you use another layout | general work |
+| 2 Compare | Waveform, Correlogram, Similarity Matrix, Feature, Amplitude | decide on a merge |
+| 3 Quality | Waveform, Probe, Amplitude, Firing Rate, Correlogram, ISI, Missed Spikes | judge one unit |
+| 4 Traces | a large Trace View, Amplitude, Waveform, Probe | look at the raw data |
+
+To change a layout, switch to it and arrange the window: move, resize, tab, close or add views.
+There is nothing to save. The layout keeps its last arrangement when you switch to another one and
+when you close phy, which opens with the layout you used last. The layouts are shared by all your
+datasets.
+
+Right-click a layout button for more options:
+
+* **Rename** the layout;
+* **Replace with current layout** copies the arrangement on screen to that layout;
+* **Reset to default** restores the default name and arrangement.
+
+The layouts show the same views, so a setting such as the scaling of the Waveform View applies in
+all of them. **View > Add view** shows the view again if only the current layout hides it, and adds
+a second one otherwise. Hidden views are not redrawn until a layout shows them. Merge View
+stays open when you switch layouts in Merge mode.
 
 ### View settings
 
