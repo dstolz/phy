@@ -59,6 +59,15 @@ behavior they verify rather than listed separately.
   amplitude-threshold splits as "split off vs kept", and follows the merge preview. All values are
   estimates from sampled spikes and are relative to the sorter's features. See
   [Separability view](visualization.md#separability-view).
+- **Refractory period and bimodality columns** in the Cluster View of the Template GUI: `rp`
+  (`pass`, `fail` or `few spikes`) and `rp_cont` are the sliding refractory period metric of the
+  Steinmetz lab and IBL, which does not assume a refractory period; `dip_p` and `split` (`split?`)
+  come from Hartigan's dip test on the amplitudes and first principal component of a bounded
+  sample of spikes. They are computed in the background after the window opens, cached per
+  dataset, and computed again only for the clusters that a merge or a split creates. The new
+  **Quality** menu shows or hides them, sets the alpha of the flag, and opens a window that
+  explains the numbers behind the columns of the selected cluster. See
+  [Refractory period and bimodality columns](quality_metrics.md).
 - **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
