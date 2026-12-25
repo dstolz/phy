@@ -1662,10 +1662,12 @@ class Table(QWidget):
 
     def filter(self, text=''):
         logger.log(5, 'Filter table with `%s`.', text)
+        was_active = self._filter_is_active
         self._set_filter(text, update_text_field=True)
         self._refresh_selection()
         self._request_fit_columns()
-        if self._filter_is_active:
+        # Clearing a filter also tells the views of all clusters, so that they show them again.
+        if self._filter_is_active or was_active:
             self._emit_event('table_filter', self._visible_ids())
 
     def _async_return(self, value, callback=None):
