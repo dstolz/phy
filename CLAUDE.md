@@ -40,7 +40,8 @@ directly. The checked paths are `phy scripts/diagnose_graphics.py scripts/tests`
   `addopts` always adds `--cov=phy`; `--no-cov` keeps focused runs fast and quiet.
 - `--repeat N` (defined in `phy/conftest.py`) runs each selected test N times, for timing-dependent
   GUI failures.
-- `-n 4 --dist worksteal` (pytest-xdist) runs tests in parallel. Set `OMP_NUM_THREADS=1` with it:
+- `-n 4 --dist loadgroup` (pytest-xdist) runs tests in parallel. No other `--dist` keeps the
+  `TestCase` classes, whose tests depend on each other, in one process. Set `OMP_NUM_THREADS=1` too:
   scikit-learn's own threads otherwise make the classifier tests several times slower.
 - Run the GUI: `uv run phy template-gui path/to/params.py`. `--debug` gives verbose logging,
   `--pdb` a post-mortem debugger, `--prof`/`--lprof` profiling. `uv run phy template-describe params.py`

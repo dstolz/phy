@@ -6,11 +6,13 @@
 
 import logging
 import os
+import unittest
 import warnings
 from functools import wraps
 
 import matplotlib
 import numpy as np
+import pytest
 from phylib import add_default_handler
 from phylib.conftest import *  # noqa
 
@@ -90,8 +92,15 @@ def pytest_generate_tests(metafunc):  # pragma: no cover
         metafunc.parametrize('tmp_ct', range(count))
 
 
+@pytest.hookimpl(tryfirst=True)  # Some versions of xdist read the groups in the same hook.
 def pytest_collection_modifyitems(session, config, items):
-    """Run app tests after the rest of the suite."""
+    """Run app tests after the rest of the suite, and keep the tests of a class together."""
+    if config.pluginmanager.hasplugin('xdist'):
+        # The tests of a TestCase are successive steps on one GUI. With `--dist loadgroup`, a group
+        # runs in order in one process, and any other test in whichever process is free.
+        for item in items:
+            if item.cls is not None and issubclass(item.cls, unittest.TestCase):
+                item.add_marker(pytest.mark.xdist_group(item.cls.__qualname__))
     items.sort(
         key=lambda item: ('/phy/apps/' in str(item.fspath).replace(os.sep, '/'), str(item.fspath))
     )

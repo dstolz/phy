@@ -6,6 +6,7 @@
 
 import logging
 
+import pytest
 from phylib.io.tests.conftest import template_path  # noqa
 from phylib.utils import emit
 
@@ -14,6 +15,9 @@ from phy.cluster.views.trace import TraceView
 from ..gui import create_trace_gui
 
 logger = logging.getLogger(__name__)
+
+# These tests share the state of the Trace GUI in the user's configuration directory.
+pytestmark = pytest.mark.xdist_group('trace_gui')
 
 
 # ------------------------------------------------------------------------------

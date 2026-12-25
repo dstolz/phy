@@ -113,6 +113,11 @@ def parse_sections(values, base):
 
 LINT_PATHS = ('phy', 'scripts/diagnose_graphics.py', 'scripts/tests')
 EXTRAS = ('--extra', 'recluster', '--extra', 'classifier', '--extra', 'labdb')
+DOWNLOAD = (
+    'from phylib.io.datasets import download_test_file\n'
+    'from phylib.io.tests.conftest import _FILES\n'
+    'for name in _FILES: download_test_file(name)\n'
+)
 PHYLIB = 'git+https://github.com/cortex-lab/phylib.git'
 
 # Tests that need an unreleased phylib: what to install over the locked environment, a check that
@@ -169,11 +174,19 @@ def run_tests(names, options, uv_run):
     paths = {('core',): ('phy', 'scripts/tests', '--ignore=phy/apps'), ('apps',): ('phy/apps',)}
     cmd = ['pytest', *paths.get(tuple(names), ('phy', 'scripts/tests'))]
     if options.workers > 1:
-        cmd += ['-n', options.workers, '--dist', 'worksteal']
+        # The tests download their dataset where it is missing. Do it before there are several
+        # processes, which would read the files that another one has not finished writing.
+        run(*uv_run, 'python', '-c', DOWNLOAD)
+        # `loadgroup`: see `pytest_collection_modifyitems()` in phy/conftest.py.
+        cmd += ['-n', options.workers, '--dist', 'loadgroup']
     cmd += ['--cov=phy', '--cov-report=xml'] if options.coverage else ['--no-cov']
     # One thread per process for scikit-learn and BLAS: on the small datasets of the tests, their
     # own threads slow each other down, and much more so with several workers.
-    run(*on_display(*uv_run, *cmd), QT_QPA_PLATFORM='offscreen', OMP_NUM_THREADS='1')
+    env = {'QT_QPA_PLATFORM': 'offscreen', 'OMP_NUM_THREADS': '1'}
+    if options.coverage:
+        # The same line coverage at a lower cost, from Python 3.12 (older versions ignore it).
+        env['COVERAGE_CORE'] = 'sysmon'
+    run(*on_display(*uv_run, *cmd), **env)
 
 
 def run_section(name, uv_run):
