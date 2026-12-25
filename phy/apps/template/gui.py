@@ -19,6 +19,7 @@ from phy.cluster.views import ScatterView
 from phy.gui import create_app, run_app
 
 from .._config import _config_execution_kwargs
+from .._quality import QUALITY_COLUMNS, QualityMetricsSession
 from ..base import BaseController, FeatureMixin, TemplateMixin, TraceMixin, WaveformMixin
 
 logger = logging.getLogger(__name__)
@@ -94,10 +95,36 @@ class TemplateController(WaveformMixin, FeatureMixin, TemplateMixin, TraceMixin,
     def _create_model(self, dir_path=None, **kwargs):
         return TemplateModel(dir_path=dir_path, **kwargs)
 
+    def _set_cluster_metrics(self):
+        super()._set_cluster_metrics()
+        # Refractory period and bimodality columns, computed in the background.
+        self.quality_metrics = QualityMetricsSession(
+            self, cache_dir=self.cache_dir, synchronous=not self._enable_threading
+        )
+        # A metric or a label of the dataset with the same name keeps its column.
+        taken = set(QUALITY_COLUMNS) & (
+            set(self.cluster_metrics) | set(getattr(self.model, 'metadata', None) or ())
+        )
+        if taken:
+            logger.warning(
+                'Quality metric columns disabled: there is already a column named `%s`.',
+                sorted(taken)[0],
+            )
+            self.quality_metrics = None
+        else:
+            self.cluster_metrics.update(self.quality_metrics.cluster_metrics)
+
+    def close(self, close_model=True):
+        if getattr(self, 'quality_metrics', None) is not None:
+            self.quality_metrics.close()
+        super().close(close_model=close_model)
+
     def _set_supervisor(self):
         super()._set_supervisor()
 
         supervisor = self.supervisor
+        if self.quality_metrics is not None:
+            self.quality_metrics.attach(supervisor)
 
         @connect(sender=supervisor)
         def on_attach_gui(sender):

@@ -18,6 +18,8 @@ New users should follow these pages in order:
 3. Follow the [first-ten-minutes quickstart](quickstart.md).
 4. Learn the [GUI selection model](gui.md) and
    [similarity-guided workflow](similarity.md).
+   The [refractory period and bimodality columns](quality_metrics.md) of the Cluster View
+   point at clusters to check.
 5. Read how [saving and output files](outputs.md) work before curating valuable data.
 
 ## Supported workflows
