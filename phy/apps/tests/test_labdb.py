@@ -352,10 +352,9 @@ def test_the_browser_shows_what_the_files_say(world, monkeypatch):
     spec = _labdb.browser_spec(facts, world.pending)
     assert isinstance(spec, BrowserSpec) and spec.app == 'phy' and spec.row_key == 'sort_key'
     assert [c.label for c in spec.columns] == [
-        'Subject', 'Session', 'Recorded', 'Sorter', 'Sorted', 'Status', 'Curated', 'By',
-        'Saves', 'Good', 'Multi', 'Unclassified', 'Noise', 'Labels from', 'Storage root',
-        'Folder', 'Folder here',
-    ]  # fmt: skip
+        'Subject', 'Session', 'Status', 'Good', 'Multi', 'Unclassified', 'Noise', 'Labels from',
+        'Curated', 'By', 'Saves', 'Sorter', 'Sorted', 'Recorded', 'Storage root', 'Folder',
+        'Folder here']  # fmt: skip
     assert [c.label for c in spec.columns if not c.visible] == ['Folder']
     assert [(a.key, a.label, a.default) for a in spec.actions] == [('open', 'Open', True)]
     assert spec.actions[0].is_enabled([{}]) and not spec.actions[0].is_enabled([{}, {}])
