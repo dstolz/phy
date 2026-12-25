@@ -34,6 +34,9 @@ See the [command-line reference](cli.md) for all entry points.
 With the optional `labdb` extra, phy can list the sorted recordings of a lab database, open one
 and record each save there: see the [lab database guide](database.md).
 
+For chronic recordings, phy can propose which units of two sorted sessions of the same probe
+are the same neuron: see [matching units between sessions](unit_matching.md).
+
 ## Customize and extend phy
 
 Common settings—including spike sampling, caches, state, and keyboard shortcuts—are covered under

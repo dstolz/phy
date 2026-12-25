@@ -214,23 +214,27 @@ def draw_match(figure, result, match):
         pb = result.positions_b[j] - result.shift
         ax.plot(*pa, 'o', color=COLOR_A, ms=7, mfc='none', mew=1.5)
         ax.plot(*pb, 'x', color=COLOR_B, ms=7, mew=1.5)
-        ax.set_xlabel(f'x (µm) · {len(channels)} shared channels')
+        ax.set_xlabel(f'x (µm) · {len(channels)} shared channels · ○ × unit positions')
         ax.set_ylabel('y (µm)')
-        ax.plot([], [], color=COLOR_A, label=f'{a.label} · {match["unit_a"]} (○ position)')
-        ax.plot([], [], color=COLOR_B, label=f'{b.label} · {match["unit_b"]} (× position)')
-        ax.legend(loc='upper left', bbox_to_anchor=(0, -0.22), ncols=1, borderaxespad=0)
         ax.margins(0.08)
 
         lags = (np.arange(um.ACG_N_BINS) + 0.5) * um.ACG_BIN * 1e3
         drawn = False
-        for session, index, color in ((a, i, COLOR_A), (b, j, COLOR_B)):
-            if np.isfinite(session.acg[index]).all():
-                ax_acg.plot(lags, session.acg[index], color=color, lw=1.2)
+        for session, index, unit, color in (
+            (a, i, match['unit_a'], COLOR_A),
+            (b, j, match['unit_b'], COLOR_B),
+        ):
+            values = session.acg[index]
+            if np.isfinite(values).all():
                 drawn = True
+            else:
+                values = np.full(um.ACG_N_BINS, np.nan)
+            ax_acg.plot(lags, values, color=color, lw=1.2, label=f'{session.label} · {unit}')
+        ax_acg.legend(loc='lower right')
         if not drawn:
             ax_acg.text(
                 0.5,
-                0.5,
+                0.6,
                 'Too few spikes for\nan autocorrelogram',
                 transform=ax_acg.transAxes,
                 ha='center',
@@ -239,6 +243,7 @@ def draw_match(figure, result, match):
             )
         ax_acg.set_xlabel('Lag (ms)')
         ax_acg.set_ylabel('Autocorrelogram / mean')
+        ax_acg.set_xlim(0, um.ACG_N_BINS * um.ACG_BIN * 1e3)
         ax_acg.set_ylim(bottom=0)
         parts = [f'score {match["score"]:.2f}']
         if match.get('runner_up_score') is not None:
@@ -248,10 +253,12 @@ def draw_match(figure, result, match):
                 parts.append(f'{name} {match[key]:.2f}')
         if match.get('distance_um') is not None:
             parts.append(f'{match["distance_um"]:.0f} µm apart')
-        ax.set_title(
+        figure.suptitle(
             f'{a.label} unit {match["unit_a"]}  vs  {b.label} unit {match["unit_b"]}\n'
             + ' · '.join(parts),
-            loc='left',
+            x=0.01,
+            ha='left',
+            fontsize=9,
         )
     return figure
 

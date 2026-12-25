@@ -11,8 +11,10 @@ datasets: it changes no cluster and no label of either.
 # ------------------------------------------------------------------------------
 
 import logging
+import warnings
 from pathlib import Path
 
+import numpy as np
 from phylib.utils import Bunch, connect, emit, unconnect
 from PyQt5.QtWidgets import QFileDialog, QSplitter
 
@@ -36,6 +38,9 @@ from phy.gui.widgets import Table
 from . import _unit_match_report as report
 
 logger = logging.getLogger(__name__)
+
+# A dock can be made too small for the plot: matplotlib then warns at every repaint.
+warnings.filterwarnings('ignore', message='constrained_layout not applied')
 
 QUALITY_MENU = '&Quality'
 
@@ -193,15 +198,15 @@ class UnitMatchView(QWidget):
         from matplotlib.backends.backend_qt5agg import FigureCanvasQTAgg
         from matplotlib.figure import Figure
 
-        self.match_figure = Figure(figsize=(6, 3), layout='constrained')
+        self.match_figure = Figure(figsize=(6, 3), dpi=100, layout='constrained')
         self.plot = FigureCanvasQTAgg(self.match_figure)
-        self.plot.setMinimumHeight(160)
+        self.plot.setMinimumHeight(220)
 
         splitter = QSplitter(Qt.Vertical, self)
         splitter.addWidget(self.table)
         splitter.addWidget(self.plot)
-        splitter.setStretchFactor(0, 3)
-        splitter.setStretchFactor(1, 2)
+        splitter.setStretchFactor(0, 1)
+        splitter.setStretchFactor(1, 1)
         layout = QVBoxLayout(self)
         layout.setContentsMargins(4, 4, 4, 4)
         layout.addLayout(buttons)
@@ -314,9 +319,8 @@ class UnitMatchView(QWidget):
             unconnect(on_close_view)
             unconnect(on_close)
             unconnect(on_closed)
-            unconnect(self._on_cluster)
-            unconnect(self._on_select)
-            unconnect(self._on_row)
+            # The handlers that are methods of the view, and those of its table.
+            unconnect(self, self.table)
 
         @connect
         def on_close_view(view_, gui_):
@@ -347,7 +351,7 @@ class UnitMatchView(QWidget):
             self.dock.close()
         else:
             self._closed = True
-            unconnect(self._on_row)
+            unconnect(self, self.table)
             super().close()
 
     def _status(self, message):
@@ -364,7 +368,7 @@ class UnitMatchView(QWidget):
             self._status('Unit matching is running. Wait for it to finish.')
             return
         start = self.other_params_path or str(self.dir_path.parent)
-        path = _ask_params_path(self, start)
+        path = str(_ask_params_path(self, start) or '').strip()
         if not path:
             return
         self.match(path)
@@ -418,7 +422,7 @@ class UnitMatchView(QWidget):
         if self.result is None:
             self._status('There are no unit matches to export yet.')
             return
-        path = _ask_tsv_path(self, str(self.dir_path / report.TSV_NAME))
+        path = str(_ask_tsv_path(self, str(self.dir_path / report.TSV_NAME)) or '').strip()
         if not path:
             return
         um.write_matches_tsv(path, [self.result])
@@ -552,7 +556,9 @@ class UnitMatchView(QWidget):
             lines.append(report.control_text(self.control, result.params.threshold))
         if self._outdated:
             lines.insert(
-                0, 'Outdated: clusters changed since these matches were computed. Match again.'
+                0,
+                'Outdated: clusters or groups changed since these matches were computed. '
+                'Match again.',
             )
         return lines
 
@@ -572,10 +578,12 @@ class UnitMatchView(QWidget):
             dock.set_status('No session matched yet')
         else:
             r = self.result
-            status = (
-                f'{len(r.matches)} of {len(r.a)} units matched with {r.b.label} · '
-                f'score ≥ {r.params.threshold:g} · shift {report.shift_text(r)}'
-            )
+            if r.shift_n_pairs:
+                x, y = np.round(r.shift) + 0.0
+                shift = f'shift x {x:+.0f}, y {y:+.0f} µm'
+            else:
+                shift = 'no shift removed'
+            status = f'{len(r.matches)}/{len(r.a)} units matched with {r.b.label} · {shift}'
             dock.set_status(('OUTDATED · ' if self._outdated else '') + status)
 
     # Links with the GUI
@@ -625,10 +633,15 @@ class UnitMatchView(QWidget):
             self.show_unit(unit_id)
 
     def _on_cluster(self, sender, up):
-        """A merge or a split changes the units: the matches no longer describe them."""
+        """A merge, a split or a change of group changes the units being matched: the matches
+        no longer describe them."""
         if self._closed or self.result is None or self._outdated:
             return
-        if len(getattr(up, 'added', ()) or ()) or len(getattr(up, 'deleted', ()) or ()):
+        changed = len(getattr(up, 'added', ()) or ()) or len(getattr(up, 'deleted', ()) or ())
+        regrouped = str(getattr(up, 'description', '')) == 'metadata_group' and len(
+            getattr(up, 'metadata_changed', ()) or ()
+        )
+        if changed or regrouped:
             self._outdated = True
             self._refresh()
 
