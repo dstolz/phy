@@ -175,6 +175,16 @@ following the probe geometry. The popup is on by default; **Toggle waveform on
 hover** in the view menu turns it off, and the choice is remembered across
 sessions.
 
+The status bar describes the cluster under the mouse cursor (id, group, amplitude, number of
+spikes, and its values on the axes), and its row is outlined in the cluster and similarity views.
+
+In the Template GUI, the axes and the marker size can also show two waveform-shape values that are
+not columns of the cluster view: `trough_to_peak_ms` and `half_width_ms` (see the
+[cell-type scatter view](#cell-type-scatter-view)). They are computed the first time an axis shows
+them. A cluster without a value on the x or y axis is not drawn, and the status bar says how many
+clusters are left out. With **Toggle log scale**, an axis shows `log10` of the values when they are
+all positive, as its label says; otherwise it shows `log(1 + value - smallest value)`.
+
 ![screenshot_2020-01-22-13-44-40](https://user-images.githubusercontent.com/1942359/73083549-aeca5400-3ecb-11ea-93de-0351731a727d.png)
 
 #### Keyboard shortcuts
@@ -196,6 +206,132 @@ Snippets
 - set_size                                 :css
 - set_x_axis                               :csx
 - set_y_axis                               :csy
+
+
+```
+
+### Unit map view
+
+Add this view with **Quality > Unit map (clusters on the probe)**, **View > Add view >
+UnitMapView**, or `:unit_map`. It is available in the Template GUI. It shows every cluster at its
+estimated position on the probe, over the recording sites (faint gray discs), so that you can see
+at a glance where the units are, how large they are, and how they were classified.
+
+* **Position.** The position of a cluster is the center of mass of its channels, weighted by the
+  peak-to-peak amplitude of its waveform on each channel: `sum(a_i * p_i) / sum(a_i)`. The waveform
+  is the one of the cluster's templates, averaged over the cluster's spikes (the same estimate as
+  for the similarity metrics, so it follows merges and splits), on the channels of these
+  templates. Channels below 10% of the cluster's largest amplitude are left out, so that channels at
+  the noise level do not pull the position to the middle. The estimate lies between the recording
+  sites: it cannot place a unit beyond the edge of the probe, and a unit seen on one site only is
+  drawn at that site. It is an estimate of where the unit is recorded, not a localization of the
+  cell. A cluster without a template has no position: it is not drawn, and the status bar counts
+  these clusters.
+* **Size.** The marker size follows the cluster amplitude (`amp`). **Change size** in the view menu,
+  or `:ums`, uses another column of the cluster view; `alt+wheel` scales all markers.
+* **Color.** The color follows the cluster group, with the colors of the rows of the cluster view:
+  green for good, light gray for MUA, dark gray for noise, white for unsorted.
+  **Change color scheme** in the view menu, or `shift+wheel`, colors by firing rate, depth,
+  amplitude or number of spikes instead.
+* **Selection.** The selected clusters are circled in their selection colors, the colors they have
+  in the other views. Click a marker to select its cluster, `shift+click` to add it to the
+  selection, and draw a lasso with `ctrl+click` to select the clusters in it.
+* **Hover.** The status bar describes the cluster under the mouse cursor: id, group, amplitude,
+  number of spikes, and position in µm. Its row is outlined in the cluster and similarity views, and
+  its waveform is shown in a popup (**Toggle waveform on hover**).
+
+The view shows the clusters that pass the filter of the cluster view, and is updated after a merge,
+a split, an undo, and a change of group.
+
+The **Layout** submenu of the view menu (or `:uml compact`, `:uml stretch`, `:uml true`) chooses
+how the probe is laid out. The choice is remembered.
+
+* **Compact** (default): the empty gaps between groups of sites, such as the space between shanks
+  or the distance to an isolated site, are shortened, so that the sites of every shank stay readable
+  on a probe whose shanks are hundreds of µm apart. Distances within a group of sites are kept. The
+  axis ticks are still labelled with true positions in µm, so the labels are not evenly spaced
+  across a shortened gap. The layout only uses the channel positions, not the channel groups
+  (`channel_shanks`).
+* **Stretch**: x and y are each scaled to fill the view.
+* **True proportions**: x and y have the same scale.
+
+Clusters with exactly the same position, such as several units seen on one isolated site, would
+hide each other. They are spread on a small circle around their position, always in the same
+arrangement; the status bar says how many. The position shown when hovering is the true one.
+**Toggle spread coincident units** turns this off, and **Toggle show sites** hides the recording
+sites.
+
+```text
+Keyboard shortcuts for UnitMapView
+
+-----------
+
+Keyboard shortcuts
+- add_to_lasso                             control+left click
+- change_marker_size                       alt+wheel
+- clear_lasso                              control+right click
+- select_cluster                           click
+- select_more                              shift+click
+- switch_color_scheme                      shift+wheel
+
+Snippets
+- set_layout                               :uml
+- set_size                                 :ums
+
+
+```
+
+### Cell-type scatter view
+
+Open this view with **Quality > Cell-type scatter (trough-to-peak vs firing rate)**, **View > Add
+view > CellTypeScatterView**, or `:cell_type_scatter`. It is available in the Template GUI. It is a
+[cluster scatter view](#cluster-scatter-view) that opens on the plot commonly used to tell putative
+cell types apart:
+
+* x axis: trough-to-peak duration of the waveform, in ms;
+* y axis: firing rate, in spikes per second, on a log10 scale;
+* marker size: cluster amplitude; color: cluster group.
+
+The waveform shape is measured on the cluster's template, on its channel of largest peak-to-peak
+amplitude, with the same code as the features of the unit classifier (no trained model and no
+optional dependency is needed). The template is the average of the cluster's templates over its
+spikes, so no raw data is read. The waveform is resampled at 0.025 ms and flipped if needed so that
+its largest deflection is a trough. `trough_to_peak_ms` is the time from the trough to the largest
+value after it, and `half_width_ms` is the width of the trough at half its depth. Trough-to-peak
+durations are therefore multiples of 0.025 ms, and clusters line up in columns. A cluster whose
+template is missing or flat has no value and is not drawn; the status bar counts these clusters.
+
+**phy does not label clusters as cell types.** Where narrow and broad waveforms separate depends on
+the brain area, the species and the preparation, and the high-pass filter of the sorter changes
+the durations. As a visual aid only, **Set guide line** in the view menu (or `:ctg 0.4`) draws a
+vertical line at a trough-to-peak duration of your choice, in ms; `:ctg 0` removes it. There is no
+line by default.
+
+Everything else works as in the cluster scatter view: click, shift+click and lasso to select
+clusters, hover to see a cluster's values and waveform, and the **Change x_axis**, **Change
+y_axis**, **Change size** and **Change color scheme** submenus to plot other values, such as
+`half_width_ms`. **Reset to cell type preset** in the view menu, or the Quality menu item, brings
+the plot above back. The view follows the filter of the cluster view, merges, splits and changes of
+group.
+
+```text
+Keyboard shortcuts for CellTypeScatterView
+
+-------------------
+
+Keyboard shortcuts
+- add_to_lasso                             control+left click
+- change_marker_size                       alt+wheel
+- clear_lasso                              control+right click
+- select_cluster                           click
+- select_more                              shift+click
+- switch_color_scheme                      shift+wheel
+
+Snippets
+- set_guide_line                           :ctg
+- set_size                                 :cts
+- set_x_axis                               :ctx
+- set_y_axis                               :cty
 
 
 ```

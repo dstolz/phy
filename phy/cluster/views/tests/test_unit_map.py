@@ -19,9 +19,7 @@ from . import _point_to_window, _stop_and_close
 
 def _sites():
     """Two shanks 200 um apart, each with two columns of 4 sites, and one far site."""
-    sites = [
-        (200.0 * shank + 20.0 * (i % 2), 25.0 * i) for shank in range(2) for i in range(8)
-    ]
+    sites = [(200.0 * shank + 20.0 * (i % 2), 25.0 * i) for shank in range(2) for i in range(8)]
     sites.append((0.0, 900.0))
     return np.array(sites)
 

@@ -31,6 +31,12 @@ SCATTER_FIELD_LABELS = {
     **WAVEFORM_SHAPE_METRICS,
 }
 
+# Colors of the cluster groups in the overviews, those of the rows of the cluster view:
+# noise, MUA, good, and unsorted or any other group.
+_GROUP_ORDER = ('noise', 'mua', 'good')
+_GROUP_COLORS = {'noise': '#777777', 'mua': '#afafaf', 'good': '#86d16d'}
+_OTHER_GROUP_COLOR = '#ffffff'
+
 # Cluster view columns offered as color schemes in the overviews, {column: logarithmic}.
 _COLOR_COLUMNS = {'amp': False, 'n_spikes': True}
 
@@ -153,6 +159,21 @@ class UnitOverviewMixin:
             unconnect(on_highlight_clusters)
             unconnect(on_close_view)
 
+    def _group_colormap(self):
+        """Return the colors of noise, MUA, good and other clusters, as in the cluster view."""
+        table = getattr(self.supervisor.cluster_view, '_group_colors', None) or {}
+        colors = []
+        for group in _GROUP_ORDER:
+            color = table.get(group, None)
+            name = color.name() if hasattr(color, 'name') else _GROUP_COLORS[group]
+            colors.append(name)
+        colors.append(_OTHER_GROUP_COLOR)
+        return np.array([[int(name[i : i + 2], 16) / 255.0 for i in (1, 3, 5)] for name in colors])
+
+    def _group_color_index(self, cluster_id):
+        group = self.supervisor.cluster_meta.get('group', cluster_id)
+        return _GROUP_ORDER.index(group) if group in _GROUP_ORDER else len(_GROUP_ORDER)
+
     def _shown_cluster_ids(self, added=()):
         """Return the clusters that the cluster view shows, with its filter, sorted by id."""
         cluster_ids = [int(c) for c in self.supervisor.clustering.cluster_ids]
@@ -196,7 +217,15 @@ class UnitOverviewMixin:
 
         @connect(sender=view)
         def on_view_attached(view_, gui):
-            # The GUI has just added its color schemes to the view.
+            # The GUI has just added its color schemes to the view. The groups get the colors
+            # that they have in the cluster view.
+            view.add_color_scheme(
+                fun=self._group_color_index,
+                name='cluster_group',
+                cluster_ids=supervisor.clustering.cluster_ids,
+                colormap=self._group_colormap(),
+                categorical=True,
+            )
             for name, logarithmic in _COLOR_COLUMNS.items():
                 metric = supervisor.cluster_metrics.get(name, None)
                 if metric is not None and name not in view.color_schemes.keys():

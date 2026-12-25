@@ -544,7 +544,7 @@ class ClusterScatterView(
         """Describe a cluster for the status bar: its id, group, amplitude and number of
         spikes when the GUI has them, and its values on the axes."""
         data = dict(self.cluster_info(cluster_id))
-        parts = [str(data.get('group', None) or 'unsorted')] if 'group' in data else []
+        parts = [str(data.get('group') or 'unsorted')] if 'group' in data else []
         shown = {'amp': 'amp', 'n_spikes': 'spikes'}
         for dim in self._binding_dims:
             field = getattr(self, dim)
@@ -554,7 +554,7 @@ class ClusterScatterView(
             if field in self.extra_metrics:
                 value = self.extra_metrics[field](cluster_id)
             else:
-                value = data.get(field, None)
+                value = data.get(field)
             value = _format_value(value)
             if value is not None:
                 parts.append(f'{label} {value}')

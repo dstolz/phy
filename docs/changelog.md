@@ -24,6 +24,17 @@ behavior they verify rather than listed separately.
   in the database without making the save wait; `phy db-roots` says where the database's storage
   roots are on this computer; `phy db-send` sends the saves that could not be sent yet. Nothing
   changes for a dataset opened any other way. See the [lab database guide](database.md).
+- **Unit map and cell-type scatter** (Template GUI): two overviews of the whole dataset, in the
+  new **Quality** menu and in **View > Add view**. The
+  [Unit Map View](visualization.md#unit-map-view) draws every cluster at its estimated position on
+  the probe (the amplitude-weighted center of mass of its template), sized by amplitude, colored by
+  group, with the selected clusters circled, and a compact layout that keeps shanks far apart
+  readable. The [Cell Type Scatter View](visualization.md#cell-type-scatter-view) plots the
+  trough-to-peak duration of every cluster against its firing rate, with an optional guide line;
+  it labels no cluster. The Cluster Scatter View can also plot `trough_to_peak_ms` and
+  `half_width_ms`, labels its axes with units, describes the hovered cluster in its status bar and
+  outlines it in the cluster tables, leaves out clusters without a value instead of drawing them at
+  0, and shows all clusters again when the cluster view filter is cleared.
 - **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,

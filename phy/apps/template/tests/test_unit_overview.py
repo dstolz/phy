@@ -119,6 +119,9 @@ class UnitOverviewTests(MinimalControllerTests, unittest.TestCase):
             assert s.cluster_meta.get('group', clicked) == 'good'
             good = view.marker_colors[list(view.all_cluster_ids).index(clicked)].copy()
             assert not np.allclose(good, before)
+            # The colors of the groups are those of the rows of the cluster view.
+            table_color = self.cluster_view._group_colors['good']
+            np.testing.assert_allclose(good[:3], table_color.getRgbF()[:3], atol=1e-6)
             self.undo()
             np.testing.assert_allclose(
                 view.marker_colors[list(view.all_cluster_ids).index(clicked)], before
@@ -198,9 +201,7 @@ class UnitOverviewTests(MinimalControllerTests, unittest.TestCase):
             'Cell-type scatter (trough-to-peak vs firing rate)'
         )
         assert 'No cluster is labelled' in action.statusTip() or action.toolTip()
-        labels = {
-            name: dict(self.supervisor.get_labels(name)) for name in self.supervisor.fields
-        }
+        labels = {name: dict(self.supervisor.get_labels(name)) for name in self.supervisor.fields}
         groups = {c: self.supervisor.cluster_meta.get('group', c) for c in self.cluster_ids}
         action.trigger()
         self.qtbot.wait(10)

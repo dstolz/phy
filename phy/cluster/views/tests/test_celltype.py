@@ -96,9 +96,7 @@ def test_cell_type_scatter_view_preset(qtbot, gui):
         valid = np.array([True, True, True, False, True])
         np.testing.assert_array_equal(v.marker_valid, valid)
         np.testing.assert_allclose(v.marker_positions[valid, 0], [0.25, 0.3, 0.6, 0.75])
-        np.testing.assert_allclose(
-            v.marker_positions[valid, 1], np.log10([40.0, 0.1, 5.0, 1.0])
-        )
+        np.testing.assert_allclose(v.marker_positions[valid, 1], np.log10([40.0, 0.1, 5.0, 1.0]))
         assert v.axis_label('x_axis') == 'trough-to-peak (ms)'
         assert v.axis_label('y_axis') == 'log10 firing rate (spk/s)'
         assert 'x: trough-to-peak (ms). y: log10 firing rate (spk/s).' in v.status
@@ -128,9 +126,7 @@ def test_cell_type_scatter_view_preset(qtbot, gui):
         assert v.y_axis_log_scale
         assert v.actions.get('Toggle log scale for y_axis').isChecked()
         assert v.color_scheme == 'cluster_group'
-        np.testing.assert_allclose(
-            v.marker_positions[valid, 1], np.log10([40.0, 0.1, 5.0, 1.0])
-        )
+        np.testing.assert_allclose(v.marker_positions[valid, 1], np.log10([40.0, 0.1, 5.0, 1.0]))
     finally:
         _stop_and_close(qtbot, v)
 
