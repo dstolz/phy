@@ -32,7 +32,9 @@ The preview changes nothing and is not an undo step. While it is shown:
 The overlay over the cluster tables also shows what the merge would do in numbers, before → after:
 one column for the merged cluster, then one per selected cluster. The status bar indicator repeats
 the contamination (`ContamPct 2.1, 4.0 → 9.3%`), its tooltip holds the whole table for when the
-tables are hidden or narrow, and one line with the same numbers goes to the log.
+tables are hidden or narrow, and one line with the same numbers goes to the log. The summary is
+computed in the background: the preview is shown at once, with **Computing the merge summary…**
+until the numbers are ready, and `P` and `G` work meanwhile.
 
 | Row | Meaning |
 |---|---|
@@ -395,8 +397,15 @@ While a search is on, the spikes it found are drawn in orange in every view, as 
 preview, and the window shows the numbers behind them. Every parameter is a slider: drag it, or
 scroll the mouse wheel over it, and the orange spikes and the numbers follow. The values are
 remembered between sessions. The search follows the selection and the changes of the clusters.
-Close the window, or press **Leave the preview**, to leave; starting a lasso, split boxes or the
-outlier preview leaves it too. The window never takes the keyboard.
+Close the window, or press **Leave the preview**, to leave; starting a lasso, split boxes, the
+outlier preview, the merge preview or Merge mode leaves it too. The window never takes the
+keyboard.
+
+The searches run in the background: on a long recording you can go on working, or drag a slider
+again, before one is done. While a search runs, the window says so, no spike is orange and
+**Move … to noise** is disabled, so that it only ever moves the spikes that are shown. A search
+that is out of date, because a slider, the selection or the clusters changed, is stopped and its
+result is never shown.
 
 **Move … to noise** moves the orange spikes to one new `noise` cluster as one undo step. The
 clusters that lose spikes get a new id, as with a split, keep their group and labels, and stay

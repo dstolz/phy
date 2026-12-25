@@ -18,6 +18,7 @@ from PyQt5.QtWidgets import QTabWidget
 
 from phy.gui.actions import Actions
 from phy.gui.qt import (
+    LatestTask,
     QAbstractItemView,
     QCheckBox,
     QComboBox,
@@ -40,10 +41,9 @@ from ._coincident_spikes import (
     FLANK,
     chance_synchrony,
     find_double_counted,
-    group_events,
+    find_synchrony,
     neighbour_clusters,
     probe_parts,
-    synchronous_spikes,
 )
 
 logger = logging.getLogger(__name__)
@@ -286,6 +286,7 @@ class SpikeCleanupPanel(QWidget):
         tab = QWidget(self)
         layout = QVBoxLayout(tab)
         self.duplicate_help = self._label(layout)
+        self.set_duplicate_help(None)
         scope = QHBoxLayout()
         layout.addLayout(scope)
         scope.addWidget(QLabel('Compare', self))
@@ -450,11 +451,17 @@ class SpikeCleanupPanel(QWidget):
         self.selected_only.blockSignals(blocked)
 
     def set_duplicate_help(self, rule):
-        """Explain the search and state which spike of a pair moves."""
+        """Explain the search and state which spike of a pair moves, by the rule of the search
+        (see `cluster_ranking`), or None before the first one."""
         if rule == 'amplitude':
             loser = (
                 'the spike of the cluster with the <b>smaller amplitude</b> (the Amplitude '
                 'column of the Cluster View)'
+            )
+        elif rule is None:
+            loser = (
+                'the spike of the cluster with the <b>smaller amplitude</b>, or with <b>fewer '
+                'spikes</b> if an amplitude is not known,'
             )
         else:
             loser = (
@@ -481,6 +488,29 @@ class SpikeCleanupPanel(QWidget):
                     table.setItem(i, j, item)
         finally:
             self._filling = False
+        table.setEnabled(True)
+
+    def set_searching(self, text, keep_rows=False):
+        """Show that a search is running: there is nothing to move, and the numbers of the last
+        search are removed, or disabled if `keep_rows`."""
+        if self.mode() == SYNCHRONY:
+            summary, table = self.synchrony_summary, self.synchrony_table
+            self.event_label.setText('')
+            self.previous_event.setEnabled(False)
+            self.next_event.setEnabled(False)
+        else:
+            summary, table = self.duplicate_summary, self.duplicate_table
+        summary.setText(text)
+        if not keep_rows:
+            self._fill(table, [])
+        table.setEnabled(False)
+        self.apply.setText('Searching…')
+        self.apply.setEnabled(False)
+
+    def set_failed(self, text):
+        """Show that a search failed: there is nothing to move."""
+        self.set_searching(text)
+        self.set_apply(0, 0)
 
     def set_duplicates(self, summary, pairs, distances, window_ms):
         """Show the pairs of clusters compared: a list of `PairCoincidences`."""
@@ -583,6 +613,10 @@ class SpikeCleanup:
     `SplitSelectionMixin`). The search follows the selection, the changes of the clusters
     and the sliders of the panel.
 
+    The searches run on another thread, on a copy of the clusters. A new search replaces the
+    one that is running. While a search runs there is no result: no spike is orange, and
+    `move_to_noise` moves nothing, so that it only ever moves the spikes that are shown.
+
     Nothing changes in the curation until `move_to_noise`, which moves the spikes found to
     one new noise cluster through the `move_spikes_to_noise` action of the Supervisor, as one
     undo step. Of two coincident spikes, one always stays.
@@ -601,11 +635,17 @@ class SpikeCleanup:
     cluster_amplitude : function
         `cluster_amplitude(cluster_id)` returns the amplitude of a cluster, or None. Without
         it, the cluster with fewer spikes loses its duplicates.
+    enable_threading : bool
+        Whether the searches run on another thread. If not, `update()` returns once the search
+        is done.
 
     """
 
     # Milliseconds between a change of a slider and the search.
     update_delay = 150
+    # Milliseconds after which a search that is still running is shown as such, in the panel
+    # and in the views: the results of a fast search replace the previous ones at once.
+    searching_delay = 150
     menu = '&Quality'
 
     def __init__(
@@ -615,6 +655,7 @@ class SpikeCleanup:
         channel_positions=None,
         best_channel=None,
         cluster_amplitude=None,
+        enable_threading=True,
     ):
         self.supervisor = supervisor
         self.spike_times = spike_times
@@ -643,9 +684,20 @@ class SpikeCleanup:
         self._synchrony = None
         self._ids = _NO_SPIKES
         self._event = -1
+        # The search or the count of the chance level that is running.
+        self._task = LatestTask(enable_threading=enable_threading)
+        # Whether the results are those of a search to come: it is running, or about to start.
+        self._is_searching = False
+        # Whether the search to come only changes the pairs whose duplicates are taken.
+        self._keep_rows = False
+        # The step to the event to show when the search is done, or 0.
+        self._event_step = 0
         self._timer = QTimer()
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self.update)
+        self._searching_timer = QTimer()
+        self._searching_timer.setSingleShot(True)
+        self._searching_timer.timeout.connect(self._show_searching)
         self._chance_timer = QTimer()
         self._chance_timer.setSingleShot(True)
         self._chance_timer.timeout.connect(self._chance_step)
@@ -656,8 +708,14 @@ class SpikeCleanup:
         return self._gui
 
     @property
+    def is_searching(self):
+        """Whether a search is running or about to start: there is no result to move."""
+        return self._is_searching
+
+    @property
     def spike_ids(self):
-        """The spikes that `move_to_noise` would move, sorted."""
+        """The spikes that `move_to_noise` would move, sorted: there are none while a search
+        runs."""
         if self.mode == SYNCHRONY and self.selected_only and len(self._ids):
             selected = np.asarray(self.supervisor.selected, dtype=np.int64)
             clusters = self.supervisor.clustering.spike_clusters[self._ids]
@@ -667,12 +725,13 @@ class SpikeCleanup:
     @property
     def duplicates(self):
         """What the last search of double-counted spikes found (see `find_double_counted`),
-        or None."""
+        or None, also while a search runs."""
         return self._duplicates
 
     @property
     def synchrony(self):
-        """What the last search of synchronous artifacts found, or None."""
+        """What the last search of synchronous artifacts found (see `find_synchrony`), or None,
+        also while a search runs."""
         return self._synchrony
 
     # GUI
@@ -744,8 +803,7 @@ class SpikeCleanup:
             unconnect(on_close)
             gui.state['spike_cleanup'] = dict(self.parameters, selected_only=self.selected_only)
             self.exit()
-            self._timer.stop()
-            self._chance_timer.stop()
+            self._stop()
             if self.panel is not None:
                 self.panel.deleteLater()
                 self.panel = None
@@ -816,6 +874,9 @@ class SpikeCleanup:
             'Nothing has changed.'
         )
         self.update()
+        if self._is_searching:
+            # The panel may hold the numbers of an earlier search.
+            self._show()
         return True
 
     def exit(self, message=''):
@@ -824,17 +885,40 @@ class SpikeCleanup:
             return False
         self.is_active = False
         self.mode = None
-        self._timer.stop()
-        self._chance_timer.stop()
+        self._event_step = 0
+        self._stop()
         self._disconnect()
-        self._duplicates = None
-        self._synchrony = None
-        self._ids = _NO_SPIKES
+        self._clear()
         if self.gui is not None:
             emit('split_preview_changed', self, contains=None)
         self._set_ui(False)
         self._set_status(message)
         return True
+
+    def _stop(self):
+        """Stop the search and the count of the chance level: they give no result."""
+        self._timer.stop()
+        self._chance_timer.stop()
+        self._searching_timer.stop()
+        self._task.cancel()
+        self._is_searching = False
+        self._keep_rows = False
+
+    def _clear(self):
+        """Forget what the last search found."""
+        self._duplicates = None
+        self._synchrony = None
+        self._ids = _NO_SPIKES
+        self._event = -1
+
+    def _search_later(self, delay):
+        """Search again after a delay in ms. The spikes shown cannot be moved any more."""
+        self._stop()
+        self._event_step = 0
+        self._is_searching = True
+        if self.panel is not None:
+            self.panel.apply.setEnabled(False)
+        self._timer.start(delay)
 
     def set_parameter(self, name, value, delay=False):
         """Change a window, a distance or the number of parts, and search again: at once, or
@@ -847,7 +931,7 @@ class SpikeCleanup:
         if not self.is_active:
             return
         if delay:
-            self._timer.start(self.update_delay)
+            self._search_later(self.update_delay)
         else:
             self.update()
 
@@ -855,7 +939,7 @@ class SpikeCleanup:
         """Take or leave the duplicates of a pair of clusters."""
         self._choices[frozenset((int(cluster_a), int(cluster_b)))] = bool(included)
         if self.is_active:
-            self.update()
+            self.update(keep_rows=self._keep_rows or self._duplicates is not None)
 
     def set_selected_only(self, checked):
         """Whether `move_to_noise` moves the synchronous spikes of the selected clusters
@@ -865,27 +949,79 @@ class SpikeCleanup:
             self.panel.set_selected_only(self.selected_only)
         self._show()
 
-    def update(self):
-        """Search again, and show the spikes found."""
-        self._timer.stop()
-        if not self.is_active:
-            return
+    def _leave_for_merge(self):
+        """Leave the preview in Merge mode and in the merge preview, which show clusters that
+        do not exist. Return whether it did."""
         supervisor = self.supervisor
         if supervisor.selection.state.is_merge_mode or supervisor.merge_preview.is_active:
-            self.exit('Spike cleanup left.')
+            return self.exit('Spike cleanup left.')
+        return False
+
+    def update(self, keep_rows=False):
+        """Search again, and show the spikes found when the search is done.
+
+        With `keep_rows`, the pairs of clusters stay listed during the search.
+
+        """
+        self._stop()
+        event_step, self._event_step = self._event_step, 0
+        if not self.is_active or self._leave_for_merge():
             return
-        self._chance_timer.stop()
+        self._clear()
+        self._is_searching = True
+        self._keep_rows = keep_rows
+        self._event_step = event_step
+        if self.panel is not None:
+            self.panel.apply.setEnabled(False)
+        # What a search needs is gathered here: it does not read the clusters, which may
+        # change while it runs.
         if self.mode == SYNCHRONY:
-            self._duplicates = None
-            self._find_synchrony()
+            search, on_found = self._synchrony_search()
         else:
-            self._synchrony = None
-            self._find_duplicates()
+            search, on_found = self._duplicate_search()
+
+        def on_result(found):
+            on_found(found)
+            self._search_done()
+
+        self._task.submit(search, on_result, self._search_failed)
+        if self._is_searching:
+            self._searching_timer.start(self.searching_delay)
+
+    def _search_done(self):
+        """Show what the search found."""
+        self._stop()
+        event_step, self._event_step = self._event_step, 0
         self._show()
+        self._emit_preview()
+        if self._synchrony is not None:
+            if len(self._synchrony.chance) < N_SHUFFLES:
+                self._chance_timer.start(0)
+            if event_step:
+                self.go_to_event(event_step)
+
+    def _search_failed(self, error):
+        self._stop()
+        self._clear()
+        self._event_step = 0
+        message = f'The search of {_TITLES[self.mode]} failed: {error}'
+        logger.warning(message)
+        self._set_status(message)
+        if self.panel is not None:
+            self.panel.set_failed(message)
+        self._emit_preview()
+
+    def _show_searching(self):
+        """Show that a search is running: no spike is drawn in orange any more."""
+        if not self._is_searching:
+            return
+        self._show()
+        self._emit_preview()
+
+    def _emit_preview(self):
+        """Tell the views to draw the spikes found among those they display."""
         if self.gui is not None:
             emit('split_preview_changed', self, contains=self.contains)
-        if self._synchrony is not None and len(self._synchrony.chance) < N_SHUFFLES:
-            self._chance_timer.start(0)
 
     def contains(self, spike_ids):
         """Return a boolean array telling which of these spikes were found. The views call it
@@ -919,7 +1055,8 @@ class SpikeCleanup:
         def on_select(sender, cluster_ids, **kwargs):
             if self.mode == SYNCHRONY:
                 # The search covers all clusters: only what is shown follows the selection.
-                self._show()
+                if not self._leave_for_merge() and not self._is_searching:
+                    self._show()
             else:
                 self.update()
 
@@ -927,7 +1064,7 @@ class SpikeCleanup:
         def on_cluster(sender, up):
             # The clusters of the pairs have new ids. An action emits several of these events.
             self._choices = {}
-            self._timer.start(0)
+            self._search_later(0)
 
         @connect(event='split_selection_activated')
         def on_split_selection_activated(sender):
@@ -980,7 +1117,9 @@ class SpikeCleanup:
     def _is_noise(self, cluster_id):
         return self.supervisor.cluster_meta.get('group', cluster_id) == 'noise'
 
-    def _find_duplicates(self):
+    def _duplicate_search(self):
+        """Return the search of double-counted spikes, a function `check => found` that reads
+        no cluster, and the function that keeps what it finds."""
         supervisor = self.supervisor
         spikes_per_cluster = supervisor.clustering.spikes_per_cluster
         selected = [
@@ -1019,28 +1158,39 @@ class SpikeCleanup:
             pairs = [(c, c) for c in selected] + list(combinations(selected, 2))
         clusters = list(dict.fromkeys(c for pair in pairs for c in pair))
         amplitudes = {c: self._amplitude(c) for c in clusters}
+        # The arrays of spike ids are replaced when the clusters change, never modified.
+        spikes_per_cluster = {c: spikes_per_cluster[c] for c in clusters}
+        spike_times = self.spike_times
+        window = self.parameters['duplicate_window'] * 1e-3
+        choices = dict(self._choices)
 
         def included(pair):
             key = frozenset((pair.cluster_a, pair.cluster_b))
-            return self._choices.get(key, pair.exceeds_chance)
+            return choices.get(key, pair.exceeds_chance)
 
-        found = find_double_counted(
-            self.spike_times,
-            spikes_per_cluster,
-            pairs,
-            self.parameters['duplicate_window'] * 1e-3,
-            amplitudes=amplitudes,
-            included=included,
-        )
-        found.notes = notes
-        found.reference = selected[0] if selected and self.mode == NEIGHBOURS else None
-        found.distances = {
-            (pair.cluster_a, pair.cluster_b): self._distance(pair.cluster_a, pair.cluster_b)
-            for pair in found.pairs
-            if not pair.is_within
-        }
-        self._duplicates = found
-        self._ids = found.spike_ids
+        def search(check):
+            return find_double_counted(
+                spike_times,
+                spikes_per_cluster,
+                pairs,
+                window,
+                amplitudes=amplitudes,
+                included=included,
+                check=check,
+            )
+
+        def on_found(found):
+            found.notes = notes
+            found.reference = selected[0] if selected and self.mode == NEIGHBOURS else None
+            found.distances = {
+                (pair.cluster_a, pair.cluster_b): self._distance(pair.cluster_a, pair.cluster_b)
+                for pair in found.pairs
+                if not pair.is_within
+            }
+            self._duplicates = found
+            self._ids = found.spike_ids
+
+        return search, on_found
 
     def _duplicate_summary(self):
         found = self._duplicates
@@ -1072,82 +1222,72 @@ class SpikeCleanup:
     # Synchronous artifacts
     # -------------------------------------------------------------------------
 
-    def _find_synchrony(self):
-        supervisor = self.supervisor
-        clustering = supervisor.clustering
-        spike_clusters = np.asarray(clustering.spike_clusters)
-        times = np.asarray(self.spike_times, dtype=np.float64)
-        window = self.parameters['synchrony_window'] * 1e-3
-        min_parts = int(self.parameters['min_parts'])
-        min_spikes = int(self.parameters['min_spikes'])
+    def _synchrony_search(self):
+        """Return the search of synchronous artifacts, a function `check => found` that reads no
+        cluster, and the function that keeps what it finds."""
+        clustering = self.supervisor.clustering
         channel_parts = probe_parts(self.channel_positions, self.parameters['min_separation'])
         n_parts = int(channel_parts.max()) + 1 if len(channel_parts) else 0
-
-        cluster_ids = np.asarray(clustering.cluster_ids, dtype=np.int64)
-        size = int(max(cluster_ids.max() if len(cluster_ids) else 0, spike_clusters.max())) + 1
-        part_of_cluster = np.full(size, -1, dtype=np.int64)
-        is_noise = np.zeros(size, dtype=bool)
-        for cluster_id in map(int, cluster_ids):
+        cluster_ids = [int(c) for c in clustering.cluster_ids]
+        cluster_parts = {}
+        for cluster_id in cluster_ids:
             channel = self._channel(cluster_id)
             if channel is not None and 0 <= channel < len(channel_parts):
-                part_of_cluster[cluster_id] = channel_parts[channel]
-            is_noise[cluster_id] = self._is_noise(cluster_id)
-        spike_parts = part_of_cluster[spike_clusters]
-        # The spikes already in noise take part in the events, and are not flagged again.
-        counted = ~is_noise[spike_clusters]
-
-        flagged = synchronous_spikes(times, spike_parts, window, min_parts, min_spikes)
-        # The events are those of all the flagged spikes: one with noise spikes in the middle
-        # is still one event.
-        ids = np.flatnonzero(flagged).astype(np.int64)
-        events = group_events(times[ids], window)
-        ids, events = ids[counted[ids]], events[counted[ids]]
-        events = np.unique(events, return_inverse=True)[1] if len(events) else events
-        clusters, counts = np.unique(spike_clusters[ids], return_counts=True)
-        order = np.lexsort((clusters, -counts))
-        self._synchrony = Bunch(
-            spike_ids=ids,
-            events=events,
-            n_events=int(events[-1]) + 1 if len(events) else 0,
-            clusters=clusters[order],
-            counts=counts[order],
-            n_parts=n_parts,
-            part_sizes=np.bincount(channel_parts, minlength=n_parts),
-            n_spikes=len(times),
-            # What chance gives: `(n_events, n_spikes)` for every shifted spike train.
-            chance=[],
-            _input=(times, spike_parts, window, min_parts, min_spikes, counted),
+                cluster_parts[cluster_id] = int(channel_parts[channel])
+        noise_clusters = [c for c in cluster_ids if self._is_noise(c)]
+        # The clusters of the spikes are modified in place by the actions.
+        spike_clusters = np.array(clustering.spike_clusters)
+        args = (
+            self.parameters['synchrony_window'] * 1e-3,
+            int(self.parameters['min_parts']),
+            int(self.parameters['min_spikes']),
         )
-        self._ids = ids
-        self._event = -1
+        spike_times = self.spike_times
+
+        def search(check):
+            return find_synchrony(
+                spike_times,
+                spike_clusters,
+                cluster_parts,
+                *args,
+                noise_clusters=noise_clusters,
+                check=check,
+            )
+
+        def on_found(found):
+            found.n_parts = n_parts
+            found.part_sizes = np.bincount(channel_parts, minlength=n_parts)
+            # What chance gives: `(n_events, n_spikes)` for every shifted spike train.
+            found.chance = []
+            found.args = args
+            self._synchrony = found
+            self._ids = found.spike_ids
+
+        return search, on_found
 
     def _chance_step(self):
         """Count the events of one more shifted spike train, and go on."""
         found = self._synchrony
         if not self.is_active or found is None or len(found.chance) >= N_SHUFFLES:
             return
-        times, spike_parts, window, min_parts, min_spikes, counted = found._input
-        found.chance.append(
-            chance_synchrony(
-                times,
-                spike_parts,
-                window,
-                min_parts,
-                min_spikes,
-                counted=counted,
-                seed=len(found.chance),
-            )
-        )
-        self._show()
-        if len(found.chance) < N_SHUFFLES:
-            self._chance_timer.start(0)
+        spike_times, spike_parts, counted = self.spike_times, found.spike_parts, found.counted
+        args, seed = found.args, len(found.chance)
 
-    def finish(self):
-        """Compute the chance level of the synchronous events at once."""
-        self._chance_timer.stop()
-        while self._synchrony is not None and len(self._synchrony.chance) < N_SHUFFLES:
-            self._chance_step()
-        self._chance_timer.stop()
+        def count(check):
+            return chance_synchrony(
+                spike_times, spike_parts, *args, counted=counted, seed=seed, check=check
+            )
+
+        def on_result(counts):
+            found.chance.append(counts)
+            self._show()
+            if len(found.chance) < N_SHUFFLES:
+                self._chance_timer.start(0)
+
+        def on_error(error):
+            logger.warning('The chance level of the synchronous events failed: %s', error)
+
+        self._task.submit(count, on_result, on_error)
 
     def expected_synchrony(self):
         """The number of synchronous events and of flagged spikes expected by chance, the mean
@@ -1207,11 +1347,17 @@ class SpikeCleanup:
     def go_to_event(self, step=1):
         """Show the next (`step=1`) or previous (`step=-1`) synchronous event in the Trace
         View, and select its clusters."""
-        found = self._synchrony
-        if not self.is_active or found is None:
+        is_on = self.is_active and self.mode == SYNCHRONY
+        if not is_on or (self._synchrony is None and not self._is_searching):
             if not self.enter(SYNCHRONY):
                 return
-            found = self._synchrony
+        if self._is_searching:
+            # The event is shown when the search is done.
+            self._event_step = step
+            return
+        found = self._synchrony
+        if found is None:
+            return
         if not found.n_events:
             self._set_status('There is no synchronous event to show.')
             return
@@ -1240,9 +1386,12 @@ class SpikeCleanup:
             logger.warning(message)
             self._set_status(message)
             return 0
-        # The search is up to date with the sliders.
-        if self._timer.isActive():
-            self.update()
+        # Only the spikes shown are moved.
+        if self._is_searching:
+            message = 'The search is still running: no spike was moved.'
+            logger.warning(message)
+            self._set_status(message)
+            return 0
         spike_ids = np.array(self.spike_ids, dtype=np.int64)
         if not len(spike_ids):
             self._set_status('The spike cleanup shows no spike to move.')
@@ -1277,6 +1426,9 @@ class SpikeCleanup:
         panel = self.panel
         if panel is None or not self.is_active:
             return
+        if self._is_searching:
+            panel.set_searching(self._searching_text(), keep_rows=self._keep_rows)
+            return
         spike_ids = self.spike_ids
         clusters = self.supervisor.clustering.spike_clusters[spike_ids]
         panel.set_apply(len(spike_ids), len(np.unique(clusters)))
@@ -1308,6 +1460,11 @@ class SpikeCleanup:
             panel.set_synchrony(
                 self._synchrony_summary(), rows, event_text=event, has_events=bool(found.n_events)
             )
+
+    def _searching_text(self):
+        if self.mode == SYNCHRONY:
+            return f'Searching the {_count(len(self.spike_times), "spike")} of the recording…'
+        return 'Comparing the spikes of the clusters…'
 
     def _create_panel(self):
         gui = self.gui
@@ -1385,6 +1542,7 @@ def attach_spike_cleanup(controller, gui):
         channel_positions=getattr(model, 'channel_positions', None),
         best_channel=getattr(controller, 'get_best_channel', None),
         cluster_amplitude=getattr(controller, 'get_cluster_amplitude', None),
+        enable_threading=getattr(controller, '_enable_threading', True),
     )
     cleanup.attach(gui)
     controller.spike_cleanup = cleanup

@@ -10,7 +10,7 @@ from types import MappingProxyType
 
 from phylib.utils import connect, emit, unconnect
 
-from phy.gui.qt import QKeySequence, QLabel
+from phy.gui.qt import LatestTask, QKeySequence, QLabel
 
 from ._merge_summary import (
     format_contamination,
@@ -47,9 +47,14 @@ class MergePreview:
 
     The overlay of the cluster tables also shows the merge summary: the numbers of the
     clusters and of the merged cluster (see `phy/cluster/_merge_summary.py`), with the values
-    that cross a threshold in red. `summary_function(cluster_ids, to=to)` computes it, before
+    that cross a threshold in red. `summary_function(cluster_ids, to=to)` gives it, before
     the clusters are hidden: the controller sets it to a `MergeSummarizer`. Without it, the
     summary holds the numbers of spikes. `summary` is the summary of the preview shown.
+
+    `summary_function` may return a function without arguments instead of the summary. That
+    function computes the summary on another thread, while the preview is shown, and the
+    overlay shows it when it is ready; it must not read the clusters. Leaving the preview or
+    merging does not wait for it.
 
     """
 
@@ -65,6 +70,21 @@ class MergePreview:
         # `cluster_ids, to=None => summary`, and the summary of the preview shown.
         self.summary_function = None
         self.summary = None
+        self._summary_task = LatestTask()
+
+    @property
+    def enable_threading(self):
+        """Whether the summary may be computed on another thread."""
+        return self._summary_task.enable_threading
+
+    @enable_threading.setter
+    def enable_threading(self, value):
+        self._summary_task.enable_threading = bool(value)
+
+    @property
+    def is_summarizing(self):
+        """Whether the summary of the preview shown is being computed."""
+        return self._summary_task.is_busy
 
     @property
     def is_active(self):
@@ -80,6 +100,7 @@ class MergePreview:
             self.color_indices = None
             self.supervisor.clustering.end_merge_preview()
             self._indicator = None
+            self._summary_task.cancel()
             self.summary = None
 
     # Actions
@@ -106,16 +127,22 @@ class MergePreview:
         if len(cluster_ids) < 2:
             self._set_status('Select at least two clusters to preview their merge.')
             return False
-        # The summary reads the clusters, which the preview hides.
+        # The summary reads the clusters, which the preview hides. A function computes it later.
         summary = self._summarize(cluster_ids, supervisor.clustering.new_cluster_id())
         to = supervisor.clustering.preview_merge(cluster_ids)
-        self.summary = summary
+        self.summary = None if callable(summary) else summary
         # The merged cluster takes the first color, as the selected cluster after a merge.
         self.color_indices = MappingProxyType({to: 0})
         logger.info('Merge preview of clusters %s as cluster %d.', cluster_ids, to)
         if self.summary is not None:
             logger.info('%s', format_summary_line(self.summary))
         try:
+            if callable(summary):
+                self._summary_task.submit(
+                    lambda check: summary(),
+                    lambda out: self._on_summary(out, cluster_ids, to),
+                    lambda error: self._on_summary(None, cluster_ids, to, error=error),
+                )
             self._set_ui(cluster_ids, to)
             emit('select', supervisor, [to])
         except Exception:
@@ -130,6 +157,7 @@ class MergePreview:
 
         """
         self.color_indices = None
+        self._summary_task.cancel()
         self.summary = None
         if not self.supervisor.clustering.end_merge_preview():
             return False
@@ -155,6 +183,15 @@ class MergePreview:
         except Exception as e:  # The summary must never prevent the preview.
             logger.warning('The merge summary could not be computed: %s.', e)
             return None
+
+    def _on_summary(self, summary, cluster_ids, to, error=None):
+        """Show the summary that was computed while the preview was shown."""
+        self.summary = summary
+        if error is not None:
+            logger.warning('The merge summary could not be computed: %s.', error)
+        if summary is not None:
+            logger.info('%s', format_summary_line(summary))
+        self._set_text(cluster_ids, to)
 
     def _shortcut(self, name, default):
         """The keys of an action, as the user sees them."""
@@ -183,13 +220,8 @@ class MergePreview:
         gui = getattr(supervisor, 'gui', None)
         if gui is None:
             return
-        tables = [
-            getattr(supervisor, name, None)
-            for name in ('cluster_view', 'similarity_view', 'merge_view')
-        ]
-        tables = [table for table in tables if hasattr(table, '_set_interaction_overlay')]
         if cluster_ids is None:
-            for table in tables:
+            for table in self._tables():
                 table._set_interaction_overlay(None)
             # Merge mode owns the Cluster View overlay and the action states: restore them.
             supervisor._set_merge_mode_ui(supervisor.selection.state.is_merge_mode)
@@ -201,27 +233,6 @@ class MergePreview:
             self._set_status('')
             return
 
-        key = self._shortcut('preview_merge', 'P')
-        merge_key = self._shortcut('merge', 'G')
-        clusters = ' + '.join(map(str, cluster_ids))
-        overlay = (
-            f'MERGE PREVIEW\nClusters {clusters} shown as cluster {to}.\n\n'
-            f'Press {key} to leave the preview, {merge_key} to merge.'
-        )
-        summary = self.summary
-        contamination = ''
-        if summary is not None:
-            # Rich text: the summary is a table under the same three lines, smaller and without
-            # empty lines, to leave the height of the overlay to the table.
-            lines = '<br>'.join(escape(line) for line in overlay.split(chr(10)) if line)
-            overlay = (
-                f'<div align="center" style="font-size: 14px;">{lines}'
-                f'{format_summary_html(summary)}</div>'
-            )
-            contamination = format_contamination(summary)
-            contamination = f' {contamination}.' if contamination else ''
-        for table in tables:
-            table._set_interaction_overlay(overlay)
         for actions in (supervisor.actions, supervisor.select_actions):
             for name in actions._actions_dict if actions is not None else ():
                 if name not in self.allowed_actions:
@@ -234,14 +245,51 @@ class MergePreview:
             self._indicator = QLabel(gui)
             self._indicator.setStyleSheet(_INDICATOR_STYLESHEET)
             gui.statusBar().addPermanentWidget(self._indicator)
-        self._indicator.setText(
-            f'MERGE PREVIEW: clusters {clusters} as {to}.{contamination} Press {key} to leave.'
-        )
-        # The whole summary, for when the cluster tables are hidden or too small.
-        self._indicator.setToolTip(
-            '' if summary is None else f'<pre>{escape(format_summary_text(summary))}</pre>'
-        )
+        self._set_text(cluster_ids, to)
         self._indicator.show()
+
+    def _tables(self):
+        """The cluster tables, which the preview covers."""
+        tables = [
+            getattr(self.supervisor, name, None)
+            for name in ('cluster_view', 'similarity_view', 'merge_view')
+        ]
+        return [table for table in tables if hasattr(table, '_set_interaction_overlay')]
+
+    def _set_text(self, cluster_ids, to):
+        """Show the clusters of the preview and its summary, if it is known, on the overlay of
+        the tables and in the status bar."""
+        key = self._shortcut('preview_merge', 'P')
+        merge_key = self._shortcut('merge', 'G')
+        clusters = ' + '.join(map(str, cluster_ids))
+        overlay = (
+            f'MERGE PREVIEW\nClusters {clusters} shown as cluster {to}.\n\n'
+            f'Press {key} to leave the preview, {merge_key} to merge.'
+        )
+        summary = self.summary
+        contamination = tooltip = details = ''
+        if summary is not None:
+            details = format_summary_html(summary)
+            contamination = format_contamination(summary)
+            contamination = f' {contamination}.' if contamination else ''
+            # The whole summary, for when the cluster tables are hidden or too small.
+            tooltip = f'<pre>{escape(format_summary_text(summary))}</pre>'
+        elif self.is_summarizing:
+            tooltip = 'Computing the merge summary…'
+            details = f'<br><i>{tooltip}</i>'
+            contamination = ' Computing the summary…'
+        if details:
+            # Rich text: the summary is a table under the same three lines, smaller and without
+            # empty lines, to leave the height of the overlay to the table.
+            lines = '<br>'.join(escape(line) for line in overlay.split(chr(10)) if line)
+            overlay = f'<div align="center" style="font-size: 14px;">{lines}{details}</div>'
+        for table in self._tables():
+            table._set_interaction_overlay(overlay)
+        if self._indicator is not None:
+            self._indicator.setText(
+                f'MERGE PREVIEW: clusters {clusters} as {to}.{contamination} Press {key} to leave.'
+            )
+            self._indicator.setToolTip(tooltip)
         self._set_status(
             f'Merge preview: nothing has changed. Press {key} to leave it, '
             f'{merge_key} to merge clusters {clusters}.'

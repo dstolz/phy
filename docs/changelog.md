@@ -40,6 +40,7 @@ behavior they verify rather than listed separately.
   mean, SD and bimodality, and for each cluster against the first one the `ccg` ratio with its
   verdict, the amplitude separation, and the waveform `shape` and `size`. Values that cross a
   documented threshold are red; the status bar indicator shows the contamination before and after.
+  The numbers are computed in the background, so that the preview does not wait for them.
   See [Previewing a merge](clustering.md#previewing-a-merge).
 - **Spike cleanup** (new **Quality** menu): **Find double-counted spikes** compares the selected
   clusters, or a cluster and its neighbours on the probe, and shows the spikes detected twice
@@ -49,7 +50,8 @@ behavior they verify rather than listed separately.
   come from the channel positions, with the number of events expected by chance. The spikes found
   are drawn in orange in every view while the sliders move, synchronous events can be stepped
   through in the Trace View, and nothing changes until **Move … to noise**, one undo step that
-  never takes both spikes of a coincident pair. See
+  never takes both spikes of a coincident pair. The searches run in the background, and nothing
+  can be moved until the spikes of the current search are shown. See
   [Removing double-counted spikes and synchronous artifacts](clustering.md#removing-double-counted-spikes-and-synchronous-artifacts).
 - **Separability View** (**Quality > Separability of the selected clusters**): with two or more clusters
   selected, the histograms of their spikes on the Fisher linear discriminant of their PC features,

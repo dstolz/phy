@@ -6,6 +6,7 @@
 
 import subprocess
 import sys
+import threading
 from textwrap import dedent
 
 from pytest import mark, raises
@@ -14,6 +15,7 @@ from .. import qt
 from ..qt import (
     AsyncCaller,
     Debouncer,
+    LatestTask,
     QApplication,
     QMessageBox,
     Qt,
@@ -149,6 +151,101 @@ def test_worker(qtbot):
     pool.start(w)
     _wait(10)
     assert _l == [0]
+
+
+def test_latest_task(qtbot):
+    task = LatestTask()
+    main = threading.current_thread()
+    gate = threading.Event()
+    ran, stopped, results = [], [], []
+
+    def slow(check):
+        ran.append('slow')
+        assert threading.current_thread() is not main
+        gate.wait(10)
+        try:
+            check()
+        except Exception:
+            stopped.append('slow')
+            raise
+        return 'slow'
+
+    def fast(name):
+        def f(check):
+            ran.append(name)
+            check()
+            return name
+
+        return f
+
+    def on_result(result):
+        assert threading.current_thread() is main
+        assert not task.is_busy
+        results.append(result)
+
+    try:
+        assert not task.is_busy
+        task.submit(slow, on_result)
+        assert task.is_busy
+        qtbot.waitUntil(lambda: ran == ['slow'])
+        # One function runs at a time, and only the last one that waits.
+        task.submit(fast('a'), on_result)
+        task.submit(fast('b'), on_result)
+        _wait(50)
+        assert ran == ['slow'] and not results
+    finally:
+        gate.set()
+    qtbot.waitUntil(lambda: results == ['b'])
+    # The replaced function stopped at its check, and the other one never started.
+    assert stopped == ['slow'] and ran == ['slow', 'b']
+    assert not task.is_busy
+
+    # A task may submit the next one when its result is known.
+    task.submit(fast('c'), lambda r: (results.append(r), task.submit(fast('d'), on_result)))
+    qtbot.waitUntil(lambda: results == ['b', 'c', 'd'])
+
+
+def test_latest_task_cancel_and_error(qtbot):
+    task = LatestTask()
+    gate = threading.Event()
+    results, errors = [], []
+
+    def fail(check):
+        raise ValueError('wrong')
+
+    try:
+        started = threading.Event()
+        task.submit(lambda check: (started.set(), gate.wait(10)), results.append, errors.append)
+        qtbot.waitUntil(started.is_set)
+        task.cancel()
+        assert not task.is_busy
+    finally:
+        gate.set()
+    qtbot.waitUntil(lambda: task._worker is None)
+    _wait(20)
+    assert not results and not errors
+
+    task.submit(fail, results.append, errors.append)
+    qtbot.waitUntil(lambda: len(errors) == 1)
+    assert str(errors[0]) == 'wrong' and not results and not task.is_busy
+    # The next function runs as usual.
+    task.submit(lambda check: 1, results.append, errors.append)
+    qtbot.waitUntil(lambda: results == [1])
+
+
+def test_latest_task_without_threading():
+    task = LatestTask(enable_threading=False)
+    main = threading.current_thread()
+    results, errors = [], []
+    task.submit(lambda check: threading.current_thread() is main, results.append)
+    assert results == [True] and not task.is_busy
+
+    def fail(check):
+        check()
+        raise ValueError('wrong')
+
+    task.submit(fail, results.append, errors.append)
+    assert len(errors) == 1 and results == [True] and not task.is_busy
 
 
 def test_debouncer_1(qtbot, monkeypatch):

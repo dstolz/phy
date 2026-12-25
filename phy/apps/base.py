@@ -2873,6 +2873,7 @@ class BaseController:
         self.supervisor = supervisor
         # The numbers that the merge preview shows.
         supervisor.merge_preview.summary_function = MergeSummarizer(self)
+        supervisor.merge_preview.enable_threading = self._enable_threading
 
     def _load_unit_classifier(self):
         """Return the unit classifier session of this dataset, or None if the classifier is
