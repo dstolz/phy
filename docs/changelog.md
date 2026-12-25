@@ -68,6 +68,13 @@ behavior they verify rather than listed separately.
   **Quality** menu shows or hides them, sets the alpha of the flag, and opens a window that
   explains the numbers behind the columns of the selected cluster. See
   [Refractory period and bimodality columns](quality_metrics.md).
+- **Unit matching between sessions**: for chronic recordings, `phy match-units` and
+  **Quality > Match units with another session…** in the Template GUI propose which units of
+  two sorted sessions of the same probe are the same neuron, from templates compared on the
+  channels both sessions have, positions after removing a rigid probe shift, amplitudes and
+  autocorrelograms. The result is a separate match table with a runner-up score for each match
+  and a control within each session; no cluster id or group is changed. See
+  [matching units between sessions](unit_matching.md).
 - **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,

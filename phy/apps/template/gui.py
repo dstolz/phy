@@ -20,6 +20,7 @@ from phy.gui import create_app, run_app
 
 from .._config import _config_execution_kwargs
 from .._quality import QUALITY_COLUMNS, QualityMetricsSession
+from .._unit_match_gui import UnitMatchMixin
 from .._unit_overview import UnitOverviewMixin
 from ..base import BaseController, FeatureMixin, TemplateMixin, TraceMixin, WaveformMixin
 
@@ -41,7 +42,13 @@ class TemplateFeatureView(ScatterView):
 
 
 class TemplateController(
-    UnitOverviewMixin, WaveformMixin, FeatureMixin, TemplateMixin, TraceMixin, BaseController
+    UnitMatchMixin,
+    UnitOverviewMixin,
+    WaveformMixin,
+    FeatureMixin,
+    TemplateMixin,
+    TraceMixin,
+    BaseController,
 ):
     """Controller for the Template GUI.
 
