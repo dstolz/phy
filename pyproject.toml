@@ -96,6 +96,7 @@ dev = [
     "coveralls>=3.0",
     "memory_profiler>=0.60",
     "pytest-xdist>=3.6",
+    "line-profiler>=4.0",
 ]
 
 [project.scripts]
