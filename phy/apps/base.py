@@ -87,6 +87,7 @@ from ._cluster_data import (
 )
 from ._cluster_data import sample_spikes_evenly as _sample_spikes_evenly
 from ._kilosort_features import kilosort_feature_channels
+from ._merge_summary import MergeSummarizer
 from ._proposition_io import load_proposition_documents, write_review_document
 from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
@@ -2745,6 +2746,8 @@ class BaseController:
             )
 
         self.supervisor = supervisor
+        # The numbers that the merge preview shows.
+        supervisor.merge_preview.summary_function = MergeSummarizer(self)
 
     def _load_unit_classifier(self):
         """Return the unit classifier session of this dataset, or None if the classifier is
