@@ -32,6 +32,10 @@
   plugin documentation changes. It regenerates checked-in documentation and
   verifies that generated output is current. Standalone `AGENTS.md` and `design/`
   edits do not require it unless they also affect published documentation.
+- `python tools/ci.py --sections changed` runs the CI sections that the changed
+  files call for, and `--sections lint docs` (names from `--list`) runs only
+  those. The commands of a section, and the rules from changed files to
+  sections, are in `tools/ci.py`: change them there, not in the workflow.
 - Run `uv build` when changing packaging, dependencies, entry points, or package
   data.
 
