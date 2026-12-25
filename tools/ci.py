@@ -113,11 +113,25 @@ def parse_sections(values, base):
 
 LINT_PATHS = ('phy', 'scripts/diagnose_graphics.py', 'scripts/tests')
 EXTRAS = ('--extra', 'recluster', '--extra', 'classifier', '--extra', 'labdb')
-DOWNLOAD = (
-    'from phylib.io.datasets import download_test_file\n'
-    'from phylib.io.tests.conftest import _FILES\n'
-    'for name in _FILES: download_test_file(name)\n'
-)
+# The test dataset, from GitHub, which refuses a request now and then: try again for about a minute.
+# `force` replaces the file that an interrupted download leaves, which is otherwise taken as it is.
+DOWNLOAD = """
+import time
+from phylib.io.datasets import download_test_file
+from phylib.io.tests.conftest import _FILES
+from requests import RequestException
+
+for name in _FILES:
+    for delay in (5, 10, 20, 40, None):
+        try:
+            download_test_file(name, force=delay != 5)
+            break
+        except RequestException as e:
+            if delay is None:
+                raise
+            print(f'{e}: trying again in {delay} s', flush=True)
+            time.sleep(delay)
+"""
 PHYLIB = 'git+https://github.com/cortex-lab/phylib.git'
 
 # Tests that need an unreleased phylib: what to install over the locked environment, a check that
