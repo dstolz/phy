@@ -175,6 +175,16 @@ following the probe geometry. The popup is on by default; **Toggle waveform on
 hover** in the view menu turns it off, and the choice is remembered across
 sessions.
 
+The status bar describes the cluster under the mouse cursor (id, group, amplitude, number of
+spikes, and its values on the axes), and its row is outlined in the cluster and similarity views.
+
+In the Template GUI, the axes and the marker size can also show two waveform-shape values that are
+not columns of the cluster view: `trough_to_peak_ms` and `half_width_ms` (see the
+[cell-type scatter view](#cell-type-scatter-view)). They are computed the first time an axis shows
+them. A cluster without a value on the x or y axis is not drawn, and the status bar says how many
+clusters are left out. With **Toggle log scale**, an axis shows `log10` of the values when they are
+all positive, as its label says; otherwise it shows `log(1 + value - smallest value)`.
+
 ![screenshot_2020-01-22-13-44-40](https://user-images.githubusercontent.com/1942359/73083549-aeca5400-3ecb-11ea-93de-0351731a727d.png)
 
 #### Keyboard shortcuts
@@ -196,6 +206,132 @@ Snippets
 - set_size                                 :css
 - set_x_axis                               :csx
 - set_y_axis                               :csy
+
+
+```
+
+### Unit map view
+
+Add this view with **Quality > Unit map (clusters on the probe)**, **View > Add view >
+UnitMapView**, or `:unit_map`. It is available in the Template GUI. It shows every cluster at its
+estimated position on the probe, over the recording sites (faint gray discs), so that you can see
+at a glance where the units are, how large they are, and how they were classified.
+
+* **Position.** The position of a cluster is the center of mass of its channels, weighted by the
+  peak-to-peak amplitude of its waveform on each channel: `sum(a_i * p_i) / sum(a_i)`. The waveform
+  is the one of the cluster's templates, averaged over the cluster's spikes (the same estimate as
+  for the similarity metrics, so it follows merges and splits), on the channels of these
+  templates. Channels below 10% of the cluster's largest amplitude are left out, so that channels at
+  the noise level do not pull the position to the middle. The estimate lies between the recording
+  sites: it cannot place a unit beyond the edge of the probe, and a unit seen on one site only is
+  drawn at that site. It is an estimate of where the unit is recorded, not a localization of the
+  cell. A cluster without a template has no position: it is not drawn, and the status bar counts
+  these clusters.
+* **Size.** The marker size follows the cluster amplitude (`amp`). **Change size** in the view menu,
+  or `:ums`, uses another column of the cluster view; `alt+wheel` scales all markers.
+* **Color.** The color follows the cluster group, with the colors of the rows of the cluster view:
+  green for good, light gray for MUA, dark gray for noise, white for unsorted.
+  **Change color scheme** in the view menu, or `shift+wheel`, colors by firing rate, depth,
+  amplitude or number of spikes instead.
+* **Selection.** The selected clusters are circled in their selection colors, the colors they have
+  in the other views. Click a marker to select its cluster, `shift+click` to add it to the
+  selection, and draw a lasso with `ctrl+click` to select the clusters in it.
+* **Hover.** The status bar describes the cluster under the mouse cursor: id, group, amplitude,
+  number of spikes, and position in µm. Its row is outlined in the cluster and similarity views, and
+  its waveform is shown in a popup (**Toggle waveform on hover**).
+
+The view shows the clusters that pass the filter of the cluster view, and is updated after a merge,
+a split, an undo, and a change of group.
+
+The **Layout** submenu of the view menu (or `:uml compact`, `:uml stretch`, `:uml true`) chooses
+how the probe is laid out. The choice is remembered.
+
+* **Compact** (default): the empty gaps between groups of sites, such as the space between shanks
+  or the distance to an isolated site, are shortened, so that the sites of every shank stay readable
+  on a probe whose shanks are hundreds of µm apart. Distances within a group of sites are kept. The
+  axis ticks are still labelled with true positions in µm, so the labels are not evenly spaced
+  across a shortened gap. The layout only uses the channel positions, not the channel groups
+  (`channel_shanks`).
+* **Stretch**: x and y are each scaled to fill the view.
+* **True proportions**: x and y have the same scale.
+
+Clusters with exactly the same position, such as several units seen on one isolated site, would
+hide each other. They are spread on a small circle around their position, always in the same
+arrangement; the status bar says how many. The position shown when hovering is the true one.
+**Toggle spread coincident units** turns this off, and **Toggle show sites** hides the recording
+sites.
+
+```text
+Keyboard shortcuts for UnitMapView
+
+-----------
+
+Keyboard shortcuts
+- add_to_lasso                             control+left click
+- change_marker_size                       alt+wheel
+- clear_lasso                              control+right click
+- select_cluster                           click
+- select_more                              shift+click
+- switch_color_scheme                      shift+wheel
+
+Snippets
+- set_layout                               :uml
+- set_size                                 :ums
+
+
+```
+
+### Cell-type scatter view
+
+Open this view with **Quality > Cell-type scatter (trough-to-peak vs firing rate)**, **View > Add
+view > CellTypeScatterView**, or `:cell_type_scatter`. It is available in the Template GUI. It is a
+[cluster scatter view](#cluster-scatter-view) that opens on the plot commonly used to tell putative
+cell types apart:
+
+* x axis: trough-to-peak duration of the waveform, in ms;
+* y axis: firing rate, in spikes per second, on a log10 scale;
+* marker size: cluster amplitude; color: cluster group.
+
+The waveform shape is measured on the cluster's template, on its channel of largest peak-to-peak
+amplitude, with the same code as the features of the unit classifier (no trained model and no
+optional dependency is needed). The template is the average of the cluster's templates over its
+spikes, so no raw data is read. The waveform is resampled at 0.025 ms and flipped if needed so that
+its largest deflection is a trough. `trough_to_peak_ms` is the time from the trough to the largest
+value after it, and `half_width_ms` is the width of the trough at half its depth. Trough-to-peak
+durations are therefore multiples of 0.025 ms, and clusters line up in columns. A cluster whose
+template is missing or flat has no value and is not drawn; the status bar counts these clusters.
+
+**phy does not label clusters as cell types.** Where narrow and broad waveforms separate depends on
+the brain area, the species and the preparation, and the high-pass filter of the sorter changes
+the durations. As a visual aid only, **Set guide line** in the view menu (or `:ctg 0.4`) draws a
+vertical line at a trough-to-peak duration of your choice, in ms; `:ctg 0` removes it. There is no
+line by default.
+
+Everything else works as in the cluster scatter view: click, shift+click and lasso to select
+clusters, hover to see a cluster's values and waveform, and the **Change x_axis**, **Change
+y_axis**, **Change size** and **Change color scheme** submenus to plot other values, such as
+`half_width_ms`. **Reset to cell type preset** in the view menu, or the Quality menu item, brings
+the plot above back. The view follows the filter of the cluster view, merges, splits and changes of
+group.
+
+```text
+Keyboard shortcuts for CellTypeScatterView
+
+-------------------
+
+Keyboard shortcuts
+- add_to_lasso                             control+left click
+- change_marker_size                       alt+wheel
+- clear_lasso                              control+right click
+- select_cluster                           click
+- select_more                              shift+click
+- switch_color_scheme                      shift+wheel
+
+Snippets
+- set_guide_line                           :ctg
+- set_size                                 :cts
+- set_x_axis                               :ctx
+- set_y_axis                               :cty
 
 
 ```
@@ -942,6 +1078,110 @@ Snippets
 
 ```
 
+
+### Separability view
+
+This view answers two questions from the sorter's PC features: *can these two clusters be told
+apart?* and *how well is this cluster isolated from its neighbours?* Open it with
+**Quality > Separability of the selected clusters** (`:separability`) or **View > Add view > Add
+SeparabilityView**; the layout remembers it.
+
+All its numbers are **estimates from a sample of spikes** (1,000 per cluster by default, evenly
+spaced in the cluster and always the same ones), and they are **relative, not absolute**: the
+sorter saves the principal components of every spike on a few channels only, computed its own
+way, so the values depend on the sorter, on the channels and on the neighbours. Use them to
+compare clusters within one recording, not against thresholds from the literature. The status
+bar repeats this next to the numbers.
+
+#### Two or more clusters: are they separable?
+
+Each subplot compares the first selected cluster with one of the others (at most four). The
+spikes of both clusters are projected on their **Fisher linear discriminant**, the axis of
+feature space that separates the two clusters best given their pooled covariance, and the two
+histograms are drawn over each other in the colors of the clusters. The x axis is in pooled
+standard deviations, with 0 (white line) halfway between the two means.
+
+* **Two humps** are two separable clusters; **one lump** is a candidate for merging. Check the
+  correlograms before merging: two neurons can have the same features.
+* **d′** is the distance between the two means on that axis, divided by the root mean square of
+  the two standard deviations. For two Gaussian clusters, d′ = 2 misclassifies about 16% of the
+  spikes, d′ = 4 about 2%.
+* **% misclassified** is the percentage of spikes on the wrong side of the midpoint, averaged
+  over the two clusters so that it does not depend on their sizes. 50% is chance.
+* Both are measured on spikes that were not used to find the axis: the axis is found on every
+  other sampled spike and applied to the rest, and conversely. Without this, a discriminant in
+  many dimensions would separate even two random halves of one cluster.
+* The clusters are compared on the channels where at least half of the sampled spikes of both
+  have features, at most 4 by default, and only spikes with features on all of them are used.
+  The second line of text gives the numbers of spikes and the channels. Clusters without such
+  a channel, or with fewer than 10 such spikes, get a message instead of a number.
+
+#### One cluster: how well is it isolated?
+
+With one cluster selected, the view compares its sampled spikes with a sample of the spikes of
+the **neighbouring clusters**: the clusters that have one of the compared channels among their
+best channels, each giving the same fraction of its spikes (10 times as many spikes as for the
+cluster, at most). Noise and multi-unit clusters count as neighbours; spikes that the sorter
+did not detect cannot. The histograms are those of the squared Mahalanobis distance to the
+center of the cluster, on a log10 axis, of its own spikes (in the cluster's color) and of the
+other spikes (gray). The text gives:
+
+* **Isolation distance**: the squared Mahalanobis distance of the *n*-th closest other spike,
+  *n* being the number of spikes of the cluster (white line). Larger is better. It is `n/a`
+  when the neighbours have fewer spikes than the cluster.
+* **L-ratio**: the sum over the other spikes of the probability that a spike of the cluster
+  lies that far from its center (the χ² survival function, with as many degrees of freedom as
+  features), divided by the number of spikes of the cluster. Smaller is better.
+* **NN hit rate**: the fraction of the 4 nearest neighbours of the cluster's spikes, in feature
+  space, that belong to the cluster. Closer to 100% is better. It depends on how many own
+  spikes there are for every other spike, so the larger of the two samples is thinned until
+  both are the same fraction of their spikes; the text gives the numbers compared. Thinning
+  lowers the rate somewhat, more so for a small cluster among many other spikes.
+
+Isolation distance and L-ratio follow Schmitzer-Torbert, Jackson, Henze, Harris and Redish
+(2005), [Quantitative measures of cluster quality for use in extracellular recordings](https://doi.org/10.1016/j.neuroscience.2004.09.066),
+*Neuroscience* 131(1):1–11; with samples, the isolation distance is the corresponding quantile
+of the sampled distances and the L-ratio sum is scaled to all other spikes. The nearest-neighbour
+hit rate is the one of the Allen Institute and [SpikeInterface quality metrics](https://spikeinterface.readthedocs.io/en/latest/modules/qualitymetrics.html),
+after Chung et al. (2017), [A fully automated approach to spike sorting](https://doi.org/10.1016/j.neuron.2017.08.030),
+*Neuron* 95(6):1381–1394.
+
+#### Previews, hovering and settings
+
+* **Split previews**: with one cluster selected, a lasso in the Feature or Amplitude View, the
+  split boxes of the Waveform View, or the amplitude threshold of the Amplitude View
+  (**Alt**+right-drag) turns the view into a comparison of the spikes the split would split
+  off (orange) with the spikes the cluster would keep: d′ tells whether the split separates two
+  groups or cuts one lump in two. With several clusters selected, the view keeps comparing the
+  clusters.
+* **Merge preview** (`P`): the view shows the isolation of the cluster the merge would create.
+* **Hovering** a histogram names its cluster and the heights of both histograms at that
+  position in the status bar, and outlines the cluster's row in the cluster and similarity
+  views.
+* The view menu has **Set number of sampled spikes per cluster** (`:sepn 2000`),
+  **Set number of histogram bins** (`:sepb 80`), **Set number of channels compared**
+  (`:sepc 6`), **Normalize histograms** and **View settings** for all of them. With
+  **Normalize histograms** checked (the default) every histogram has an area of 1, so that a
+  small cluster shows next to a large one; unchecked, the heights are the estimated numbers of
+  spikes of the whole cluster per bin. The settings are remembered.
+
+The view only reads the features: it never changes clusters. It needs the features that the
+sorter saved (`pc_features.npy`); it is not offered without them.
+
+#### Keyboard shortcuts
+
+```text
+Keyboard shortcuts for SeparabilityView
+
+----------------
+
+Snippets
+- Set number of channels compared          :sepc
+- Set number of histogram bins             :sepb
+- Set number of sampled spikes per cluster :sepn
+
+
+```
 
 ### Similarity matrix view
 

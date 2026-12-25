@@ -492,6 +492,25 @@ def test_table_row_height_is_fitted_once(qtbot):
     table.close()
 
 
+def test_table_column_texts(qtbot):
+    table = Table(columns=['id', 'state'], data=[{'id': i, 'state': None} for i in range(3)])
+    _wait_until_table_ready(qtbot, table)
+    view = table.table_view
+    before = view.columnWidth(1)
+    table.set_column_texts({'state': 'a rather long state', 'missing': 'x'})
+    width = view.columnWidth(1)
+    assert width > before
+    # Enough for the text when it comes.
+    table.change([{'id': 1, 'state': 'a rather long state'}])
+    assert view.columnWidth(1) == width >= view.sizeHintForColumn(1)
+
+    # The width that the user gives is kept, until the table is built again.
+    view.setColumnWidth(1, before)
+    table.set_column_texts({'state': 'a rather long state'})
+    assert view.columnWidth(1) == before
+    table.close()
+
+
 def test_table_row_plain_right_click(qtbot, table):
     clicked = []
 

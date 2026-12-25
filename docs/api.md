@@ -93,6 +93,7 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 * [phy.cluster.select_traces](#phyclusterselect_traces)
 * [phy.cluster.waveform_error_bands](#phyclusterwaveform_error_bands)
 * [phy.cluster.AmplitudeView](#phyclusteramplitudeview)
+* [phy.cluster.CellTypeScatterView](#phyclustercelltypescatterview)
 * [phy.cluster.ClusterMeta](#phyclusterclustermeta)
 * [phy.cluster.ClusterScatterView](#phyclusterclusterscatterview)
 * [phy.cluster.ClusterView](#phyclusterclusterview)
@@ -107,12 +108,14 @@ phy: interactive visualization and manual spike sorting of large-scale ephys dat
 * [phy.cluster.ProbeView](#phyclusterprobeview)
 * [phy.cluster.RasterView](#phyclusterrasterview)
 * [phy.cluster.ScatterView](#phyclusterscatterview)
+* [phy.cluster.SeparabilityView](#phyclusterseparabilityview)
 * [phy.cluster.SimilarityMatrixView](#phyclustersimilaritymatrixview)
 * [phy.cluster.SimilarityView](#phyclustersimilarityview)
 * [phy.cluster.Supervisor](#phyclustersupervisor)
 * [phy.cluster.TemplateView](#phyclustertemplateview)
 * [phy.cluster.TraceImageView](#phyclustertraceimageview)
 * [phy.cluster.TraceView](#phyclustertraceview)
+* [phy.cluster.UnitMapView](#phyclusterunitmapview)
 * [phy.cluster.UpdateInfo](#phyclusterupdateinfo)
 * [phy.cluster.WaveformSplitBox](#phyclusterwaveformsplitbox)
 * [phy.cluster.WaveformView](#phyclusterwaveformview)
@@ -2121,6 +2124,19 @@ Return the row selection produced by navigation without mutating the table.
 **`Table.set_column_order(self, names)`**
 
 Restore a visual order by name, tolerating changed plugin columns.
+
+---
+
+#### Table.set_column_texts
+
+
+**`Table.set_column_texts(self, texts)`**
+
+Give the longest text expected in some columns, as `{name: text}`.
+
+The widths of the columns are fitted once, to the first rows. This leaves enough room in
+a column whose values are computed later. It has an effect once per column and text, so
+that a column that the user made narrower stays so.
 
 ---
 
@@ -6565,6 +6581,530 @@ GUI is closed. To be overridden.
 
 ---
 
+### phy.cluster.CellTypeScatterView
+
+A Cluster Scatter View that opens on the plot used to tell putative cell types apart:
+the trough-to-peak duration of every cluster's waveform against its firing rate, on a
+logarithmic scale.
+
+The view does not label clusters. Where narrow and broad waveforms separate depends on the
+brain area and the preparation: `set_guide_line()` draws a vertical line at a
+trough-to-peak duration of your choice, as a visual aid only.
+
+The axes, marker size and color scheme can be changed as in the Cluster Scatter View, and
+`reset_to_cell_type_preset()` brings the preset back.
+
+**Constructor**
+
+Same as `ClusterScatterView`. The GUI gives `trough_to_peak_ms` and `half_width_ms` as
+`extra_metrics`.
+
+---
+
+#### CellTypeScatterView.add_color_scheme
+
+
+**`CellTypeScatterView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+
+Add a color scheme to the view. Can be used as follows:
+
+```python
+@connect
+def on_view_attached(gui, view):
+    view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
+```
+
+---
+
+#### CellTypeScatterView.attach
+
+
+**`CellTypeScatterView.attach(self, gui)`**
+
+Attach the view to the GUI.
+
+---
+
+#### CellTypeScatterView.axis_label
+
+
+**`CellTypeScatterView.axis_label(self, dim)`**
+
+Return the label of a dimension: its attribute, with its unit if known, and its
+scale if it is logarithmic.
+
+---
+
+#### CellTypeScatterView.change_bindings
+
+
+**`CellTypeScatterView.change_bindings(self, **kwargs)`**
+
+Change the bindings.
+
+---
+
+#### CellTypeScatterView.close
+
+
+**`CellTypeScatterView.close(self)`**
+
+Close the view.
+
+---
+
+#### CellTypeScatterView.cluster_color_index
+
+
+**`CellTypeScatterView.cluster_color_index(self, cluster_id, fallback)`**
+
+Return the stable selected-color slot for a cluster.
+
+---
+
+#### CellTypeScatterView.decrease_marker_size
+
+
+**`CellTypeScatterView.decrease_marker_size(self)`**
+
+Decrease the scaling parameter.
+
+---
+
+#### CellTypeScatterView.get_cluster_colors
+
+
+**`CellTypeScatterView.get_cluster_colors(self, cluster_ids, alpha=1.0)`**
+
+Return the cluster colors depending on the currently-selected color scheme.
+
+---
+
+#### CellTypeScatterView.get_cluster_data
+
+
+**`CellTypeScatterView.get_cluster_data(self, cluster_id)`**
+
+Return the data of one cluster.
+
+---
+
+#### CellTypeScatterView.get_clusters_data
+
+
+**`CellTypeScatterView.get_clusters_data(self, cluster_ids)`**
+
+Return the data of a set of clusters, as a dictionary {cluster_id: Bunch}.
+
+---
+
+#### CellTypeScatterView.hide_hover_waveform
+
+
+**`CellTypeScatterView.hide_hover_waveform(self)`**
+
+Hide the waveform popup.
+
+---
+
+#### CellTypeScatterView.hover_text
+
+
+**`CellTypeScatterView.hover_text(self, cluster_id)`**
+
+Describe a cluster for the status bar: its id, group, amplitude and number of
+spikes when the GUI has them, and its values on the axes.
+
+---
+
+#### CellTypeScatterView.increase_marker_size
+
+
+**`CellTypeScatterView.increase_marker_size(self)`**
+
+Increase the scaling parameter.
+
+---
+
+#### CellTypeScatterView.next_color_scheme
+
+
+**`CellTypeScatterView.next_color_scheme(self)`**
+
+Switch to the next color scheme.
+
+---
+
+#### CellTypeScatterView.on_cluster
+
+
+**`CellTypeScatterView.on_cluster(self, sender, up)`**
+
+Callback function when a clustering action occurs. May be overridden.
+
+Note: this method is called *before* on_select() so as to give a chance to the view
+to update itself before the selection of the new clusters.
+
+This method is mostly only useful to views that show all clusters and not just the
+selected clusters (template view, raster view).
+
+---
+
+#### CellTypeScatterView.on_mouse_click
+
+
+**`CellTypeScatterView.on_mouse_click(self, e)`**
+
+Select a cluster by clicking on its template waveform.
+
+---
+
+#### CellTypeScatterView.on_mouse_move
+
+
+**`CellTypeScatterView.on_mouse_move(self, e)`**
+
+Show the waveform of the hovered cluster, if enabled, and tell the GUI about it.
+
+---
+
+#### CellTypeScatterView.on_mouse_wheel
+
+
+**`CellTypeScatterView.on_mouse_wheel(self, e)`**
+
+Change the scaling with the wheel.
+
+---
+
+#### CellTypeScatterView.on_select
+
+
+**`CellTypeScatterView.on_select(self, *args, **kwargs)`**
+
+Callback function when clusters are selected. May be overridden.
+
+---
+
+#### CellTypeScatterView.on_select_threaded
+
+
+**`CellTypeScatterView.on_select_threaded(self, sender, cluster_ids, gui=None, **kwargs)`**
+
+
+
+---
+
+#### CellTypeScatterView.plot
+
+
+**`CellTypeScatterView.plot(self, **kwargs)`**
+
+Make the scatter plot, with the guide line.
+
+---
+
+#### CellTypeScatterView.prepare_color
+
+
+**`CellTypeScatterView.prepare_color(self)`**
+
+Compute the marker colors.
+
+---
+
+#### CellTypeScatterView.prepare_data
+
+
+**`CellTypeScatterView.prepare_data(self)`**
+
+Prepare the marker position, size, and color from the cluster information.
+
+---
+
+#### CellTypeScatterView.prepare_position
+
+
+**`CellTypeScatterView.prepare_position(self)`**
+
+Compute the marker positions.
+
+---
+
+#### CellTypeScatterView.prepare_size
+
+
+**`CellTypeScatterView.prepare_size(self)`**
+
+Compute the marker sizes.
+
+---
+
+#### CellTypeScatterView.preview_clusters
+
+
+**`CellTypeScatterView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
+#### CellTypeScatterView.previous_color_scheme
+
+
+**`CellTypeScatterView.previous_color_scheme(self)`**
+
+Switch to the previous color scheme.
+
+---
+
+#### CellTypeScatterView.reset_marker_size
+
+
+**`CellTypeScatterView.reset_marker_size(self)`**
+
+Reset the scaling to the default value.
+
+---
+
+#### CellTypeScatterView.reset_to_cell_type_preset
+
+
+**`CellTypeScatterView.reset_to_cell_type_preset(self)`**
+
+Show trough-to-peak duration (ms) against firing rate (log scale) again, colored by
+cluster group.
+
+---
+
+#### CellTypeScatterView.screenshot
+
+
+**`CellTypeScatterView.screenshot(self, dir=None)`**
+
+Save a PNG screenshot of the view into a given directory. By default, the screenshots
+are saved in `~/.phy/screenshots/`.
+
+---
+
+#### CellTypeScatterView.set_cluster_ids
+
+
+**`CellTypeScatterView.set_cluster_ids(self, all_cluster_ids)`**
+
+Update the cluster data by specifying the list of all cluster ids.
+
+---
+
+#### CellTypeScatterView.set_fields
+
+
+**`CellTypeScatterView.set_fields(self)`**
+
+
+
+---
+
+#### CellTypeScatterView.set_guide_line
+
+
+**`CellTypeScatterView.set_guide_line(self, trough_to_peak_ms)`**
+
+Draw a vertical guide line at a trough-to-peak duration in ms (0 removes the line).
+It is a visual aid: no cluster is labelled.
+
+---
+
+#### CellTypeScatterView.set_highlighted_clusters
+
+
+**`CellTypeScatterView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
+#### CellTypeScatterView.set_size
+
+
+**`CellTypeScatterView.set_size(self, field)`**
+
+Set the dimension for the marker size.
+
+---
+
+#### CellTypeScatterView.set_spike_clusters
+
+
+**`CellTypeScatterView.set_spike_clusters(self, spike_clusters)`**
+
+
+
+---
+
+#### CellTypeScatterView.set_state
+
+
+**`CellTypeScatterView.set_state(self, state)`**
+
+Set the view state.
+
+The passed object is the persisted `self.state` bunch.
+
+May be overridden.
+
+---
+
+#### CellTypeScatterView.set_x_axis
+
+
+**`CellTypeScatterView.set_x_axis(self, field)`**
+
+Set the dimension for the x axis.
+
+---
+
+#### CellTypeScatterView.set_y_axis
+
+
+**`CellTypeScatterView.set_y_axis(self, field)`**
+
+Set the dimension for the y axis.
+
+---
+
+#### CellTypeScatterView.show
+
+
+**`CellTypeScatterView.show(self)`**
+
+Show the underlying canvas.
+
+---
+
+#### CellTypeScatterView.toggle_auto_update
+
+
+**`CellTypeScatterView.toggle_auto_update(self, checked)`**
+
+When on, the view is automatically updated when the cluster selection changes.
+
+---
+
+#### CellTypeScatterView.toggle_log_scale
+
+
+**`CellTypeScatterView.toggle_log_scale(self, dim, checked)`**
+
+Toggle logarithmic scaling for one of the dimensions.
+
+---
+
+#### CellTypeScatterView.toggle_waveform_on_hover
+
+
+**`CellTypeScatterView.toggle_waveform_on_hover(self, checked)`**
+
+Show the waveform of the data point under the mouse cursor in a popup.
+
+---
+
+#### CellTypeScatterView.update_cluster_sort
+
+
+**`CellTypeScatterView.update_cluster_sort(self, cluster_ids)`**
+
+
+
+---
+
+#### CellTypeScatterView.update_color
+
+
+**`CellTypeScatterView.update_color(self)`**
+
+Update the cluster colors depending on the current color scheme.
+
+---
+
+#### CellTypeScatterView.update_select_color
+
+
+**`CellTypeScatterView.update_select_color(self)`**
+
+Update the cluster colors after the cluster selection changes.
+
+---
+
+#### CellTypeScatterView.update_status
+
+
+**`CellTypeScatterView.update_status(self)`**
+
+
+
+---
+
+#### CellTypeScatterView.bindings
+
+
+**`CellTypeScatterView.bindings`**
+
+
+
+---
+
+#### CellTypeScatterView.color_scheme
+
+
+**`CellTypeScatterView.color_scheme`**
+
+Current color scheme.
+
+---
+
+#### CellTypeScatterView.marker_size
+
+
+**`CellTypeScatterView.marker_size`**
+
+Size of the spike markers, in pixels.
+
+---
+
+#### CellTypeScatterView.n_hidden_clusters
+
+
+**`CellTypeScatterView.n_hidden_clusters`**
+
+Number of clusters that are not drawn because they have no position.
+
+---
+
+#### CellTypeScatterView.state
+
+
+**`CellTypeScatterView.state`**
+
+View state, a Bunch instance automatically persisted in the GUI state when the
+GUI is closed. To be overridden.
+
+---
+
+#### CellTypeScatterView.status
+
+
+**`CellTypeScatterView.status`**
+
+
+
+---
+
 ### phy.cluster.ClusterMeta
 
 Handle cluster metadata changes.
@@ -6711,6 +7251,23 @@ cluster_info: function
 bindings: dict
     Maps plot dimension to cluster attributes.
 
+* `extra_metrics : dict`
+    Maps the names of more cluster attributes to functions `cluster_id => value`. They are
+    only computed for the dimensions they are bound to, so they may be slower than the
+    columns of the cluster view.
+
+* `field_labels : dict`
+    Maps the names of cluster attributes to axis labels, such as `'depth (um)'`.
+
+The status bar describes the cluster under the mouse cursor, and the view emits
+`highlight_clusters` with the keyword argument `cluster_ids`, a list with this cluster or
+an empty list, for the GUI to outline it in the cluster tables.
+
+A cluster without a value on the x or y axis (None or NaN) is not drawn, and the status bar
+counts these clusters. With a logarithmic scale, an axis shows `log10` of the values when
+they are all positive, and `log(1 + value - smallest value)` otherwise; the axis label says
+which.
+
 ---
 
 #### ClusterScatterView.add_color_scheme
@@ -6734,6 +7291,16 @@ def on_view_attached(gui, view):
 **`ClusterScatterView.attach(self, gui)`**
 
 Attach the GUI.
+
+---
+
+#### ClusterScatterView.axis_label
+
+
+**`ClusterScatterView.axis_label(self, dim)`**
+
+Return the label of a dimension: its attribute, with its unit if known, and its
+scale if it is logarithmic.
 
 ---
 
@@ -6806,6 +7373,16 @@ Return the data of a set of clusters, as a dictionary {cluster_id: Bunch}.
 **`ClusterScatterView.hide_hover_waveform(self)`**
 
 Hide the waveform popup.
+
+---
+
+#### ClusterScatterView.hover_text
+
+
+**`ClusterScatterView.hover_text(self, cluster_id)`**
+
+Describe a cluster for the status bar: its id, group, amplitude and number of
+spikes when the GUI has them, and its values on the axes.
 
 ---
 
@@ -7146,6 +7723,15 @@ Current color scheme.
 **`ClusterScatterView.marker_size`**
 
 Size of the spike markers, in pixels.
+
+---
+
+#### ClusterScatterView.n_hidden_clusters
+
+
+**`ClusterScatterView.n_hidden_clusters`**
+
+Number of clusters that are not drawn because they have no position.
 
 ---
 
@@ -7546,6 +8132,19 @@ Return the row selection produced by navigation without mutating the table.
 **`ClusterView.set_column_order(self, names)`**
 
 Restore a visual order by name, tolerating changed plugin columns.
+
+---
+
+#### ClusterView.set_column_texts
+
+
+**`ClusterView.set_column_texts(self, texts)`**
+
+Give the longest text expected in some columns, as `{name: text}`.
+
+The widths of the columns are fitted once, to the first rows. This leaves enough room in
+a column whose values are computed later. It has an effect once per column and text, so
+that a column that the user made narrower stays so.
 
 ---
 
@@ -10840,6 +11439,348 @@ To be overridden.
 
 ---
 
+### phy.cluster.SeparabilityView
+
+This view tells whether the selected clusters are separable in feature space, and how
+well one cluster is isolated from the other spikes on its channels.
+
+The features are the principal components that the sorter saved for every spike. All
+numbers come from a sample of the spikes of each cluster, always the same one, and compare
+clusters of one recording with each other: they are relative, not absolute, measures.
+
+With two or more clusters selected, each subplot compares the first cluster with one of
+the others, on the channels where both have features: the spikes of the two clusters are
+projected on their Fisher linear discriminant, the axis that separates them best, and the
+two histograms are drawn over each other in the colors of the clusters. Two separate
+humps are two separable clusters; one lump is a candidate for merging. The text gives d′,
+the distance between the two humps in standard deviations, and the percentage of spikes on
+the wrong side of the midpoint, both measured on spikes that were not used to find the axis
+(see `phy.cluster._separability.fisher_separability()`).
+
+With one cluster selected, the view shows the histograms of the Mahalanobis distances to
+the center of the cluster of its own spikes and of the spikes of the neighbouring clusters
+that have features on its channels, and gives the isolation distance, the L-ratio and
+the nearest-neighbour hit rate of the cluster (see
+`phy.cluster._separability.cluster_isolation()`).
+
+The view previews the split selection of the other views of the GUI (see
+`SplitSelectionMixin`): with one cluster selected and a lasso, the split boxes of the
+Waveform View, or the amplitude threshold of the Amplitude View, it compares the spikes
+that the split would split off, in `split_preview_color`, with the spikes that the cluster
+would keep. During a merge preview it shows the isolation of the merged cluster.
+
+Hovering a histogram names its cluster in the status bar and emits `highlight_clusters`
+with the keyword argument `cluster_ids`.
+
+**Constructor**
+
+
+* `features : function`
+    Maps `(cluster_ids, n_spikes)` to a `Bunch(channel_ids, channel_labels, clusters)`,
+    where `clusters` is a list with, for every cluster, a `Bunch(cluster_id, spike_ids,
+    data, n_spikes)`: a sample of at most `n_spikes` spikes of the cluster, their features
+    `(n, n_channels, n_pcs)` on `channel_ids` with NaN where a spike has no features, and
+    the number of spikes of the cluster. Or to None without features.
+
+* `other_features : function`
+    Maps `(cluster_id, channel_ids, n_spikes)` to a `Bunch(data, n_spikes, n_clusters)`: the
+    features on `channel_ids` of a sample of at most `n_spikes` spikes of the neighbouring
+    clusters, the number of spikes of these clusters, and their number. Or to None.
+
+* `spike_amplitudes : function`
+    Optional function `(spike_ids, amplitudes_type, cluster_id) => amplitudes`, the
+    amplitudes of any spikes as the Amplitude View shows them when `cluster_id` is selected,
+    or None. It previews the threshold of the Amplitude View.
+
+---
+
+#### SeparabilityView.activate_split_selection
+
+
+**`SeparabilityView.activate_split_selection(self)`**
+
+Make this view's transient split selection the active built-in one.
+
+---
+
+#### SeparabilityView.attach
+
+
+**`SeparabilityView.attach(self, gui)`**
+
+Attach the view to the GUI.
+
+---
+
+#### SeparabilityView.clear_split_selection
+
+
+**`SeparabilityView.clear_split_selection(self)`**
+
+This view has no split selection of its own.
+
+---
+
+#### SeparabilityView.close
+
+
+**`SeparabilityView.close(self)`**
+
+Close the view.
+
+---
+
+#### SeparabilityView.cluster_color_index
+
+
+**`SeparabilityView.cluster_color_index(self, cluster_id, fallback)`**
+
+Return the stable selected-color slot for a cluster.
+
+---
+
+#### SeparabilityView.edit_view_settings
+
+
+**`SeparabilityView.edit_view_settings(self)`**
+
+Edit the number of sampled spikes, of bins and of channels.
+
+---
+
+#### SeparabilityView.get_clusters_data
+
+
+**`SeparabilityView.get_clusters_data(self, load_all=None)`**
+
+Return a list of Bunch instances, with attributes pos and spike_ids.
+
+To override.
+
+---
+
+#### SeparabilityView.on_amplitude_split_preview_changed
+
+
+**`SeparabilityView.on_amplitude_split_preview_changed(self, sender, cluster_id=None, amplitudes_type=None, threshold=None)`**
+
+Preview the amplitude threshold of the Amplitude View, or stop previewing it.
+
+---
+
+#### SeparabilityView.on_cluster
+
+
+**`SeparabilityView.on_cluster(self, up)`**
+
+Callback function when a clustering action occurs. May be overridden.
+
+Note: this method is called *before* on_select() so as to give a chance to the view
+to update itself before the selection of the new clusters.
+
+This method is mostly only useful to views that show all clusters and not just the
+selected clusters (template view, raster view).
+
+---
+
+#### SeparabilityView.on_mouse_move
+
+
+**`SeparabilityView.on_mouse_move(self, e)`**
+
+Name the histogram under the mouse cursor in the status bar, and highlight its
+cluster in the cluster tables.
+
+---
+
+#### SeparabilityView.on_select
+
+
+**`SeparabilityView.on_select(self, cluster_ids=None, **kwargs)`**
+
+Compare the selected clusters, or show the isolation of the selected cluster.
+
+---
+
+#### SeparabilityView.on_select_threaded
+
+
+**`SeparabilityView.on_select_threaded(self, sender, cluster_ids, gui=None, **kwargs)`**
+
+
+
+---
+
+#### SeparabilityView.plot
+
+
+**`SeparabilityView.plot(self, **kwargs)`**
+
+Update the view with the current cluster selection.
+
+---
+
+#### SeparabilityView.preview_clusters
+
+
+**`SeparabilityView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
+#### SeparabilityView.screenshot
+
+
+**`SeparabilityView.screenshot(self, dir=None)`**
+
+Save a PNG screenshot of the view into a given directory. By default, the screenshots
+are saved in `~/.phy/screenshots/`.
+
+---
+
+#### SeparabilityView.set_highlighted_clusters
+
+
+**`SeparabilityView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
+#### SeparabilityView.set_n_bins
+
+
+**`SeparabilityView.set_n_bins(self, n_bins)`**
+
+Set the number of bins of the histograms (bins).
+
+---
+
+#### SeparabilityView.set_n_channels
+
+
+**`SeparabilityView.set_n_channels(self, n_channels)`**
+
+Set the largest number of channels whose features are compared (channels).
+
+---
+
+#### SeparabilityView.set_n_spikes
+
+
+**`SeparabilityView.set_n_spikes(self, n_spikes)`**
+
+Set the number of spikes sampled in every cluster (spikes).
+
+---
+
+#### SeparabilityView.set_state
+
+
+**`SeparabilityView.set_state(self, state)`**
+
+Set the view state.
+
+The passed object is the persisted `self.state` bunch.
+
+May be overridden.
+
+---
+
+#### SeparabilityView.show
+
+
+**`SeparabilityView.show(self)`**
+
+Show the underlying canvas.
+
+---
+
+#### SeparabilityView.spikes_in_lasso
+
+
+**`SeparabilityView.spikes_in_lasso(self, spike_ids)`**
+
+Return a boolean array telling which of these spikes are inside the lasso of this
+view, or None if the view cannot tell.
+
+The other views of the GUI call it on the spikes they display, to preview the lasso.
+Views whose lasso selects spikes override it.
+
+---
+
+#### SeparabilityView.toggle_auto_update
+
+
+**`SeparabilityView.toggle_auto_update(self, checked)`**
+
+When on, the view is automatically updated when the cluster selection changes.
+
+---
+
+#### SeparabilityView.toggle_normalize
+
+
+**`SeparabilityView.toggle_normalize(self, checked)`**
+
+Give every histogram the same area, instead of the estimated number of spikes of
+the cluster in every bin.
+
+---
+
+#### SeparabilityView.update_status
+
+
+**`SeparabilityView.update_status(self)`**
+
+
+
+---
+
+#### SeparabilityView.hovered_cluster_ids
+
+
+**`SeparabilityView.hovered_cluster_ids`**
+
+The cluster of the histogram under the mouse cursor, in a list, if it is a
+cluster.
+
+---
+
+#### SeparabilityView.state
+
+
+**`SeparabilityView.state`**
+
+View state, a Bunch instance automatically persisted in the GUI state when the
+GUI is closed. To be overridden.
+
+---
+
+#### SeparabilityView.status
+
+
+**`SeparabilityView.status`**
+
+
+
+---
+
+#### SeparabilityView.y_label
+
+
+**`SeparabilityView.y_label`**
+
+What the heights of the histograms are.
+
+---
+
 ### phy.cluster.SimilarityMatrixView
 
 A matrix of the similarities between all selected clusters, with one matrix per shank
@@ -11476,6 +12417,19 @@ Restore a visual order by name, tolerating changed plugin columns.
 
 ---
 
+#### SimilarityView.set_column_texts
+
+
+**`SimilarityView.set_column_texts(self, texts)`**
+
+Give the longest text expected in some columns, as `{name: text}`.
+
+The widths of the columns are fitted once, to the first rows. This leaves enough room in
+a column whose values are computed later. It has an effect once per column and text, so
+that a column that the user made narrower stays so.
+
+---
+
 #### SimilarityView.set_highlighted_ids
 
 
@@ -11872,6 +12826,18 @@ the trim rule takes, to one new noise cluster.
 
 The clusters get a new id, as with a split, keep their group and labels, and stay
 selected. The change is one undo step. Nothing happens without the preview.
+
+---
+
+#### Supervisor.move_spikes_to_noise
+
+
+**`Supervisor.move_spikes_to_noise(self, spike_ids, callback=None)`**
+
+Move the given spikes, of any clusters, to one new noise cluster.
+
+The clusters that lose spikes get a new id, as with a split, keep their group and
+labels, and stay selected. The change is one undo step.
 
 ---
 
@@ -14121,6 +15087,575 @@ default), `shank`, `probe`, `alternating`, `grey` or `white`.
 
 ---
 
+### phy.cluster.UnitMapView
+
+This view shows every cluster at its estimated position on the probe, over the
+recording sites.
+
+The size of a marker follows the cluster's amplitude by default (view menu: Change size),
+and its color follows the color scheme: the cluster group by default. The selected clusters
+are circled in their selection colors. Clicking a marker selects its cluster, Shift+click
+adds it to the selection, and Ctrl+click draws a lasso that selects the clusters in it.
+The status bar describes the cluster under the mouse cursor.
+
+The view menu chooses how the probe is laid out (`set_layout()`):
+
+- `compact`: the empty gaps between groups of sites, such as shanks, are shortened, so
+  that the sites of every group stay readable. The axis ticks are still labelled with
+  true positions, so they are not evenly spaced across a shortened gap.
+- `stretch`: x and y are each scaled to fill the view.
+- `true`: x and y have the same scale.
+
+Clusters with the same position, such as several units seen on one isolated site, are
+spread on a small circle around it (`toggle_spread_coincident_units`).
+
+**Constructor**
+
+
+* `cluster_ids : array-like`
+
+* `cluster_info : function`
+    Maps cluster_id => Bunch() with attributes.
+
+* `cluster_position : function`
+    Maps cluster_id => `(x, y)` in um, or None or NaN when the position is unknown. Such
+    clusters are not drawn, and the status bar counts them.
+
+* `channel_positions : array-like`
+    An `(n_channels, 2)` array with the positions of the recording sites, in um.
+
+* `bindings : dict`
+    May bind `size` to another cluster attribute than `amp`.
+
+---
+
+#### UnitMapView.add_color_scheme
+
+
+**`UnitMapView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+
+Add a color scheme to the view. Can be used as follows:
+
+```python
+@connect
+def on_view_attached(gui, view):
+    view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
+```
+
+---
+
+#### UnitMapView.attach
+
+
+**`UnitMapView.attach(self, gui)`**
+
+Attach the view to the GUI.
+
+---
+
+#### UnitMapView.axis_label
+
+
+**`UnitMapView.axis_label(self, dim)`**
+
+Return the label of an axis.
+
+---
+
+#### UnitMapView.change_bindings
+
+
+**`UnitMapView.change_bindings(self, **kwargs)`**
+
+Change the bindings.
+
+---
+
+#### UnitMapView.close
+
+
+**`UnitMapView.close(self)`**
+
+Close the view.
+
+---
+
+#### UnitMapView.cluster_color_index
+
+
+**`UnitMapView.cluster_color_index(self, cluster_id, fallback)`**
+
+Return the stable selected-color slot for a cluster.
+
+---
+
+#### UnitMapView.decrease_marker_size
+
+
+**`UnitMapView.decrease_marker_size(self)`**
+
+Decrease the scaling parameter.
+
+---
+
+#### UnitMapView.get_cluster_colors
+
+
+**`UnitMapView.get_cluster_colors(self, cluster_ids, alpha=1.0)`**
+
+Return the cluster colors depending on the currently-selected color scheme.
+
+---
+
+#### UnitMapView.get_cluster_data
+
+
+**`UnitMapView.get_cluster_data(self, cluster_id)`**
+
+Return the data of one cluster.
+
+---
+
+#### UnitMapView.get_clusters_data
+
+
+**`UnitMapView.get_clusters_data(self, cluster_ids)`**
+
+Return the data of a set of clusters, as a dictionary {cluster_id: Bunch}.
+
+---
+
+#### UnitMapView.hide_hover_waveform
+
+
+**`UnitMapView.hide_hover_waveform(self)`**
+
+Hide the waveform popup.
+
+---
+
+#### UnitMapView.hover_text
+
+
+**`UnitMapView.hover_text(self, cluster_id)`**
+
+Describe a cluster: id, group, amplitude, number of spikes and position.
+
+---
+
+#### UnitMapView.increase_marker_size
+
+
+**`UnitMapView.increase_marker_size(self)`**
+
+Increase the scaling parameter.
+
+---
+
+#### UnitMapView.next_color_scheme
+
+
+**`UnitMapView.next_color_scheme(self)`**
+
+Switch to the next color scheme.
+
+---
+
+#### UnitMapView.on_cluster
+
+
+**`UnitMapView.on_cluster(self, sender, up)`**
+
+Callback function when a clustering action occurs. May be overridden.
+
+Note: this method is called *before* on_select() so as to give a chance to the view
+to update itself before the selection of the new clusters.
+
+This method is mostly only useful to views that show all clusters and not just the
+selected clusters (template view, raster view).
+
+---
+
+#### UnitMapView.on_mouse_click
+
+
+**`UnitMapView.on_mouse_click(self, e)`**
+
+Select a cluster by clicking on its template waveform.
+
+---
+
+#### UnitMapView.on_mouse_move
+
+
+**`UnitMapView.on_mouse_move(self, e)`**
+
+Show the waveform of the hovered cluster, if enabled, and tell the GUI about it.
+
+---
+
+#### UnitMapView.on_mouse_wheel
+
+
+**`UnitMapView.on_mouse_wheel(self, e)`**
+
+Change the scaling with the wheel.
+
+---
+
+#### UnitMapView.on_select
+
+
+**`UnitMapView.on_select(self, *args, **kwargs)`**
+
+Callback function when clusters are selected. May be overridden.
+
+---
+
+#### UnitMapView.on_select_threaded
+
+
+**`UnitMapView.on_select_threaded(self, sender, cluster_ids, gui=None, **kwargs)`**
+
+
+
+---
+
+#### UnitMapView.plot
+
+
+**`UnitMapView.plot(self, **kwargs)`**
+
+Draw the sites, the clusters, and the circles of the selected clusters.
+
+---
+
+#### UnitMapView.prepare_color
+
+
+**`UnitMapView.prepare_color(self)`**
+
+Compute the marker colors.
+
+---
+
+#### UnitMapView.prepare_data
+
+
+**`UnitMapView.prepare_data(self)`**
+
+Prepare the marker position, size, and color from the cluster information.
+
+---
+
+#### UnitMapView.prepare_position
+
+
+**`UnitMapView.prepare_position(self)`**
+
+Compute the marker positions from the positions of the clusters on the probe.
+
+---
+
+#### UnitMapView.prepare_size
+
+
+**`UnitMapView.prepare_size(self)`**
+
+Compute the marker sizes.
+
+---
+
+#### UnitMapView.preview_clusters
+
+
+**`UnitMapView.preview_clusters(self, cluster_ids=())`**
+
+Show only some of the selected clusters for a while, or the selection again with no
+cluster. The selection does not change.
+
+A view with a split selection in progress, or with `previews_clusters` set to False, dims
+the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
+#### UnitMapView.previous_color_scheme
+
+
+**`UnitMapView.previous_color_scheme(self)`**
+
+Switch to the previous color scheme.
+
+---
+
+#### UnitMapView.reset_marker_size
+
+
+**`UnitMapView.reset_marker_size(self)`**
+
+Reset the scaling to the default value.
+
+---
+
+#### UnitMapView.screenshot
+
+
+**`UnitMapView.screenshot(self, dir=None)`**
+
+Save a PNG screenshot of the view into a given directory. By default, the screenshots
+are saved in `~/.phy/screenshots/`.
+
+---
+
+#### UnitMapView.set_cluster_ids
+
+
+**`UnitMapView.set_cluster_ids(self, all_cluster_ids)`**
+
+Update the cluster data by specifying the list of all cluster ids.
+
+---
+
+#### UnitMapView.set_fields
+
+
+**`UnitMapView.set_fields(self)`**
+
+
+
+---
+
+#### UnitMapView.set_highlighted_clusters
+
+
+**`UnitMapView.set_highlighted_clusters(self, cluster_ids=())`**
+
+Emphasize some of the displayed clusters by dimming the others, or restore them all
+with no cluster.
+
+---
+
+#### UnitMapView.set_layout
+
+
+**`UnitMapView.set_layout(self, layout)`**
+
+Set the layout of the probe: `compact`, `stretch` or `true`.
+
+---
+
+#### UnitMapView.set_size
+
+
+**`UnitMapView.set_size(self, field)`**
+
+Set the dimension for the marker size.
+
+---
+
+#### UnitMapView.set_spike_clusters
+
+
+**`UnitMapView.set_spike_clusters(self, spike_clusters)`**
+
+
+
+---
+
+#### UnitMapView.set_state
+
+
+**`UnitMapView.set_state(self, state)`**
+
+Set the view state.
+
+The passed object is the persisted `self.state` bunch.
+
+May be overridden.
+
+---
+
+#### UnitMapView.set_x_axis
+
+
+**`UnitMapView.set_x_axis(self, field)`**
+
+Set the dimension for the x axis.
+
+---
+
+#### UnitMapView.set_y_axis
+
+
+**`UnitMapView.set_y_axis(self, field)`**
+
+Set the dimension for the y axis.
+
+---
+
+#### UnitMapView.show
+
+
+**`UnitMapView.show(self)`**
+
+Show the underlying canvas.
+
+---
+
+#### UnitMapView.to_display
+
+
+**`UnitMapView.to_display(self, positions)`**
+
+Map positions in um to the coordinates of the plot, with the current layout.
+
+---
+
+#### UnitMapView.toggle_auto_update
+
+
+**`UnitMapView.toggle_auto_update(self, checked)`**
+
+When on, the view is automatically updated when the cluster selection changes.
+
+---
+
+#### UnitMapView.toggle_log_scale
+
+
+**`UnitMapView.toggle_log_scale(self, dim, checked)`**
+
+Toggle logarithmic scaling for one of the dimensions.
+
+---
+
+#### UnitMapView.toggle_show_sites
+
+
+**`UnitMapView.toggle_show_sites(self, checked)`**
+
+Show or hide the recording sites.
+
+---
+
+#### UnitMapView.toggle_spread_coincident_units
+
+
+**`UnitMapView.toggle_spread_coincident_units(self, checked)`**
+
+Spread the clusters that have the same position on a small circle around it.
+
+---
+
+#### UnitMapView.toggle_waveform_on_hover
+
+
+**`UnitMapView.toggle_waveform_on_hover(self, checked)`**
+
+Show the waveform of the data point under the mouse cursor in a popup.
+
+---
+
+#### UnitMapView.update_cluster_sort
+
+
+**`UnitMapView.update_cluster_sort(self, cluster_ids)`**
+
+
+
+---
+
+#### UnitMapView.update_color
+
+
+**`UnitMapView.update_color(self)`**
+
+Update the cluster colors depending on the current color scheme.
+
+---
+
+#### UnitMapView.update_select_color
+
+
+**`UnitMapView.update_select_color(self)`**
+
+Circle the selected clusters. The markers keep the colors of the color scheme.
+
+---
+
+#### UnitMapView.update_status
+
+
+**`UnitMapView.update_status(self)`**
+
+
+
+---
+
+#### UnitMapView.bindings
+
+
+**`UnitMapView.bindings`**
+
+
+
+---
+
+#### UnitMapView.color_scheme
+
+
+**`UnitMapView.color_scheme`**
+
+Current color scheme.
+
+---
+
+#### UnitMapView.is_compacted
+
+
+**`UnitMapView.is_compacted`**
+
+Whether the current layout shortens a gap of this probe.
+
+---
+
+#### UnitMapView.marker_size
+
+
+**`UnitMapView.marker_size`**
+
+Size of the spike markers, in pixels.
+
+---
+
+#### UnitMapView.n_hidden_clusters
+
+
+**`UnitMapView.n_hidden_clusters`**
+
+Number of clusters that are not drawn because they have no position.
+
+---
+
+#### UnitMapView.state
+
+
+**`UnitMapView.state`**
+
+View state, a Bunch instance automatically persisted in the GUI state when the
+GUI is closed. To be overridden.
+
+---
+
+#### UnitMapView.status
+
+
+**`UnitMapView.status`**
+
+
+
+---
+
 ### phy.cluster.UpdateInfo
 
 Object created every time the dataset is modified via a clustering or cluster metadata
@@ -15362,6 +16897,16 @@ The choice is remembered across sessions.
 
 ---
 
+#### FeatureMixin.create_separability_view
+
+
+**`FeatureMixin.create_separability_view(self)`**
+
+Create the view telling whether the selected clusters are separable in feature
+space, and how well isolated a cluster is.
+
+---
+
 #### FeatureMixin.get_spike_feature_amplitudes
 
 
@@ -15766,12 +17311,21 @@ Release files owned by the controller, and the merge evidence caches.
 
 ---
 
+#### TemplateController.create_cell_type_scatter_view
+
+
+**`TemplateController.create_cell_type_scatter_view(self)`**
+
+Create a scatter plot of trough-to-peak duration against firing rate.
+
+---
+
 #### TemplateController.create_cluster_scatter_view
 
 
 **`TemplateController.create_cluster_scatter_view(self)`**
 
-Create a cluster scatter view.
+Create a cluster scatter view, with the waveform-shape metrics among its axes.
 
 ---
 
@@ -15796,16 +17350,9 @@ Create a correlogram view.
 #### TemplateController.create_gui
 
 
-**`TemplateController.create_gui(self, default_views=None, **kwargs)`**
-
-Create the GUI.
-
-**Constructor**
+**`TemplateController.create_gui(self, *args, **kwargs)`**
 
 
-* `default_views : list`
-    List of views to add in the GUI, optional. By default, all views from the view
-    count are added.
 
 ---
 
@@ -15823,7 +17370,7 @@ Create an IPython View.
 
 **`TemplateController.create_misc_actions(self, gui)`**
 
-
+Add the overviews to the Quality menu.
 
 ---
 
@@ -15851,6 +17398,16 @@ Create a probe view.
 **`TemplateController.create_raster_view(self)`**
 
 Create a raster view.
+
+---
+
+#### TemplateController.create_separability_view
+
+
+**`TemplateController.create_separability_view(self)`**
+
+Create the view telling whether the selected clusters are separable in feature
+space, and how well isolated a cluster is.
 
 ---
 
@@ -15896,6 +17453,25 @@ Create a trace image view.
 **`TemplateController.create_trace_view(self)`**
 
 Create a trace view.
+
+---
+
+#### TemplateController.create_unit_map_view
+
+
+**`TemplateController.create_unit_map_view(self)`**
+
+Create a view of all clusters at their estimated positions on the probe.
+
+---
+
+#### TemplateController.create_unit_match_view
+
+
+**`TemplateController.create_unit_match_view(self)`**
+
+Create the Unit Match view: this session's units and their matches in another
+session of the same probe.
 
 ---
 
@@ -15984,6 +17560,23 @@ channel, scaled by the mean amplitude of the cluster's spikes from this template
 relative to all the template's spikes. A cluster that the sorter made has the
 amplitude of its template. The amplitude of a cluster created by a split or a merge
 follows the spikes it holds.
+
+---
+
+#### TemplateController.get_cluster_position
+
+
+**`TemplateController.get_cluster_position(self, cluster_id)`**
+
+Return the estimated position `(x, y)` of a cluster on the probe, in the units of
+the channel positions, or NaN if the cluster has no template.
+
+This is the center of mass of the cluster's channels, weighted by the peak-to-peak
+amplitude of its waveform on each: `sum(a_i * p_i) / sum(a_i)`, over the channels
+whose amplitude is at least `unit_position_min_amplitude` (10%) of the largest. The
+waveform is that of the cluster's templates, averaged over the cluster's spikes as
+for the similarities, on the channels of these templates: the channels closest to a
+template's peak channel, in the same channel group.
 
 ---
 
@@ -16148,6 +17741,25 @@ Return a histogram of the number of spikes in each template for a given cluster.
 **`TemplateController.get_template_for_cluster(self, cluster_id)`**
 
 Return the largest template associated to a cluster.
+
+---
+
+#### TemplateController.get_waveform_shape
+
+
+**`TemplateController.get_waveform_shape(self, cluster_id)`**
+
+Return the waveform-shape metrics of a cluster, `{name: value}`, measured on its
+template's peak channel as for the unit classifier. NaN without a template.
+
+---
+
+#### TemplateController.match_units_with_another_session
+
+
+**`TemplateController.match_units_with_another_session(self, gui)`**
+
+Show the Unit Match view and choose another session to match with this one.
 
 ---
 
@@ -16746,6 +18358,16 @@ Create a probe view.
 **`KwikController.create_raster_view(self)`**
 
 Create a raster view.
+
+---
+
+#### KwikController.create_separability_view
+
+
+**`KwikController.create_separability_view(self)`**
+
+Create the view telling whether the selected clusters are separable in feature
+space, and how well isolated a cluster is.
 
 ---
 

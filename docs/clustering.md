@@ -27,6 +27,37 @@ The preview changes nothing and is not an undo step. While it is shown:
   included: only `P` (leave the preview) and `G` (merge the previewed clusters) work;
 - the views stay interactive: you can zoom, hover and change what they show.
 
+#### Merge summary
+
+The overlay over the cluster tables also shows what the merge would do in numbers, before → after:
+one column for the merged cluster, then one per selected cluster. The status bar indicator repeats
+the contamination (`ContamPct 2.1, 4.0 → 9.3%`), its tooltip holds the whole table for when the
+tables are hidden or narrow, and one line with the same numbers goes to the log.
+
+| Row | Meaning |
+|---|---|
+| **Spikes** | Number of spikes of each cluster, and their sum. |
+| **ContamPct (%)** | Rate of refractory period violations as Kilosort 4 computes `ContamPct`: of each cluster from all its spikes, and of the merged cluster. For two clusters it is the Similarity View's `merged_contam`. **Red** when the merged value is above the higher of the clusters' values: the merge adds violations. |
+| **Amplitude**, **Amp. SD** | Mean and standard deviation of the spike amplitudes, in the unit of the `amp` column: the amplitude of each spike's template, scaled by the spike's value in `amplitudes.npy` relative to the template's other spikes. The Amplitude View's `template` amplitudes are the values of `amplitudes.npy` themselves, which do not always compare between templates. |
+| **Amp. bimodality** | Sarle's bimodality coefficient of the amplitudes, `(skewness² + 1) / (excess kurtosis + 3(n−1)²/((n−2)(n−3)))`: 0.33 for a bell-shaped distribution, 0.56 for a flat one, up to 1 for two separate modes. **Red** when the merged cluster's is above 5/9 ≈ 0.56 and above every cluster's own: the merge would put two sizes of spikes in one cluster. |
+| **Amp. D vs** *first* | Ashman's D between the amplitudes of the cluster and of the first cluster, `√2 · \|mean₁ − mean₂\| / √(SD₁² + SD₂²)`. **Red** above 2: the two amplitude distributions are cleanly separated. |
+| **ccg vs** *first* **(%)**, **ccg verdict** | The Similarity View's `ccg` of the cluster with the first cluster (refractoriness ratio of their cross-correlogram: near 0 for one neuron, near 100 for two independent ones), and what it shows: `same` neuron, `different` neurons (**red**) or `too few spikes` to tell. |
+| **Shape vs** *first*, **Size vs** *first* | The Similarity View's `shape` and `size` with the first cluster: similarity of the waveforms' shapes (1 for the same shape), and the cluster's waveform size relative to the first cluster's. |
+
+The first cluster is the first one selected (the blue reference in Merge mode). The pair values are
+those of the [Merge evidence](similarity.md#merge-evidence) similarity, from the same computation, so they equal
+the Similarity View's columns for the same pair; the summary computes them for every selected
+cluster, including those beyond the Similarity View's `merge_evidence_n_candidates`. `n/a` marks a
+value that cannot be computed (10 spikes or fewer, no template, no `amplitudes.npy`): it is never
+shown as 0, so a cluster of 10 spikes or fewer has `n/a` here where the `ContamPct` column, like
+Kilosort, has 0. The `ContamPct` column shows the sorter's own value for an unchanged sorter
+cluster; the summary always computes it from the spikes, so that before and after compare.
+
+A line under the table says when values are estimates: `ccg` and the merged `ContamPct` count at
+most about `merge_evidence_max_pairs` (100,000) pairs of spikes per correlogram, in a random but
+repeatable subset of the spikes of large clusters, and the amplitudes are those of at most 10,000
+evenly spaced spikes per cluster. Only values that cross one of the thresholds above are colored.
+
 `G` merges the real clusters, which ends the preview. The preview also works in Merge mode, on the
 clusters staged for the merge. Global views such as the Cluster Scatter View, Raster View and
 Template View keep showing the separate clusters, without highlighting them.
@@ -345,6 +376,109 @@ The thresholds are those of the Noise rules dialog: changing them in one place c
 other, and they are remembered between sessions. The spikes of large clusters are tested in the
 background, and the window shows the progress. Clusters with fewer than 30 spikes are not tested.
 Starting a lasso or split boxes in a view leaves the preview, as does Merge mode.
+
+### Removing double-counted spikes and synchronous artifacts
+
+The **Quality** menu has two searches for spikes that are in a cluster by mistake because of
+*when* they occur. Both open the **Spike cleanup** window, one tab each, and both only show what
+they find until you ask to move it:
+
+| Quality menu | Command | What it finds |
+|---|---|---|
+| **Find double-counted spikes** | `:fdc` | spikes of the selected clusters detected twice |
+| **Find double-counted spikes with neighbours** | `:fdn` | the same, between the first selected cluster and the clusters on the channels around it |
+| **Find synchronous artifacts** | `:fsa` | spikes at the same time on distant parts of the probe, in all clusters |
+| **Next / Previous synchronous event** | `:nse`, `:pse` | shows an event in the Trace View and selects its clusters |
+| **Move coincident spikes to noise** | `:mcn` | moves the orange spikes to one new `noise` cluster |
+
+While a search is on, the spikes it found are drawn in orange in every view, as in the outlier
+preview, and the window shows the numbers behind them. Every parameter is a slider: drag it, or
+scroll the mouse wheel over it, and the orange spikes and the numbers follow. The values are
+remembered between sessions. The search follows the selection and the changes of the clusters.
+Close the window, or press **Leave the preview**, to leave; starting a lasso, split boxes or the
+outlier preview leaves it too. The window never takes the keyboard.
+
+**Move … to noise** moves the orange spikes to one new `noise` cluster as one undo step. The
+clusters that lose spikes get a new id, as with a split, keep their group and labels, and stay
+selected. Nothing else changes a cluster.
+
+#### Double-counted spikes
+
+A sorter can detect one spike twice: in two clusters whose templates overlap on the same
+channels, or twice in one cluster. It shows as a sharp peak at zero in the cross-correlogram of
+the two clusters.
+
+* **Spikes within ±** (0.25 ms by default, 0.05 to 2 ms): two spikes at most this far apart are a
+  coincident pair. Every spike is in one pair at most.
+* **Compare**: the selected clusters with each other (up to 12 clusters), or the first selected
+  cluster with its neighbours. The neighbours are the clusters, noise clusters left out, whose
+  best channel is within **Neighbours within** (60 µm by default) of the best channel of the
+  first selected cluster, measured on the channel positions; the 40 nearest are compared.
+* The table has one row per pair of clusters, and one per cluster alone (two spikes of the same
+  cluster within the window): the distance between the best channels, the number of **coincident**
+  pairs, the number expected **by chance**, their ratio, and what percentage of each cluster's
+  spikes the pairs are. The chance level is the mean height of the cross-correlogram at lags of 4
+  to 24 windows on both sides (1 to 6 ms for 0.25 ms), so it follows the firing rates of the two
+  clusters and their slow common changes, but not a sharp peak at zero.
+* **Use**: a pair is checked at first when it has at least 5 coincident pairs and clearly more
+  than chance (probability below 0.001 for a Poisson count). Only the checked pairs are drawn in
+  orange and moved. Check or uncheck a pair to decide yourself.
+* **Which spike moves**: of the two spikes of a pair, the one in the cluster with the smaller
+  amplitude (the `Amplitude` column of the Cluster View); if the amplitude of a cluster is not
+  known, the one in the cluster with fewer spikes. In one cluster, the later spike moves. The
+  **Moves from** column names the cluster and the number of spikes. The other spike of a pair
+  always stays: a spike only counts as a duplicate of a spike that is kept.
+* With neighbours, clicking a row selects its two clusters, so that the Correlogram View shows
+  the peak.
+
+#### Synchronous artifacts
+
+Movement, licking and electrical artifacts reach the whole probe at once, and the sorter may
+assign them to many clusters. This search covers all clusters and all spikes.
+
+* **Probe parts more than** (100 µm by default): channels at most this far apart, directly or
+  through other channels, form one part of the probe. With a separation between the site spacing
+  and the shank spacing, the parts are the physical shanks; 100 µm separates the shanks of the
+  usual multi-shank probes (150 to 250 µm apart). A site further than this from all others is a
+  part of its own, even on the same shank. Only the channel positions are used, never the
+  shank numbers of `channel_shanks.npy`. The window says how many parts it found and how many
+  channels each has: check this first. A cluster belongs to the part of its best channel.
+* **Spikes within ±** (0.5 ms by default), **Spikes on at least** (3 parts by default) and
+  **Events of at least** (5 spikes by default): an event has a central spike with, within the
+  window around it, spikes on at least that many parts and at least that many spikes in all,
+  itself included. All the spikes within the window of a central spike are flagged.
+* **By chance**: the same search on spike trains in which the spikes of every part are shifted by
+  a different time of up to about 50 ms, which keeps the spike trains of each part and the slow
+  common changes of rate but breaks the synchrony between parts. The window gives the mean of
+  three such searches (always the same shifts), computed just after the search, and warns when
+  chance explains half of the events or more. Raise the number of parts or of spikes until few
+  events are expected by chance.
+* The table lists the clusters with flagged spikes, with the number and the percentage of their
+  spikes. Clicking a row selects the cluster. Spikes already in a `noise` cluster take part in
+  the events but are neither listed nor moved again.
+* **Next event** and **Previous event** show an event in the Trace View and select its clusters
+  (the first 8), so that you can see whether it looks like an artifact before moving anything.
+* The button moves the flagged spikes of **all** clusters, so many clusters may get a new id.
+  Check **Move the spikes of the selected clusters only** to limit it.
+
+#### What these searches cannot tell
+
+* Timing alone does not say that a spike is false. Neurons that really fire together within a
+  fraction of a millisecond (through gap junctions or a strong common input) give the same peak
+  at zero and the same synchronous events. Look at the waveforms and at the Trace View before
+  moving spikes, and use undo if a cluster looks worse afterwards.
+* Two clusters with high firing rates have many coincidences by chance. They are counted in the
+  **By chance** column and the pair is left unchecked, but if you check it, the spikes moved are
+  mostly real spikes of the cluster with the smaller amplitude. The same holds for synchronous
+  events when the chance level is close to the number found.
+* The rule that chooses which spike of a pair moves is about clusters, not about the two spikes:
+  it does not compare how well each spike fits each cluster.
+* The chance levels are estimates: the one for pairs assumes a cross-correlogram that is flat
+  over a few milliseconds without the peak, and the one for events is the mean of three draws.
+* A probe whose channels are all within the separation of a neighbour, such as a single shank,
+  is one part: no event is found until the separation is lowered below the site spacing, where
+  neighbouring sites count as distant.
+* The searches need sorted spike times, and the neighbours and the parts need channel positions.
 
 
 ## First-pass group suggestions

@@ -205,6 +205,19 @@ phy classifier-status
 per group, the number of corrected suggestions and the number of groups accepted in bulk and not
 used, then the settings, the model and whether the model is up to date.
 
+## Match units between sessions
+
+```bash
+phy match-units day1/params.py day2/params.py -o matches
+```
+
+`match-units` proposes which units of two or more sorted sessions of the same probe are the
+same neurons, from their saved curation and templates. It writes `unit_matches.tsv`, a
+self-contained `unit_matches.html` report and, with more than two sessions,
+`tracked_units.tsv`; it writes nothing in the datasets. Options: `-o/--out-dir`, `--threshold`,
+`--max-distance-um`, `--max-shift-um`, `--groups good|all`, `--no-control`. See
+[matching units between sessions](unit_matching.md) for the method, the outputs and the limits.
+
 ## Convert to ALF
 
 ```bash

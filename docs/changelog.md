@@ -24,6 +24,57 @@ behavior they verify rather than listed separately.
   in the database without making the save wait; `phy db-roots` says where the database's storage
   roots are on this computer; `phy db-send` sends the saves that could not be sent yet. Nothing
   changes for a dataset opened any other way. See the [lab database guide](database.md).
+- **Unit map and cell-type scatter** (Template GUI): two overviews of the whole dataset, in the
+  new **Quality** menu and in **View > Add view**. The
+  [Unit Map View](visualization.md#unit-map-view) draws every cluster at its estimated position on
+  the probe (the amplitude-weighted center of mass of its template), sized by amplitude, colored by
+  group, with the selected clusters circled, and a compact layout that keeps shanks far apart
+  readable. The [Cell Type Scatter View](visualization.md#cell-type-scatter-view) plots the
+  trough-to-peak duration of every cluster against its firing rate, with an optional guide line;
+  it labels no cluster. The Cluster Scatter View can also plot `trough_to_peak_ms` and
+  `half_width_ms`, labels its axes with units, describes the hovered cluster in its status bar and
+  outlines it in the cluster tables, leaves out clusters without a value instead of drawing them at
+  0, and shows all clusters again when the cluster view filter is cleared.
+- **Merge summary**: the merge preview (`P`) now shows numbers, before → after, on the overlay of the
+  cluster tables: spike counts, `ContamPct` of each cluster and of the merged cluster, amplitude
+  mean, SD and bimodality, and for each cluster against the first one the `ccg` ratio with its
+  verdict, the amplitude separation, and the waveform `shape` and `size`. Values that cross a
+  documented threshold are red; the status bar indicator shows the contamination before and after.
+  See [Previewing a merge](clustering.md#previewing-a-merge).
+- **Spike cleanup** (new **Quality** menu): **Find double-counted spikes** compares the selected
+  clusters, or a cluster and its neighbours on the probe, and shows the spikes detected twice
+  within an adjustable window (±0.25 ms by default) with the number expected by chance from the
+  cross-correlogram; **Find synchronous artifacts** shows the spikes that occur within an
+  adjustable window (±0.5 ms by default) on several parts of the probe at once, where the parts
+  come from the channel positions, with the number of events expected by chance. The spikes found
+  are drawn in orange in every view while the sliders move, synchronous events can be stepped
+  through in the Trace View, and nothing changes until **Move … to noise**, one undo step that
+  never takes both spikes of a coincident pair. See
+  [Removing double-counted spikes and synchronous artifacts](clustering.md#removing-double-counted-spikes-and-synchronous-artifacts).
+- **Separability View** (**Quality > Separability of the selected clusters**): with two or more clusters
+  selected, the histograms of their spikes on the Fisher linear discriminant of their PC features,
+  with d′ and the percentage of misclassified spikes, both cross-validated; with one cluster, its
+  isolation distance, L-ratio and nearest-neighbour hit rate against the spikes of the neighbouring
+  clusters, with the histograms of their Mahalanobis distances. It previews lasso, split-box and
+  amplitude-threshold splits as "split off vs kept", and follows the merge preview. All values are
+  estimates from sampled spikes and are relative to the sorter's features. See
+  [Separability view](visualization.md#separability-view).
+- **Refractory period and bimodality columns** in the Cluster View of the Template GUI: `rp`
+  (`pass`, `fail` or `few spikes`) and `rp_cont` are the sliding refractory period metric of the
+  Steinmetz lab and IBL, which does not assume a refractory period; `dip_p` and `split` (`split?`)
+  come from Hartigan's dip test on the amplitudes and first principal component of a bounded
+  sample of spikes. They are computed in the background after the window opens, cached per
+  dataset, and computed again only for the clusters that a merge or a split creates. The new
+  **Quality** menu shows or hides them, sets the alpha of the flag, and opens a window that
+  explains the numbers behind the columns of the selected cluster. See
+  [Refractory period and bimodality columns](quality_metrics.md).
+- **Unit matching between sessions**: for chronic recordings, `phy match-units` and
+  **Quality > Match units with another session…** in the Template GUI propose which units of
+  two sorted sessions of the same probe are the same neuron, from templates compared on the
+  channels both sessions have, positions after removing a rigid probe shift, amplitudes and
+  autocorrelograms. The result is a separate match table with a runner-up score for each match
+  and a control within each session; no cluster id or group is changed. See
+  [matching units between sessions](unit_matching.md).
 - **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
