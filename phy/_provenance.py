@@ -92,7 +92,10 @@ def _new_session():
 
 
 def _append_curation_save(dir_path, session):
-    """Append only after all curation writes have succeeded."""
+    """Append only after all curation writes have succeeded.
+
+    Returns the record appended, or None when it could not be appended.
+    """
     record = {**session, 'event': 'curation_saved', 'saved_at': _timestamp()}
     path = Path(dir_path) / 'phy_curation_history.jsonl'
     try:
@@ -104,6 +107,8 @@ def _append_curation_save(dir_path, session):
         logger.warning(
             'Curation saved, but could not append provenance to %s.', path, exc_info=True
         )
+        return None
+    return record
 
 
 class _FileFormatter(logging.Formatter):

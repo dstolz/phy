@@ -60,6 +60,11 @@ recluster = [
 classifier = [
     "scikit-learn>=1.7",
 ]
+# The lab database's browser and the recording of saves (`phy db-browse`, `phy db-roots`,
+# `phy db-send`; docs/database.md). The client is pinned by commit.
+labdb = [
+    "caraslabdb[gui] @ git+https://github.com/dstolz/CarasLabDB-client@7f35ce22b901dcf1f58edf43ea6315ce7670c50f#subdirectory=python",
+]
 kwik = [
     "klusta",
     "klustakwik2",

@@ -422,3 +422,66 @@ def template_extract_waveforms(
         max_n_spikes_per_template=n_spikes_per_cluster, max_n_channels=nc
     )
     model.close()
+
+
+# ------------------------------------------------------------------------------
+# Lab database (optional extra `labdb`)
+# ------------------------------------------------------------------------------
+
+
+def _require_labdb():
+    """The door to the lab database, or a one-line reason when its extra is not installed."""
+    from . import _labdb
+
+    ok, why = _labdb.available()
+    if not ok:
+        raise click.ClickException(why)
+    return _labdb
+
+
+@phycli.command('db-browse')  # pragma: no cover
+@_python_execution_option
+@click.pass_context
+def cli_db_browse(ctx, allow_python_execution=False):
+    """Choose a sorted recording in the lab database's browser and open it."""
+    labdb = _require_labdb()
+    with capture_exceptions():
+        labdb.browse(allow_python_execution=allow_python_execution)
+
+
+@phycli.command('db-roots')
+@click.argument('name', required=False)
+@click.argument('path', required=False, type=click.Path(exists=True, file_okay=False))
+@click.pass_context
+def cli_db_roots(ctx, name=None, path=None):
+    """List where the lab database's storage roots are on this computer, or set one.
+
+    Without arguments: the mapping, one line per storage root. With NAME and PATH: storage
+    root NAME is the folder PATH here.
+    """
+    labdb = _require_labdb()
+    if (name is None) != (path is None):
+        raise click.UsageError('Give both NAME and PATH, or neither.')
+    try:
+        if name is None:
+            for line in labdb.roots_lines():
+                click.echo(line)
+        else:
+            click.echo(labdb.set_root(name, path))
+    except Exception as e:
+        raise click.ClickException(str(e)) from e
+
+
+@phycli.command('db-send')
+@click.option(
+    '--retry-failed',
+    is_flag=True,
+    default=False,
+    help='Also send again the saves the lab database refused before.',
+)
+@click.pass_context
+def cli_db_send(ctx, retry_failed=False):
+    """Send the saves of this computer that the lab database does not have yet."""
+    labdb = _require_labdb()
+    for line in labdb.send_lines(retry_failed=retry_failed):
+        click.echo(line)

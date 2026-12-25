@@ -2507,9 +2507,13 @@ class BaseController:
         clear_cache=None,
         clear_state=None,
         enable_threading=True,
+        labdb=None,
         **kwargs,
     ):
         self._enable_threading = enable_threading
+        # Set only by `phy db-browse` (phy.apps._labdb.Context): what records a save in
+        # the lab database. None, as for every other way to open a dataset, does nothing.
+        self._labdb = labdb
 
         assert dir_path
         self.dir_path = Path(dir_path).resolve()
@@ -3002,7 +3006,7 @@ class BaseController:
     # -------------------------------------------------------------------------
 
     def _on_curation_saved(self, sender):
-        _append_curation_save(self.dir_path, self._curation_session)
+        saved = _append_curation_save(self.dir_path, self._curation_session)
         unit_classifier = getattr(self, 'unit_classifier', None)
         if unit_classifier is not None:
             # The curation is saved at this point: the classifier cannot make the save fail.
@@ -3013,6 +3017,13 @@ class BaseController:
                     'Unit classifier: could not add this dataset to the training data.',
                     exc_info=True,
                 )
+        if getattr(self, '_labdb', None) is not None:
+            # Only queues the save: the lab database is told off this thread, and nothing
+            # about it can make the save fail.
+            try:
+                self._labdb.saved(saved, self._curation_session)
+            except Exception:
+                logger.warning('Lab database: the save could not be queued.', exc_info=True)
 
     def on_save_clustering(self, sender, spike_clusters, groups, *labels):
         """Save the modified data."""

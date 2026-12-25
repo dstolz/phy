@@ -50,18 +50,18 @@ jobs:
       run: uv python install ${{ matrix.python-version }}
 
     - name: Install dependencies
-      # Exercise the optional reclustering example and the unit classifier with their real
-      # backends.
-      run: uv sync --frozen --dev --extra recluster --extra classifier --python ${{ matrix.python-version }}
+      # Exercise the optional reclustering example, the unit classifier and the lab database's
+      # browser with their real backends.
+      run: uv sync --frozen --dev --extra recluster --extra classifier --extra labdb --python ${{ matrix.python-version }}
 
     - name: Lint with ruff
-      run: uv run --frozen --extra recluster --extra classifier ruff check phy scripts/diagnose_graphics.py scripts/tests
+      run: uv run --frozen --extra recluster --extra classifier --extra labdb ruff check phy scripts/diagnose_graphics.py scripts/tests
 
     - name: Check formatting with ruff
-      run: uv run --frozen --extra recluster --extra classifier ruff format --check phy scripts/diagnose_graphics.py scripts/tests
+      run: uv run --frozen --extra recluster --extra classifier --extra labdb ruff format --check phy scripts/diagnose_graphics.py scripts/tests
 
     - name: Verify reclustering backends
-      run: uv run --no-sync python -c "import isosplit, sklearn"
+      run: uv run --no-sync python -c "import isosplit, sklearn, caraslabdb.gui"
 
     - name: Test with pytest
       run: uv run --no-sync pytest --cov=phy --cov-report=xml phy scripts/tests

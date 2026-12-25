@@ -19,6 +19,11 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **Lab database** (optional extra `labdb`): `phy db-browse` lists the sorted recordings the lab's
+  database knows, with their status and unit counts, opens the chosen one, and records each save
+  in the database without making the save wait; `phy db-roots` says where the database's storage
+  roots are on this computer; `phy db-send` sends the saves that could not be sent yet. Nothing
+  changes for a dataset opened any other way. See the [lab database guide](database.md).
 - **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
