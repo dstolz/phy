@@ -22,6 +22,7 @@ jobs:
     - uses: ./.github/actions/setup
       with:
         python-version: "3.12"
+        test-data: "true"
 
     - name: Install locked dependencies
       run: uv sync --frozen --dev --extra recluster --extra classifier --extra labdb

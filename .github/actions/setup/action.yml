@@ -8,6 +8,9 @@ inputs:
   display:
     description: Install, on Linux, the X server and the libraries that Qt and OpenGL need
     default: "true"
+  test-data:
+    description: Restore the test dataset that tools/ci.py downloads, and save it after the job
+    default: "false"
 
 runs:
   using: composite
@@ -32,3 +35,11 @@ runs:
         # Jobs install different packages: without a suffix, the first to finish decides what the
         # cache of this Python version holds.
         cache-suffix: ${{ github.job }}
+
+    - name: Cache the test dataset
+      if: inputs.test-data == 'true'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.phy/test_data
+        # phylib lists the files, and the lock file fixes phylib: a new lock downloads them again.
+        key: phy-test-data-${{ runner.os }}-${{ hashFiles('uv.lock') }}

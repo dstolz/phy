@@ -88,6 +88,7 @@ jobs:
     - uses: ./.github/actions/setup
       with:
         python-version: ${{ matrix.python-version }}
+        test-data: "true"
     - name: Run ${{ needs.plan.outputs.tests }}
       run: >-
         python tools/ci.py --sections ${{ needs.plan.outputs.tests }}
@@ -126,6 +127,7 @@ jobs:
     - uses: ./.github/actions/setup
       with:
         python-version: "3.12"
+        test-data: "true"
     - name: Run ${{ needs.plan.outputs.compat }}
       run: python3 tools/ci.py --sections ${{ needs.plan.outputs.compat }}
 
