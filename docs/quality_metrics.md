@@ -48,15 +48,21 @@ is the probability that a Poisson count with this mean exceeds the number of pai
 
 - `rp` is `pass` when, for at least one refractory period, the confidence that the contamination
   is below 10 % is above 90 %; `fail` otherwise.
-- `rp` is `few spikes` when the cluster fails but would also fail without a single close pair of
-  spikes: fewer than 2.3 pairs are expected within 10 ms at 10 % contamination, so the metric
-  cannot say anything. This is not a failure of the cluster. `rp_cont` is then empty.
+- `rp` is `few spikes` when the cluster does not pass for lack of spikes and not because of close
+  pairs: either no pair of spikes is closer than its most favorable refractory period, or fewer
+  than 2.3 pairs are expected within 10 ms at 10 % contamination, so that not even a cluster
+  without any close pair would pass. This is not a failure of the cluster; the reference
+  implementation, which has no such state, does not pass it. `rp_cont` still gives the bound that
+  the spikes allow.
 - `rp_cont` is the smallest contamination level below which the cluster is with 90 % confidence.
   It is empty when no level up to 35 % reaches that confidence, which happens for multi-unit
   activity.
 
 The firing rate is the number of spikes divided by the time between the cluster's first and last
-spikes, as in the reference implementation.
+spikes. The reference Python package estimates it from the autocorrelogram at lags of 1 to 2 s
+instead: the two agree for a steady neuron, but for one that is silent for long periods phy's rate
+is lower, so phy's verdict is stricter. phy also does not apply the package's exception that
+passes a cluster firing above 0.5 spikes/s without any pair closer than 2 ms.
 
 Limits:
 
@@ -79,8 +85,10 @@ Limits:
 a sample is from the closest distribution with a single mode. phy applies it to two values of the
 spikes of a cluster:
 
-1. their **amplitude**: the scaling amplitude of `amplitudes.npy` times the amplitude of the
-   spike's template, so that spikes of different templates in a merged cluster compare;
+1. their **amplitude**, in the unit of the `amp` column, so that spikes of different templates in a
+   merged cluster compare: the amplitude of the spike's template, scaled by the spike's value in
+   `amplitudes.npy` relative to the mean of the template's spikes (or by the value itself when the
+   templates are normalized, as in Kilosort 1 to 3);
 2. their **first principal component on the cluster's best channel** (`pc_features.npy`), for the
    spikes that have features on that channel.
 

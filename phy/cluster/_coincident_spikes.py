@@ -520,7 +520,7 @@ def shifted_spike_times(spike_times, spike_parts, n_parts, window, rng):
     """Shift the spikes of every part of the probe by a different time, to break the
     synchrony between the parts while keeping the spike trains of each part.
 
-    The shifts are spread over about 50 ms, at least 10 windows from each other: slow common
+    The shifts are spread over about 50 ms, at least 5 windows from each other: slow common
     changes of the firing rates remain.
 
     Returns

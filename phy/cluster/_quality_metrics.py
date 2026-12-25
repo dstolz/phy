@@ -137,7 +137,8 @@ def sliding_refractory(
         Sampling rate in Hz.
     duration : float
         Time over which the train was recorded, in seconds. By default, the time between its
-        first and last spikes, as in the reference implementation.
+        first and last spikes. The reference package estimates the rate from the
+        autocorrelogram instead.
     rp_min, rp_max : float
         Range of the refractory periods tested, in seconds.
     contamination_levels : array-like
@@ -155,11 +156,12 @@ def sliding_refractory(
     -------
     result : Bunch
         * `status`: `'pass'`, `'fail'` or `'few spikes'`. The last one means that the train
-          fails and would fail without a single close pair of spikes: it has too few spikes
-          for the metric to say anything.
+          does not pass for lack of spikes and not because of close pairs: there is no pair of
+          spikes closer than the most favorable refractory period, or not even a train
+          without any close pair would pass.
         * `min_contamination`: the smallest contamination level, in percent, below which the
           train is with `confidence_threshold` confidence, or None if there is none among
-          `contamination_levels` (always None with `'few spikes'`).
+          `contamination_levels`.
         * `confidence`: the largest confidence, in percent, over the refractory periods, that
           the contamination is below `contamination_threshold`.
         * `rp`: the refractory period, in seconds, that gives `confidence`.
@@ -236,12 +238,11 @@ def sliding_refractory(
 
     if out.confidence > confidence_threshold:
         out.status = RP_PASS
-    # Without any close pair, the confidence is the largest at the longest period.
-    elif 100.0 * _poisson_sf(0, mu[-1]) > confidence_threshold:
+    # Without any close pair, the confidence is the largest at the longest period: a train that
+    # would not pass even then has too few spikes, and so has one without a single pair closer
+    # than its most favorable period, as nothing speaks against it.
+    elif out.violations > 0 and 100.0 * _poisson_sf(0, mu[-1]) > confidence_threshold:
         out.status = RP_FAIL
-    else:
-        # Not even a train without close pairs would pass.
-        return out
 
     reached = np.flatnonzero((confidence > confidence_threshold).any(axis=1))
     if len(reached):

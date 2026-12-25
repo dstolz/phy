@@ -120,6 +120,23 @@ Keyboard shortcuts
 - select_x_dim                             shift+left click
 - select_y_dim                             shift+right click
 
+CellTypeScatterView
+-------------------
+
+Keyboard shortcuts
+- add_to_lasso                             control+left click
+- change_marker_size                       alt+wheel
+- clear_lasso                              control+right click
+- select_cluster                           click
+- select_more                              shift+click
+- switch_color_scheme                      shift+wheel
+
+Snippets
+- set_guide_line                           :ctg
+- set_size                                 :cts
+- set_x_axis                               :ctx
+- set_y_axis                               :cty
+
 ClusterScatterView
 ------------------
 
@@ -223,6 +240,14 @@ ScatterView
 Keyboard shortcuts
 - change_marker_size                       alt+wheel
 
+SeparabilityView
+----------------
+
+Snippets
+- Set number of channels compared          :sepc
+- Set number of histogram bins             :sepb
+- Set number of sampled spikes per cluster :sepn
+
 SimilarityMatrixView
 --------------------
 
@@ -294,6 +319,21 @@ Keyboard shortcuts
 Snippets
 - go_to                                    :tg
 - shift                                    :ts
+
+UnitMapView
+-----------
+
+Keyboard shortcuts
+- add_to_lasso                             control+left click
+- change_marker_size                       alt+wheel
+- clear_lasso                              control+right click
+- select_cluster                           click
+- select_more                              shift+click
+- switch_color_scheme                      shift+wheel
+
+Snippets
+- set_layout                               :uml
+- set_size                                 :ums
 
 WaveformView
 ------------

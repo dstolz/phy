@@ -351,6 +351,21 @@ def _verdict(pair):
     return _VERDICTS.get(pair.verdict, str(pair.verdict))
 
 
+# The rows of the table, in order, without the cluster they compare with.
+_ROW_ORDER = (
+    'ccg verdict',
+    'ccg',
+    'ContamPct (%)',
+    'Shape',
+    'Size',
+    'Amp. D',
+    'Amplitude',
+    'Amp. SD',
+    'Amp. bimodality',
+    'Spikes',
+)
+
+
 def summary_rows(summary):
     """Return the summary as a table.
 
@@ -435,6 +450,8 @@ def summary_rows(summary):
         if any(p.shape is not None for p in pairs):
             row(f'Shape vs {first}', [(_number(p.shape, '{:.3f}'), False) for p in pairs])
             row(f'Size vs {first}', [(_number(p.size, '{:.3f}'), False) for p in pairs])
+    # What decides a merge comes first: a table too short for all rows cuts the last ones.
+    rows.sort(key=lambda row: _ROW_ORDER.index(row[0].split(' vs ')[0]))
     # The rows are built with the merged cluster last.
     return header, [(label, [cells[-1], *cells[:-1]]) for label, cells in rows]
 

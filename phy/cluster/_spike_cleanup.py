@@ -77,8 +77,9 @@ PARAMETERS = {
     # Largest time between the spikes of a synchronous event and its central spike, in ms.
     'synchrony_window': (0.5, 0.1, 5.0, 0.1, 'ms', 1),
     # Channels further apart than this are on different parts of the probe, in µm: between
-    # the site spacing and the shank spacing (200 to 250 µm) of the usual multi-shank probes.
-    'min_separation': (150.0, 10.0, 1000.0, 10.0, 'µm', 0),
+    # the site spacing and the shank spacing (150 to 250 µm) of the usual multi-shank probes.
+    # The nearest sites of shanks 150 µm apart are closer than that when they have two columns.
+    'min_separation': (100.0, 10.0, 1000.0, 10.0, 'µm', 0),
     # Number of parts of the probe with a spike in a synchronous event.
     'min_parts': (3, 2, 12, 1, 'parts', 0),
     # Number of spikes in a synchronous event: an artifact reaches many units at once.
@@ -690,6 +691,7 @@ class SpikeCleanup:
         self.actions = Actions(
             gui, name='Spike cleanup', menu=self.menu, insert_menu_before='&View'
         )
+        self.actions.separator()
         self.actions.add(
             self.find_double_counted_spikes,
             name='Find double-counted spikes',

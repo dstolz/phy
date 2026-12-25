@@ -257,9 +257,11 @@ def test_merge_summary_text():
     s = _summary()
     text = format_summary_text(s).splitlines()
     assert text[0].split() == ['merged', '2', '5']
-    assert text[1].split() == ['Spikes', '1,500', '1,000', '500']
-    assert text[2].split() == ['ContamPct', '(%)', '25.5', '!', '3.1', '4.5']
-    assert any(line.split() == ['ccg', 'verdict', 'different', '!'] for line in text)
+    # What decides the merge comes first, the numbers of spikes last.
+    assert text[1].split() == ['ccg', 'verdict', 'different', '!']
+    assert text[2].split() == ['ccg', 'vs', '2', '(%)', '84.5', '!']
+    assert text[3].split() == ['ContamPct', '(%)', '25.5', '!', '3.1', '4.5']
+    assert text[len(text) - len(s.notes) - 1].split() == ['Spikes', '1,500', '1,000', '500']
 
     html = format_summary_html(s)
     # Only the four flagged values are colored (the ccg flag colors the ratio and the verdict).

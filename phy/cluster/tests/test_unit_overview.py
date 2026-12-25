@@ -85,8 +85,8 @@ def test_gap_compaction_shortens_the_gaps_between_shanks():
     sites = _four_shank_probe()
     source, target = gap_compaction(sites[:, 0])
     np.testing.assert_allclose(source, [0, 20, 150, 170, 300, 320, 450, 470])
-    # The columns of a shank stay 20 um apart, and the 130 um gaps become 30 um.
-    np.testing.assert_allclose(np.diff(target), [20, 30, 20, 30, 20, 30, 20])
+    # The columns of a shank stay 20 um apart, and the 130 um gaps become 60 um.
+    np.testing.assert_allclose(np.diff(target), [20, 60, 20, 60, 20, 60, 20])
     # The map is monotonic and can be inverted.
     x = np.array([0.0, 10.0, 85.0, 160.0, 470.0])
     shown = np.interp(x, source, target)
@@ -96,7 +96,7 @@ def test_gap_compaction_shortens_the_gaps_between_shanks():
     # Along the shanks, only the gap to the far sites is shortened.
     source, target = gap_compaction(sites[:, 1])
     np.testing.assert_allclose(np.diff(target)[:-1], 25)
-    assert np.diff(target)[-1] == approx(1.5 * 25)
+    assert np.diff(target)[-1] == approx(3 * 25)
     assert np.diff(source)[-1] == approx(900 - 375)
 
 

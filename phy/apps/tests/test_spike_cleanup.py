@@ -272,7 +272,7 @@ def test_synchronous_artifacts(qtbot, tempdir):
         found = cleanup.synchrony
         # The parts come from the channel positions, not from the shank numbers.
         assert found.n_parts == 4
-        assert 'The probe has 4 parts more than 150 µm apart (2, 2, 2, 2 channels)' in (
+        assert 'The probe has 4 parts more than 100 µm apart (2, 2, 2, 2 channels)' in (
             panel.synchrony_summary.text()
         )
         # All the spikes of the artifacts are flagged, with few others, and none of noise.
@@ -331,7 +331,7 @@ def test_synchronous_artifacts(qtbot, tempdir):
         assert cleanup.synchrony.n_parts == 1
         assert not len(cleanup.spike_ids)
         assert 'No event can span 3 parts' in panel.synchrony_summary.text()
-        cleanup.set_parameter('min_separation', 150)
+        cleanup.set_parameter('min_separation', 100)
 
         # With the box checked, only the spikes of the selected clusters would move.
         supervisor.select([_ARTIFACT[1]])

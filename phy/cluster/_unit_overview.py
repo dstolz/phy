@@ -81,12 +81,13 @@ def template_unit_position(template, channel_positions, min_fraction=0.0):
 # ------------------------------------------------------------------------------
 
 
-def gap_compaction(coordinates, factor=3.0, gap=1.5):
+def gap_compaction(coordinates, factor=3.0, gap=3.0):
     """Return a piecewise-linear map of one probe axis that shrinks its empty stretches.
 
     Shanks hundreds of µm apart, with sites tens of µm apart, leave most of a to-scale plot
     empty. The map keeps every distance within a group of sites, and shrinks the gaps between
-    groups.
+    groups. They stay clearly wider than the site spacing, so that the groups can be told
+    apart.
 
     The typical site spacing is the lower quartile of the distances between consecutive
     distinct coordinates. A gap longer than `factor` times this spacing becomes `gap` times

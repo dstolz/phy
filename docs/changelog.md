@@ -51,7 +51,7 @@ behavior they verify rather than listed separately.
   through in the Trace View, and nothing changes until **Move … to noise**, one undo step that
   never takes both spikes of a coincident pair. See
   [Removing double-counted spikes and synchronous artifacts](clustering.md#removing-double-counted-spikes-and-synchronous-artifacts).
-- **Separability View** (**View > Add view > Add SeparabilityView**): with two or more clusters
+- **Separability View** (**Quality > Separability of the selected clusters**): with two or more clusters
   selected, the histograms of their spikes on the Fisher linear discriminant of their PC features,
   with d′ and the percentage of misclassified spikes, both cross-validated; with one cluster, its
   isolation distance, L-ratio and nearest-neighbour hit rate against the spikes of the neighbouring

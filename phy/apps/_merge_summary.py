@@ -150,12 +150,13 @@ class MergeSummarizer:
         return merged_refractoriness(self._spike_times(merged), max_pairs=max_pairs)
 
     def _amplitudes(self, spike_ids):
-        """The template amplitudes of at most `n_spikes_amplitudes` spikes of each cluster."""
-        amplitudes = getattr(self.controller.model, 'amplitudes', None)
-        if amplitudes is None:
+        """The amplitudes of at most `n_spikes_amplitudes` spikes of each cluster, in the unit of
+        the `amp` column: spikes of different templates compare."""
+        get = getattr(self.controller, '_get_comparable_spike_amplitudes', None)
+        if get is None or getattr(self.controller.model, 'amplitudes', None) is None:
             return {}, None
         out = {
-            c: np.asarray(amplitudes[np.sort(sample_evenly(ids, self.n_spikes_amplitudes))])
+            c: get(np.sort(sample_evenly(ids, self.n_spikes_amplitudes)))
             for c, ids in spike_ids.items()
         }
         return out, 'template'

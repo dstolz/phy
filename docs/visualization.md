@@ -1083,7 +1083,8 @@ Snippets
 
 This view answers two questions from the sorter's PC features: *can these two clusters be told
 apart?* and *how well is this cluster isolated from its neighbours?* Open it with
-**View > Add view > Add SeparabilityView**; the layout remembers it.
+**Quality > Separability of the selected clusters** (`:separability`) or **View > Add view > Add
+SeparabilityView**; the layout remembers it.
 
 All its numbers are **estimates from a sample of spikes** (1,000 per cluster by default, evenly
 spaced in the cluster and always the same ones), and they are **relative, not absolute**: the

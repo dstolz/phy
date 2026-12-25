@@ -129,6 +129,7 @@ def test_sliding_refractory_cannot_tell_with_few_spikes():
     st = _spike_train(0.3, 1200, 0.002, 0.0, seed=3)
     r = sliding_refractory(st, SAMPLE_RATE)
     assert r.status == RP_TOO_FEW
+    # Not even 35 % of contamination can be excluded.
     assert r.min_contamination is None
     assert r.violations == 0
     assert r.max_violations == -1
@@ -140,6 +141,24 @@ def test_sliding_refractory_cannot_tell_with_few_spikes():
         assert r.min_contamination is None
         assert r.confidence is None
         assert r.n_spikes == len(st)
+
+
+def test_sliding_refractory_does_not_fail_a_clean_neuron_for_lack_of_spikes():
+    # 6 spikes/s for 2 minutes: 2 pairs at most are expected at 10 % contamination within the
+    # 2 ms refractory period, so that no train of this size can pass at this period.
+    statuses = []
+    for seed in range(10):
+        st = _spike_train(6, 120, 0.002, 0.0, seed=seed)
+        r = sliding_refractory(st, SAMPLE_RATE)
+        statuses.append(r.status)
+        if r.status == RP_TOO_FEW:
+            assert r.violations == 0 and r.confidence <= 90
+            # The bound is that of the metric: above the threshold, or none.
+            assert r.min_contamination is None or r.min_contamination >= 10
+    assert RP_TOO_FEW in statuses and RP_FAIL not in statuses
+    # A contaminated one of the same size is still told apart.
+    st = _spike_train(6, 120, 0.002, 0.6, seed=0)
+    assert sliding_refractory(st, SAMPLE_RATE).status == RP_FAIL
 
 
 def test_sliding_refractory_pass_criterion():

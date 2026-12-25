@@ -211,9 +211,11 @@ class MergePreview:
         summary = self.summary
         contamination = ''
         if summary is not None:
-            # Rich text: the summary is a table under the same three lines.
+            # Rich text: the summary is a table under the same three lines, smaller and without
+            # empty lines, to leave the height of the overlay to the table.
+            lines = '<br>'.join(escape(line) for line in overlay.split(chr(10)) if line)
             overlay = (
-                f'<div align="center">{escape(overlay).replace(chr(10), "<br>")}<br><br>'
+                f'<div align="center" style="font-size: 14px;">{lines}'
                 f'{format_summary_html(summary)}</div>'
             )
             contamination = format_contamination(summary)

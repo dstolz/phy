@@ -15,6 +15,7 @@ from .._coincident_spikes import (
     repeated_spikes,
     synchronous_spikes,
 )
+from .._spike_cleanup import PARAMETERS
 
 MS = 1e-3
 
@@ -216,6 +217,16 @@ def test_probe_parts():
     assert len(np.unique(probe_parts(positions, 10))) == 64
     assert len(np.unique(probe_parts(positions, 300))) == 1
     assert not len(probe_parts(np.zeros((0, 2)), 150))
+
+
+def test_probe_parts_default_separation():
+    # Four shanks only 150 µm apart, each with two staggered columns of sites 20 µm apart and
+    # two sites far above them: the default separation tells the shanks and the far sites apart.
+    shank = np.array([(17.0 * (i % 2), 10.0 * i) for i in range(14)] + [(0, 290), (0, 450)])
+    positions = np.concatenate([shank + (150.0 * i, 0) for i in range(4)])
+    parts = probe_parts(positions, PARAMETERS['min_separation'][0])
+    assert sorted(np.bincount(parts)) == [1] * 8 + [14] * 4
+    assert [len(np.unique(parts[16 * i : 16 * i + 14])) for i in range(4)] == [1] * 4
 
 
 def _brute_force_synchrony(times, parts, window, min_parts, min_spikes):

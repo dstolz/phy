@@ -173,6 +173,9 @@ cluster label is not implemented.
   that deformed, are not modelled. The shift is removed to the nearest recording site, so a
   shift that is not a multiple of the site spacing lowers the waveform similarity of true
   matches.
+- **The shift is usually underestimated.** The position of a unit is a center of mass of the
+  recording sites, which moves less than the unit does. On simulated sessions of a four-shank
+  probe with sites 20 µm apart, a true shift of 6 µm was estimated at 4.2 µm.
 - **No drift within a session.** Each unit has one mean waveform and one position per session.
 - **Ends of the probe.** A unit near the last sites can leave the probe after a shift; its
   position and waveform are then truncated and its matches are less reliable.

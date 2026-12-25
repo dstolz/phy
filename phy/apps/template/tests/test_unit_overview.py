@@ -46,6 +46,9 @@ class UnitOverviewTests(MinimalControllerTests, unittest.TestCase):
         quality = [a.text() for a in self.gui.get_menu('&Quality').actions()]
         assert 'Unit map (clusters on the probe)' in quality
         assert 'Cell-type scatter (trough-to-peak vs firing rate)' in quality
+        # The Separability View is there too, when there are features.
+        has_features = self.model.features is not None
+        assert ('Separability of the selected clusters' in quality) == has_features
 
     def test_cluster_position_and_waveform_shape(self):
         controller = self.controller

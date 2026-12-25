@@ -78,6 +78,47 @@ def templates_are_normalized(model, totals):
     return bool(median > 0 and np.ptp(norms) <= 1e-2 * median)
 
 
+def comparable_spike_amplitudes(model, spike_ids, totals, normalized, template_amplitude):
+    """Return the amplitude of some spikes on their largest channel, comparable between spikes
+    of different templates.
+
+    What `amplitudes.npy` holds depends on the sorter. When the templates are normalized
+    (Kilosort 1 to 3), it is the factor that scales a template to a spike. Kilosort 4 saves the
+    norm of the spike's features and templates that have the size of the unit: multiplying the
+    two would count the size of the unit twice. A spike's amplitude is then that of its template,
+    scaled by its value in `amplitudes.npy` relative to the mean of the template's spikes, so
+    that the mean over a sorter cluster is its `amp` column.
+
+    Parameters
+    ----------
+    model : TemplateModel
+    spike_ids : array
+    totals : Bunch
+        The output of `template_totals(model)`.
+    normalized : bool
+        The output of `templates_are_normalized(model, totals)`.
+    template_amplitude : function
+        `template_id => amplitude` of a template's waveform, NaN when it has none.
+
+    Returns
+    -------
+    amplitudes : array
+        In the unit of the templates, NaN where unknown; or None without `amplitudes.npy`.
+
+    """
+    values = getattr(model, 'amplitudes', None)
+    if values is None:
+        return None
+    values = np.asarray(values[spike_ids], dtype=np.float64)
+    templates, index = np.unique(np.asarray(model.spike_templates[spike_ids]), return_inverse=True)
+    scale = np.array([template_amplitude(int(t)) for t in templates], dtype=np.float64)
+    if not normalized and len(templates):
+        with np.errstate(divide='ignore', invalid='ignore'):
+            scale = scale / totals.mean_amplitudes[templates]
+        scale[~np.isfinite(scale)] = np.nan
+    return values * scale[index]
+
+
 def cluster_templates(model, spike_ids, totals, counts=None):
     """Return the templates of some spikes and the amplitude of these spikes.
 

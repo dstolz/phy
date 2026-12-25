@@ -114,11 +114,11 @@ def test_merge_summary_agrees_with_similarity_view(qtbot, tempdir, caplog):
 
         # Amplitudes: all spikes of these small clusters, so no sampling note.
         for c, ids in spikes.items():
-            a = model.amplitudes[ids]
+            a = controller._get_comparable_spike_amplitudes(ids)
             assert s.amplitude[c].n == len(ids)
             assert s.amplitude[c].mean == approx(a.mean())
             assert s.amplitude[c].sd == approx(a.std())
-        merged = model.amplitudes[np.concatenate(list(spikes.values()))]
+        merged = controller._get_comparable_spike_amplitudes(np.concatenate(list(spikes.values())))
         assert s.merged_amplitude.mean == approx(merged.mean())
         assert s.merged_amplitude.bimodality == approx(bimodality_coefficient(merged))
         assert s.notes == []

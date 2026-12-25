@@ -38,7 +38,7 @@ tables are hidden or narrow, and one line with the same numbers goes to the log.
 |---|---|
 | **Spikes** | Number of spikes of each cluster, and their sum. |
 | **ContamPct (%)** | Rate of refractory period violations as Kilosort 4 computes `ContamPct`: of each cluster from all its spikes, and of the merged cluster. For two clusters it is the Similarity View's `merged_contam`. **Red** when the merged value is above the higher of the clusters' values: the merge adds violations. |
-| **Amplitude**, **Amp. SD** | Mean and standard deviation of the spike amplitudes of `amplitudes.npy` (the Amplitude View's `template` amplitudes). |
+| **Amplitude**, **Amp. SD** | Mean and standard deviation of the spike amplitudes, in the unit of the `amp` column: the amplitude of each spike's template, scaled by the spike's value in `amplitudes.npy` relative to the template's other spikes. The Amplitude View's `template` amplitudes are the values of `amplitudes.npy` themselves, which do not always compare between templates. |
 | **Amp. bimodality** | Sarle's bimodality coefficient of the amplitudes, `(skewness² + 1) / (excess kurtosis + 3(n−1)²/((n−2)(n−3)))`: 0.33 for a bell-shaped distribution, 0.56 for a flat one, up to 1 for two separate modes. **Red** when the merged cluster's is above 5/9 ≈ 0.56 and above every cluster's own: the merge would put two sizes of spikes in one cluster. |
 | **Amp. D vs** *first* | Ashman's D between the amplitudes of the cluster and of the first cluster, `√2 · \|mean₁ − mean₂\| / √(SD₁² + SD₂²)`. **Red** above 2: the two amplitude distributions are cleanly separated. |
 | **ccg vs** *first* **(%)**, **ccg verdict** | The Similarity View's `ccg` of the cluster with the first cluster (refractoriness ratio of their cross-correlogram: near 0 for one neuron, near 100 for two independent ones), and what it shows: `same` neuron, `different` neurons (**red**) or `too few spikes` to tell. |
@@ -436,10 +436,11 @@ the two clusters.
 Movement, licking and electrical artifacts reach the whole probe at once, and the sorter may
 assign them to many clusters. This search covers all clusters and all spikes.
 
-* **Probe parts more than** (150 µm by default): channels at most this far apart, directly or
+* **Probe parts more than** (100 µm by default): channels at most this far apart, directly or
   through other channels, form one part of the probe. With a separation between the site spacing
-  and the shank spacing, the parts are the physical shanks; 150 µm separates the shanks of the
-  usual multi-shank probes (200 to 250 µm apart). Only the channel positions are used, never the
+  and the shank spacing, the parts are the physical shanks; 100 µm separates the shanks of the
+  usual multi-shank probes (150 to 250 µm apart). A site further than this from all others is a
+  part of its own, even on the same shank. Only the channel positions are used, never the
   shank numbers of `channel_shanks.npy`. The window says how many parts it found and how many
   channels each has: check this first. A cluster belongs to the part of its best channel.
 * **Spikes within ±** (0.5 ms by default), **Spikes on at least** (3 parts by default) and

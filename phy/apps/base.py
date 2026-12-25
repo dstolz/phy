@@ -83,6 +83,7 @@ from ._classifier import (
 from ._cluster_data import (
     cluster_template_waveform,
     cluster_templates,
+    comparable_spike_amplitudes,
     high_pass_filter,
     template_totals,
     templates_are_normalized,
@@ -1888,6 +1889,17 @@ class TemplateMixin:
             normalized = templates_are_normalized(self.model, self._get_template_totals())
             self._templates_normalized = normalized
         return normalized
+
+    def _get_comparable_spike_amplitudes(self, spike_ids):
+        """Return the amplitude of some spikes in the unit of the `amp` column, comparable
+        between spikes of different templates, or None without `amplitudes.npy`."""
+        return comparable_spike_amplitudes(
+            self.model,
+            spike_ids,
+            self._get_template_totals(),
+            self._templates_are_normalized(),
+            self.get_template_amplitude,
+        )
 
     def _get_similarity_waveform(self, cluster_id):
         """Return the mean waveform of a cluster, estimated from its templates.

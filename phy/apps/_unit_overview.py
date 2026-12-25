@@ -333,3 +333,11 @@ class UnitOverviewMixin:
             view = self._show_overview_view(gui, 'CellTypeScatterView')
             if view is not None:
                 view.reset_to_cell_type_preset()
+
+        if self.model.features is not None:
+
+            @actions.add(name='Separability of the selected clusters', alias='separability')
+            def show_separability():
+                """Show whether the selected clusters are separable in feature space, or how
+                well isolated the selected cluster is (opens the Separability View)."""
+                self._show_overview_view(gui, 'SeparabilityView')

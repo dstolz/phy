@@ -40,6 +40,11 @@ from phy.cluster._quality_metrics import (
     sliding_refractory,
 )
 
+from ._cluster_data import (
+    comparable_spike_amplitudes,
+    template_totals,
+    templates_are_normalized,
+)
 from ._unit_feature_source import spikes_digest
 
 logger = logging.getLogger(__name__)
@@ -173,6 +178,9 @@ class QualityMetricsSession:
         self._cache_dirty = False
         self._dataset_id = None
         self._template_amplitudes = {}
+        # Spikes and mean amplitude of every template, and whether templates are normalized.
+        self._totals = None
+        self._normalized = None
         # Clusters to compute, in the order they were asked for.
         self._pending = {}
         self._scheduled = False
@@ -223,9 +231,7 @@ class QualityMetricsSession:
         return self.supervisor.clustering.spikes_per_cluster.get(cluster_id)
 
     def _template_amplitude(self, template_id):
-        """Return the amplitude of a template, by which the amplitudes of its spikes, which
-        are relative to it, are multiplied to compare spikes of different templates."""
-        template_id = int(template_id)
+        """Return the amplitude of a template, NaN if it has none."""
         if template_id not in self._template_amplitudes:
             get = getattr(self.controller, 'get_template_amplitude', None)
             try:
@@ -236,17 +242,16 @@ class QualityMetricsSession:
         return self._template_amplitudes[template_id]
 
     def _spike_amplitudes(self, spike_ids):
-        """Return the amplitude of some spikes: their template scaling amplitude times the
-        amplitude of their template. None without `amplitudes.npy`."""
-        amplitudes = getattr(self.model, 'amplitudes', None)
-        if amplitudes is None:
+        """Return the amplitude of some spikes, comparable between spikes of different
+        templates. None without `amplitudes.npy`."""
+        if getattr(self.model, 'amplitudes', None) is None:
             return None
-        values = np.asarray(amplitudes[spike_ids], dtype=np.float64)
-        templates = np.asarray(self.model.spike_templates[spike_ids])
-        scale = np.ones(len(values))
-        for template_id in np.unique(templates):
-            scale[templates == template_id] = self._template_amplitude(template_id)
-        return values * scale
+        if self._totals is None:
+            self._totals = template_totals(self.model)
+            self._normalized = templates_are_normalized(self.model, self._totals)
+        return comparable_spike_amplitudes(
+            self.model, spike_ids, self._totals, self._normalized, self._template_amplitude
+        )
 
     def _spike_features(self, cluster_id, spike_ids):
         """Return `(first principal component of some spikes on the best channel of their
@@ -700,12 +705,13 @@ def _explain_refractory(rp):
         )
     else:
         lines.append(
-            f'  rp: {RP_TOO_FEW}. Even without a single close pair of spikes, the cluster '
-            f'would not pass: with {threshold} contamination, only '
-            f'{rp["expected_violations"]:.2f} pairs closer than {_ms(rp["rp"])} are expected. '
-            'The metric cannot tell.'
+            f'  rp: {RP_TOO_FEW}. {pairs}: too few spikes to tell whether the contamination is '
+            f'below {threshold}. The metric cannot tell. This is not a failure.'
         )
-        return lines
+        lines.append(
+            f'  Confidence that the contamination is below {threshold}: '
+            f'{rp["confidence"]:.1f} % (more than {confidence} passes).'
+        )
     if rp['min_contamination'] is not None:
         lines.append(
             f'  rp_cont: {rp["min_contamination"]:g} %. The contamination is below this with '

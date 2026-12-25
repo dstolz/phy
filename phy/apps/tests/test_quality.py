@@ -103,6 +103,7 @@ def _synthetic(features=True, seed=0):
         spike_times=times,
         spike_samples=np.round(times * SAMPLE_RATE).astype(np.int64),
         spike_templates=templates,
+        n_templates=5,
         sample_rate=SAMPLE_RATE,
         amplitudes=rng.normal(10, 0.5, n),
         features=pcs if features else None,
@@ -488,7 +489,8 @@ def test_gui_columns_menu_and_state(qtbot, tempdir, params_path):
         assert row[SPLIT_COLUMN] is None
 
         # The tools are in the Quality menu, before the View menu.
-        assert _menu_actions(gui, MENU) == [SHOW_ACTION, EXPLAIN_ACTION, ALPHA_ACTION]
+        actions = [SHOW_ACTION, EXPLAIN_ACTION, ALPHA_ACTION]
+        assert [a for a in _menu_actions(gui, MENU) if a in actions] == actions
         menus = [action.text() for action in gui.menuBar().actions()]
         assert menus.index(MENU) < menus.index('&View')
         show = session.actions.get(SHOW_ACTION)
@@ -630,11 +632,9 @@ def test_gui_values_come_from_the_dataset(qtbot, tempdir, params_path):
         record = session.record(merged)
         assert record['n_sampled'] == record['rp']['n_spikes'] == len(spike_ids)
         assert record['rp']['duration'] == np.ptp(model.spike_times[spike_ids])
-        # Every spike has an amplitude: that of its template times its scaling amplitude.
+        # Every spike has an amplitude, in the unit of the amplitude column.
         assert record['amp']['n'] == len(spike_ids)
-        amplitudes = model.amplitudes[spike_ids] * np.array(
-            [controller.get_template_amplitude(t) for t in model.spike_templates[spike_ids]]
-        )
+        amplitudes = controller._get_comparable_spike_amplitudes(spike_ids)
         assert record['amp']['dip'] == dip_statistic(amplitudes)
         assert 0 < record['amp']['p'] <= 1
         # The features are those of the first component on the best channel, for the spikes
@@ -679,7 +679,8 @@ def test_gui_keeps_a_dataset_column_of_the_same_name(qtbot, tempdir, params_path
         supervisor = controller.supervisor
         assert SPLIT_COLUMN not in supervisor.columns
         assert supervisor.cluster_view._model.row_by_id(2)[RP_COLUMN] == 'mine'
-        assert MENU not in gui._menus
+        # The Quality menu holds the other tools only.
+        assert SHOW_ACTION not in _menu_actions(gui, MENU)
     finally:
         gui.close()
         controller.close()
