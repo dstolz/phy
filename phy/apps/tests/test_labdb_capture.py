@@ -252,7 +252,9 @@ def test_the_history_line_is_written_as_it_always_was(tmp_path):
     session = {**_new_session(), 'dataset_path': str(tmp_path)}
     returned = _append_curation_save(tmp_path, session)
     text = (tmp_path / 'phy_curation_history.jsonl').read_bytes()
-    assert text == (json.dumps(returned, sort_keys=True) + '\n').encode('utf8')
+    # The file is written in text mode, as it always was: the line ends as the platform
+    # ends a line (CR LF on Windows).
+    assert text == (json.dumps(returned, sort_keys=True) + os.linesep).encode('utf8')
     assert set(returned) == set(session) | {'event', 'saved_at'}
     assert returned['event'] == 'curation_saved'
     # When the line cannot be appended there is nothing to name the save by.
