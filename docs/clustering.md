@@ -27,6 +27,37 @@ The preview changes nothing and is not an undo step. While it is shown:
   included: only `P` (leave the preview) and `G` (merge the previewed clusters) work;
 - the views stay interactive: you can zoom, hover and change what they show.
 
+#### Merge summary
+
+The overlay over the cluster tables also shows what the merge would do in numbers, before → after:
+one column for the merged cluster, then one per selected cluster. The status bar indicator repeats
+the contamination (`ContamPct 2.1, 4.0 → 9.3%`), its tooltip holds the whole table for when the
+tables are hidden or narrow, and one line with the same numbers goes to the log.
+
+| Row | Meaning |
+|---|---|
+| **Spikes** | Number of spikes of each cluster, and their sum. |
+| **ContamPct (%)** | Rate of refractory period violations as Kilosort 4 computes `ContamPct`: of each cluster from all its spikes, and of the merged cluster. For two clusters it is the Similarity View's `merged_contam`. **Red** when the merged value is above the higher of the clusters' values: the merge adds violations. |
+| **Amplitude**, **Amp. SD** | Mean and standard deviation of the spike amplitudes of `amplitudes.npy` (the Amplitude View's `template` amplitudes). |
+| **Amp. bimodality** | Sarle's bimodality coefficient of the amplitudes, `(skewness² + 1) / (excess kurtosis + 3(n−1)²/((n−2)(n−3)))`: 0.33 for a bell-shaped distribution, 0.56 for a flat one, up to 1 for two separate modes. **Red** when the merged cluster's is above 5/9 ≈ 0.56 and above every cluster's own: the merge would put two sizes of spikes in one cluster. |
+| **Amp. D vs** *first* | Ashman's D between the amplitudes of the cluster and of the first cluster, `√2 · \|mean₁ − mean₂\| / √(SD₁² + SD₂²)`. **Red** above 2: the two amplitude distributions are cleanly separated. |
+| **ccg vs** *first* **(%)**, **ccg verdict** | The Similarity View's `ccg` of the cluster with the first cluster (refractoriness ratio of their cross-correlogram: near 0 for one neuron, near 100 for two independent ones), and what it shows: `same` neuron, `different` neurons (**red**) or `too few spikes` to tell. |
+| **Shape vs** *first*, **Size vs** *first* | The Similarity View's `shape` and `size` with the first cluster: similarity of the waveforms' shapes (1 for the same shape), and the cluster's waveform size relative to the first cluster's. |
+
+The first cluster is the first one selected (the blue reference in Merge mode). The pair values are
+those of the [Merge evidence](similarity.md#merge-evidence) similarity, from the same computation, so they equal
+the Similarity View's columns for the same pair; the summary computes them for every selected
+cluster, including those beyond the Similarity View's `merge_evidence_n_candidates`. `n/a` marks a
+value that cannot be computed (10 spikes or fewer, no template, no `amplitudes.npy`): it is never
+shown as 0, so a cluster of 10 spikes or fewer has `n/a` here where the `ContamPct` column, like
+Kilosort, has 0. The `ContamPct` column shows the sorter's own value for an unchanged sorter
+cluster; the summary always computes it from the spikes, so that before and after compare.
+
+A line under the table says when values are estimates: `ccg` and the merged `ContamPct` count at
+most about `merge_evidence_max_pairs` (100,000) pairs of spikes per correlogram, in a random but
+repeatable subset of the spikes of large clusters, and the amplitudes are those of at most 10,000
+evenly spaced spikes per cluster. Only values that cross one of the thresholds above are colored.
+
 `G` merges the real clusters, which ends the preview. The preview also works in Merge mode, on the
 clusters staged for the merge. Global views such as the Cluster Scatter View, Raster View and
 Template View keep showing the separate clusters, without highlighting them.

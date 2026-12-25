@@ -24,6 +24,12 @@ behavior they verify rather than listed separately.
   in the database without making the save wait; `phy db-roots` says where the database's storage
   roots are on this computer; `phy db-send` sends the saves that could not be sent yet. Nothing
   changes for a dataset opened any other way. See the [lab database guide](database.md).
+- **Merge summary**: the merge preview (`P`) now shows numbers, before → after, on the overlay of the
+  cluster tables: spike counts, `ContamPct` of each cluster and of the merged cluster, amplitude
+  mean, SD and bimodality, and for each cluster against the first one the `ccg` ratio with its
+  verdict, the amplitude separation, and the waveform `shape` and `size`. Values that cross a
+  documented threshold are red; the status bar indicator shows the contamination before and after.
+  See [Previewing a merge](clustering.md#previewing-a-merge).
 - **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
