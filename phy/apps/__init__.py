@@ -330,6 +330,101 @@ def cli_classifier_status(ctx):
 
 
 # ------------------------------------------------------------------------------
+# Unit matching between sessions
+# ------------------------------------------------------------------------------
+
+
+@phycli.command('match-units')
+@click.argument('params-paths', nargs=-1, required=True, type=click.Path(exists=True))
+@click.option(
+    '-o',
+    '--out-dir',
+    type=click.Path(file_okay=False),
+    help='Directory of the output files (default: the current directory).',
+)
+@click.option(
+    '--threshold',
+    type=click.FloatRange(0, 1),
+    default=0.8,
+    show_default=True,
+    help='Lowest score of an accepted match, between 0 and 1.',
+)
+@click.option(
+    '--max-distance-um',
+    type=click.FloatRange(min=0, min_open=True),
+    default=40.0,
+    show_default=True,
+    help='Largest distance between two matched units, after removing the probe shift, in µm.',
+)
+@click.option(
+    '--max-shift-um',
+    type=click.FloatRange(min=0),
+    default=50.0,
+    show_default=True,
+    help='Largest probe shift between sessions looked for, in µm. 0: do not estimate a shift.',
+)
+@click.option(
+    '--groups',
+    type=click.Choice(['good', 'all']),
+    default='good',
+    show_default=True,
+    help='Units to match: those labelled good, or all those not labelled noise.',
+)
+@click.option(
+    '--no-control',
+    is_flag=True,
+    help='Skip the split-half control within each session.',
+)
+@_python_execution_option
+@click.pass_context
+def cli_match_units(
+    ctx,
+    params_paths,
+    out_dir=None,
+    threshold=0.8,
+    max_distance_um=40.0,
+    max_shift_um=50.0,
+    groups='good',
+    no_control=False,
+    allow_python_execution=False,
+):
+    """Propose which units of several sessions of one probe are the same neurons.
+
+    PARAMS_PATHS are the params.py files of two or more sorted datasets recorded with the
+    same probe, in chronological order. Units are compared from their saved curation and the
+    sorter's templates (waveforms on the channels both sessions have, positions after
+    removing a rigid probe shift, amplitudes, autocorrelograms); the raw data is not read.
+    With more than two sessions, consecutive sessions are matched and the matches are chained
+    into tracked units.
+
+    Writes unit_matches.tsv, unit_matches.html (a report with every match drawn and a
+    control within each session) and, with more than two sessions, tracked_units.tsv.
+    Nothing is written in the datasets: cluster ids and groups are left as they are.
+
+    """
+    from phylib.io.model import load_model
+
+    from phy.cluster._unit_match import MatchParams
+
+    from ._unit_match_report import match_units
+
+    try:
+        match_units(
+            [Path(p) for p in params_paths],
+            out_dir=out_dir,
+            params=MatchParams(
+                threshold=threshold, max_distance_um=max_distance_um, max_shift_um=max_shift_um
+            ),
+            groups=groups,
+            control=not no_control,
+            echo=click.echo,
+            model_kwargs=_config_execution_kwargs(load_model, allow_python_execution),
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+
+
+# ------------------------------------------------------------------------------
 # Kwik GUI
 # ------------------------------------------------------------------------------
 

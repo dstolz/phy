@@ -19,6 +19,7 @@ from phy.cluster.views import ScatterView
 from phy.gui import create_app, run_app
 
 from .._config import _config_execution_kwargs
+from .._unit_match_gui import UnitMatchMixin
 from ..base import BaseController, FeatureMixin, TemplateMixin, TraceMixin, WaveformMixin
 
 logger = logging.getLogger(__name__)
@@ -38,7 +39,9 @@ class TemplateFeatureView(ScatterView):
 # ------------------------------------------------------------------------------
 
 
-class TemplateController(WaveformMixin, FeatureMixin, TemplateMixin, TraceMixin, BaseController):
+class TemplateController(
+    UnitMatchMixin, WaveformMixin, FeatureMixin, TemplateMixin, TraceMixin, BaseController
+):
     """Controller for the Template GUI.
 
     Constructor
