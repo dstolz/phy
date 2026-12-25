@@ -611,6 +611,108 @@ class Worker(QRunnable):
             self.signals.finished.emit()
 
 
+class TaskCancelledError(Exception):
+    """Raised in a task of `LatestTask` when its result is not needed any more."""
+
+
+class LatestTask:
+    """Run functions on the thread pool, one at a time, and give the result of the last one.
+
+    Submitting a function cancels the previous one: its result is dropped, and it stops at its
+    next call of `check()`. A function that waits for its turn is replaced. The results are
+    given on the thread that submitted the functions, the GUI thread, and never after
+    `cancel()`.
+
+    The functions run on another thread: they must work on data that nothing else changes, such
+    as a copy, and must not use any Qt object.
+
+    Constructor
+    -----------
+
+    enable_threading : bool
+        If False, `submit()` runs the function at once, and gives its result before it returns.
+
+    """
+
+    def __init__(self, enable_threading=True):
+        self.enable_threading = enable_threading
+        # The number of the last task: a task with another number is cancelled.
+        self._token = 0
+        self._is_busy = False
+        # The running worker, kept until its signals are received, and the task that waits.
+        self._worker = None
+        self._next = None
+
+    @property
+    def is_busy(self):
+        """Whether a result is expected."""
+        return self._is_busy
+
+    def submit(self, fn, on_result, on_error=None):
+        """Run `fn(check)`, then `on_result(result)`, or `on_error(exception)` if it fails.
+
+        A long function should call `check()`, without argument, between its steps: it raises
+        `TaskCancelledError` when the result is not needed any more.
+
+        """
+        self.cancel()
+        self._is_busy = True
+        self._next = (self._token, fn, on_result, on_error)
+        if self._worker is None:
+            self._start()
+
+    def cancel(self):
+        """Drop the result of the last function submitted, if it was not given yet."""
+        self._token += 1
+        self._is_busy = False
+        self._next = None
+
+    def _start(self):
+        token, fn, on_result, on_error = self._next
+        self._next = None
+
+        def check():
+            if token != self._token:
+                raise TaskCancelledError()
+
+        def run():
+            # The exceptions are returned: a cancelled task is not an error to print.
+            try:
+                check()
+                return fn(check), None
+            except TaskCancelledError:
+                return None, None
+            except Exception as e:
+                logger.debug('Background task failed.', exc_info=True)
+                return None, e
+
+        def done(out):
+            if token != self._token:
+                return
+            self._is_busy = False
+            result, error = out
+            if error is None:
+                on_result(result)
+            elif on_error is not None:
+                on_error(error)
+            else:
+                logger.error('Background task failed: %s', error)
+
+        if not self.enable_threading:
+            done(run())
+            return
+
+        def finished():
+            self._worker = None
+            if self._next is not None:
+                self._start()
+
+        self._worker = Worker(run)
+        self._worker.signals.result.connect(done)
+        self._worker.signals.finished.connect(finished)
+        thread_pool().start(self._worker)
+
+
 class Debouncer:
     """Debouncer to work in a Qt application.
 

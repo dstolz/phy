@@ -5,6 +5,7 @@
 # ------------------------------------------------------------------------------
 
 import logging
+import threading
 
 import numpy as np
 from numpy.testing import assert_array_equal
@@ -13,6 +14,7 @@ from phylib.io.tests.conftest import _make_dataset
 from phylib.utils.event import _EVENT
 from pytest import approx
 
+from phy.apps import _merge_summary
 from phy.cluster._merge_summary import (
     bimodality_coefficient,
     format_summary_html,
@@ -232,3 +234,66 @@ def test_merge_summary_cleanup_on_close(qtbot, tempdir):
         'merge_preview' in callback.__module__ or 'merge_summary' in callback.__module__
         for _, _, callback, _ in _EVENT._callbacks
     )
+
+
+def test_merge_summary_in_the_background(qtbot, tempdir, monkeypatch):
+    controller, gui = _create(tempdir, qtbot)
+    supervisor = controller.supervisor
+    preview = supervisor.merge_preview
+    spike_clusters = supervisor.clustering.spike_clusters.copy()
+    gate = threading.Event()
+    compute = _merge_summary._compute_summary
+    threads = []
+
+    def wait(*args, **kwargs):
+        threads.append(threading.current_thread())
+        gate.wait(10)
+        return compute(*args, **kwargs)
+
+    try:
+        cluster_id, other = _compared_pair(controller)
+        supervisor.select([cluster_id, other])
+        supervisor.block()
+        # The controller does not use other threads: this is the summary to find.
+        assert not preview.enable_threading
+        preview.toggle()
+        expected = format_summary_text(preview.summary)
+        preview.toggle()
+
+        preview.enable_threading = True
+        monkeypatch.setattr(_merge_summary, '_compute_summary', wait)
+        preview.toggle()
+        assert preview.is_active and preview.is_summarizing and preview.summary is None
+        qtbot.waitUntil(lambda: len(threads) == 1)
+        assert threads[0] is not threading.main_thread()
+        # The clusters are hidden while the summary is computed.
+        assert cluster_id not in supervisor.clustering.spikes_per_cluster
+        gate.set()
+        qtbot.waitUntil(lambda: preview.summary is not None)
+        assert format_summary_text(preview.summary) == expected
+        assert preview.summary.notes == []
+        preview.toggle()
+
+        # A part that fails is told, and leaves the others.
+        def fail(*args, **kwargs):
+            raise ValueError('no pairs')
+
+        monkeypatch.setattr(_merge_summary, 'pair_refractoriness', fail)
+        preview.toggle()
+        qtbot.waitUntil(lambda: preview.summary is not None)
+        assert preview.summary.notes == ['Not computed: pairs (no pairs).']
+        assert preview.summary.pairs[other].ccg is None
+        assert preview.summary.contam_pct[cluster_id] is not None
+        preview.toggle()
+
+        # Closing the GUI while the summary is computed.
+        gate.clear()
+        preview.toggle()
+        qtbot.waitUntil(lambda: len(threads) == 3)
+    finally:
+        gui.close()
+        gate.set()
+        qtbot.waitUntil(lambda: preview._summary_task._worker is None)
+        controller.close()
+    assert preview.summary is None and not preview.is_summarizing
+    assert_array_equal(supervisor.clustering.spike_clusters, spike_clusters)

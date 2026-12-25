@@ -4,7 +4,7 @@
 # Imports
 # ------------------------------------------------------------------------------
 
-import logging
+from functools import partial
 
 import numpy as np
 from phylib.utils import Bunch
@@ -16,15 +16,16 @@ from phy.cluster._merge_summary import (
     sample_evenly,
 )
 from phy.cluster._metrics import (
+    estimated_autocorrelogram,
     kilosort_refractoriness,
     pair_refractoriness,
     waveform_shape_similarity,
 )
 
-logger = logging.getLogger(__name__)
-
-# Pairs of spikes counted per correlogram when the controller does not say.
+# Pairs of spikes counted per correlogram, and Kilosort's threshold on the ratio of a
+# cross-correlogram, when the controller does not say.
 _MAX_PAIRS = 100_000
+_CCG_THRESHOLD = 0.25
 
 
 # ------------------------------------------------------------------------------
@@ -37,17 +38,20 @@ class MergeSummarizer:
 
     Call it with the clusters to merge, the first one being the reference of the comparisons
     of pairs, while the clusters still have their spikes (before the merge preview hides
-    them). It changes nothing.
+    them). It reads what the summary needs from the controller, and returns a function without
+    arguments that computes the summary. That function reads neither the clusters nor the
+    caches of the controller, so that it can run on another thread. Nothing changes.
 
     The values are those of the cluster tables: a cluster's contamination is Kilosort 4's, as
     in the `ContamPct` column when phy computes it; the cross-correlogram ratio `ccg`, its
     verdict, the contamination of two clusters merged, and the waveform `shape` and `size`
-    are those of the Merge evidence similarity, from the same per-session caches and with the
-    same bound on the pairs of spikes counted. With more than two clusters, the merged
-    contamination comes from the autocorrelogram of all their spikes, with the same bound.
+    are those of the Merge evidence similarity, computed the same way with the same bound on
+    the pairs of spikes counted. With more than two clusters, the merged contamination comes
+    from the autocorrelogram of all their spikes, with the same bound.
 
     A value that the controller cannot give (no templates, no amplitudes, too few spikes) is
-    None in the summary. A failure of one part leaves the others.
+    None in the summary. A failure of one part leaves the others, and is told in the notes of
+    the summary.
 
     """
 
@@ -59,95 +63,40 @@ class MergeSummarizer:
     def __call__(self, cluster_ids, to=None):
         controller = self.controller
         cluster_ids = [int(c) for c in cluster_ids]
+        # The arrays of spike ids are replaced when the clusters change, never modified.
         spikes_per_cluster = controller.supervisor.clustering.spikes_per_cluster
         spike_ids = {c: spikes_per_cluster[c] for c in cluster_ids}
-        max_pairs = getattr(controller, 'merge_evidence_max_pairs', _MAX_PAIRS)
-
-        contamination = self._part(self._contamination, {}, spike_ids)
-        pairs = self._part(self._pairs, {}, cluster_ids, spike_ids, max_pairs)
-        merged = self._part(self._merged_contamination, None, cluster_ids, spike_ids, pairs)
-        amplitudes, name = self._part(self._amplitudes, ({}, None), spike_ids)
-        return merge_summary(
+        failures = []
+        waveforms, max_lag = _part(failures, self._waveforms, ({}, 0), cluster_ids)
+        amplitudes, name = _part(failures, self._amplitudes, ({}, None), spike_ids)
+        return partial(
+            _compute_summary,
             cluster_ids,
-            {c: len(s) for c, s in spike_ids.items()},
+            spike_ids,
+            np.asarray(controller.model.spike_times),
             to=to,
-            contamination=contamination,
-            merged_contamination=merged,
-            pairs=pairs,
+            max_pairs=getattr(controller, 'merge_evidence_max_pairs', _MAX_PAIRS),
+            ccg_threshold=getattr(controller, 'kilosort_ccg_threshold', _CCG_THRESHOLD),
+            waveforms=waveforms,
+            max_lag=max_lag,
             amplitudes=amplitudes,
             amplitude_name=name,
-            max_pairs=max_pairs,
+            failures=failures,
         )
 
-    def _part(self, compute, default, *args):
-        try:
-            return compute(*args)
-        except Exception as e:  # The summary must never prevent the preview.
-            logger.warning('Merge summary: %s failed: %s.', compute.__name__.strip('_'), e)
-            return default
-
-    def _spike_times(self, spike_ids):
-        return np.asarray(self.controller.model.spike_times)[spike_ids]
-
-    def _contamination(self, spike_ids):
-        """Kilosort's contamination ratio of each cluster, from all its spikes."""
-        cached = getattr(self.controller, '_get_kilosort_refractoriness', None)
-        out = {}
-        for c, ids in spike_ids.items():
-            if cached is not None:
-                metrics = cached(c)
-            else:
-                metrics = kilosort_refractoriness(self._spike_times(ids))
-            out[c] = None if metrics is None else metrics[0]
-        return out
-
-    def _pairs(self, cluster_ids, spike_ids, max_pairs):
-        """Each cluster after the first one, compared with the first one."""
+    def _waveforms(self, cluster_ids):
+        """The waveforms that the Merge evidence similarity compares, for the clusters that
+        have one, and the largest shift between them."""
         controller = self.controller
-        first = cluster_ids[0]
-        evidence = getattr(controller, '_get_merge_evidence', None)
-        get_waveform = getattr(controller, '_get_similarity_waveform', None)
-        reference = get_waveform(first) if get_waveform is not None else None
-        out = {}
-        for c in cluster_ids[1:]:
-            if evidence is not None:
-                metrics = evidence(first, c)
-            else:
-                metrics = pair_refractoriness(
-                    self._spike_times(spike_ids[min(first, c)]),
-                    self._spike_times(spike_ids[max(first, c)]),
-                    max_pairs=max_pairs,
-                )
-            pair = Bunch(shape=None, size=None, metrics=metrics)
-            if metrics is not None:
-                pair.update(
-                    ccg_ratio=metrics.ccg_ratio, verdict=metrics.verdict, thinned=metrics.thinned
-                )
-            waveform = get_waveform(c) if reference is not None else None
-            if waveform is not None:
-                # As `merge_evidence_similarity()`.
-                max_lag = int(
-                    round(controller.similarity_max_lag_ms * 1e-3 * controller.model.sample_rate)
-                )
-                channel_ids = np.union1d(reference.channel_ids, waveform.channel_ids)
-                pair.shape, pair.size = waveform_shape_similarity(
-                    _on_channels(reference, channel_ids),
-                    _on_channels(waveform, channel_ids),
-                    max_lag=max_lag,
-                )
-            out[c] = pair
-        return out
-
-    def _merged_contamination(self, cluster_ids, spike_ids, pairs):
-        """`(ratio, thinned)` of the merged cluster, or None."""
-        if len(cluster_ids) == 2:
-            # The value of the Similarity View's `merged_contam` column.
-            metrics = getattr(pairs.get(cluster_ids[1]), 'metrics', None)
-            if metrics is not None:
-                return metrics.merged_ratio, metrics.thinned
-        merged = np.concatenate([spike_ids[c] for c in cluster_ids])
-        max_pairs = getattr(self.controller, 'merge_evidence_max_pairs', _MAX_PAIRS)
-        return merged_refractoriness(self._spike_times(merged), max_pairs=max_pairs)
+        get = getattr(controller, '_get_similarity_waveform', None)
+        if get is None:
+            return {}, 0
+        waveforms = {c: get(c) for c in cluster_ids}
+        # As `merge_evidence_similarity()`.
+        max_lag = int(
+            round(controller.similarity_max_lag_ms * 1e-3 * controller.model.sample_rate)
+        )
+        return {c: w for c, w in waveforms.items() if w is not None}, max_lag
 
     def _amplitudes(self, spike_ids):
         """The amplitudes of at most `n_spikes_amplitudes` spikes of each cluster, in the unit of
@@ -160,6 +109,121 @@ class MergeSummarizer:
             for c, ids in spike_ids.items()
         }
         return out, 'template'
+
+
+# ------------------------------------------------------------------------------
+# Computation, on any thread
+# ------------------------------------------------------------------------------
+
+
+def _part(failures, compute, default, *args, **kwargs):
+    """Compute a part of the summary. A failure is added to a list: it must never prevent the
+    preview. It is not logged, as the log handlers of the GUI need the GUI thread."""
+    try:
+        return compute(*args, **kwargs)
+    except Exception as e:
+        failures.append(f'Not computed: {compute.__name__.strip("_").replace("_", " ")} ({e}).')
+        return default
+
+
+def _compute_summary(
+    cluster_ids,
+    spike_ids,
+    spike_times,
+    to=None,
+    max_pairs=_MAX_PAIRS,
+    ccg_threshold=_CCG_THRESHOLD,
+    waveforms=None,
+    max_lag=0,
+    amplitudes=None,
+    amplitude_name=None,
+    failures=(),
+):
+    """Return the merge summary of some clusters, from their spikes and waveforms only."""
+    failures = list(failures)
+    times = {c: spike_times[ids] for c, ids in spike_ids.items()}
+    contamination = _part(failures, _contamination, {}, times)
+    pairs = _part(
+        failures, _pairs, {}, cluster_ids, times, max_pairs, ccg_threshold, waveforms, max_lag
+    )
+    merged = _part(
+        failures,
+        _merged_contamination,
+        None,
+        cluster_ids,
+        spike_ids,
+        spike_times,
+        pairs,
+        max_pairs,
+    )
+    summary = merge_summary(
+        cluster_ids,
+        {c: len(s) for c, s in spike_ids.items()},
+        to=to,
+        contamination=contamination,
+        merged_contamination=merged,
+        pairs=pairs,
+        amplitudes=amplitudes,
+        amplitude_name=amplitude_name,
+        max_pairs=max_pairs,
+    )
+    summary.notes.extend(failures)
+    return summary
+
+
+def _contamination(times):
+    """Kilosort's contamination ratio of each cluster, from all its spikes."""
+    out = {}
+    for c, t in times.items():
+        metrics = kilosort_refractoriness(t)
+        out[c] = None if metrics is None else metrics[0]
+    return out
+
+
+def _pairs(cluster_ids, times, max_pairs, ccg_threshold, waveforms, max_lag):
+    """Each cluster after the first one, compared with the first one."""
+    autocorrelograms = {}
+
+    def autocorrelogram(c):
+        if c not in autocorrelograms:
+            autocorrelograms[c] = estimated_autocorrelogram(times[c], max_pairs=max_pairs)
+        return autocorrelograms[c]
+
+    first = cluster_ids[0]
+    out = {}
+    for c in cluster_ids[1:]:
+        # In increasing id order, as `_get_merge_evidence()` of the controller: the random
+        # subsets of large clusters depend on the order.
+        pair = (min(first, c), max(first, c))
+        metrics = pair_refractoriness(
+            *(times[i] for i in pair),
+            max_pairs=max_pairs,
+            ccg_threshold=ccg_threshold,
+            autocorrelograms=[autocorrelogram(i) for i in pair],
+        )
+        out[c] = Bunch(shape=None, size=None, metrics=metrics)
+        if metrics is not None:
+            out[c].update(
+                ccg_ratio=metrics.ccg_ratio, verdict=metrics.verdict, thinned=metrics.thinned
+            )
+        if first in waveforms and c in waveforms:
+            a, b = waveforms[first], waveforms[c]
+            channel_ids = np.union1d(a.channel_ids, b.channel_ids)
+            out[c].shape, out[c].size = waveform_shape_similarity(
+                _on_channels(a, channel_ids), _on_channels(b, channel_ids), max_lag=max_lag
+            )
+    return out
+
+
+def _merged_contamination(cluster_ids, spike_ids, spike_times, pairs, max_pairs):
+    """`(ratio, thinned)` of the merged cluster, or None."""
+    if len(cluster_ids) == 2:
+        # The value of the Similarity View's `merged_contam` column.
+        metrics = getattr(pairs.get(cluster_ids[1]), 'metrics', None)
+        if metrics is not None:
+            return metrics.merged_ratio, metrics.thinned
+    merged = np.concatenate([spike_ids[c] for c in cluster_ids])
+    return merged_refractoriness(spike_times[merged], max_pairs=max_pairs)
 
 
 def _on_channels(waveform, channel_ids):

@@ -1,6 +1,7 @@
 """Test the search of double-counted and synchronous spikes."""
 
 import numpy as np
+from pytest import raises
 
 from .._coincident_spikes import (
     chance_synchrony,
@@ -9,6 +10,7 @@ from .._coincident_spikes import (
     coincident_pairs,
     count_synchrony,
     find_double_counted,
+    find_synchrony,
     group_events,
     neighbour_clusters,
     probe_parts,
@@ -315,3 +317,57 @@ def test_chance_synchrony():
     assert found > 50
     assert 0.7 < found / shifted < 1.4
     assert chance_synchrony([], [], MS, 2) == (0, 0)
+
+
+def test_find_synchrony():
+    # Two events: of the clusters 1, 2 and 3, and of the clusters 1, 2 and 4. The clusters 1
+    # to 4 are on the parts 0 to 2 of the probe, and cluster 7 is nowhere.
+    times = np.array([1.0, 1.0001, 1.0002, 2.0, 3.0, 3.0001, 3.0002, 3.0003])
+    clusters = np.array([1, 2, 3, 1, 1, 7, 2, 4])
+    parts = {1: 0, 2: 1, 3: 2, 4: 2}
+    found = find_synchrony(times, clusters, parts, 0.5 * MS, 3)
+    np.testing.assert_array_equal(found.spike_ids, [0, 1, 2, 4, 6, 7])
+    np.testing.assert_array_equal(found.events, [0, 0, 0, 1, 1, 1])
+    assert found.n_events == 2 and found.n_spikes == len(times)
+    # The clusters with the most spikes first.
+    assert found.clusters.tolist() == [1, 2, 3, 4] and found.counts.tolist() == [2, 2, 1, 1]
+    assert found.counted.all() and found.spike_parts.tolist() == [0, 1, 2, 0, 0, -1, 1, 2]
+
+    # The spikes of a noise cluster take part in the events, and are not returned.
+    found = find_synchrony(times, clusters, parts, 0.5 * MS, 3, noise_clusters=[2])
+    np.testing.assert_array_equal(found.spike_ids, [0, 2, 4, 7])
+    assert found.n_events == 2
+    # An event of noise spikes only is not an event to show.
+    found = find_synchrony(times, clusters, parts, 0.5 * MS, 3, noise_clusters=[1, 2, 3])
+    np.testing.assert_array_equal(found.spike_ids, [7])
+    assert found.n_events == 1 and found.events.tolist() == [0]
+
+    # Nothing to find.
+    for args in ((times, clusters, {}), (times[:0], clusters[:0], parts)):
+        found = find_synchrony(*args, 0.5 * MS, 3)
+        assert not len(found.spike_ids) and found.n_events == 0 and not len(found.clusters)
+
+
+def test_searches_can_be_stopped():
+    rng = np.random.default_rng(0)
+    times = np.sort(rng.uniform(0, 10, 3000))
+    clusters = rng.integers(0, 3, len(times))
+    spikes = {c: np.flatnonzero(clusters == c) for c in range(3)}
+    parts = {0: 0, 1: 1, 2: 2}
+    n_calls = [0]
+
+    def stop():
+        n_calls[0] += 1
+        if n_calls[0] == 2:
+            raise InterruptedError()
+
+    searches = (
+        lambda: find_double_counted(times, spikes, [(0, 1), (0, 2)], 2 * MS, check=stop),
+        lambda: find_synchrony(times, clusters, parts, 2 * MS, 3, check=stop),
+        lambda: chance_synchrony(times, clusters, 2 * MS, 3, check=stop),
+    )
+    for search in searches:
+        n_calls[0] = 0
+        with raises(InterruptedError):
+            search()
+        assert n_calls[0] == 2

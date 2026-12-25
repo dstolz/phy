@@ -1,8 +1,11 @@
 """Test the spike cleanup, the search of double-counted and synchronous spikes, in a GUI."""
 
+import threading
+
 import numpy as np
 from phylib.utils import connect, unconnect
 
+from phy.cluster import _spike_cleanup
 from phy.cluster._spike_cleanup import NEIGHBOURS, SELECTED, SYNCHRONY
 from phy.cluster.views import AmplitudeView, FeatureView, TraceView, WaveformView
 
@@ -407,5 +410,255 @@ def test_spike_cleanup_state_and_limits(qtbot, tempdir):
         assert controller.spike_cleanup.parameters['duplicate_window'] == 0.4
         assert controller.spike_cleanup.parameters['min_parts'] == 4
     finally:
+        gui.close()
+        controller.close()
+
+
+# ------------------------------------------------------------------------------
+# Searches on another thread
+# ------------------------------------------------------------------------------
+
+
+class _Gate:
+    """Make a function of the spike cleanup wait on its thread until `open()`."""
+
+    def __init__(self, monkeypatch, name):
+        self.n_calls = 0
+        self._event = threading.Event()
+        function = getattr(_spike_cleanup, name)
+
+        def wait(*args, **kwargs):
+            assert threading.current_thread() is not threading.main_thread()
+            self.n_calls += 1
+            self._event.wait(10)
+            return function(*args, **kwargs)
+
+        monkeypatch.setattr(_spike_cleanup, name, wait)
+
+    def open(self):
+        self._event.set()
+
+    def close(self):
+        self._event.clear()
+
+
+def test_spike_cleanup_searches_in_the_background(qtbot, tempdir, monkeypatch):
+    controller, _, _ = _controller(tempdir)
+    supervisor = controller.supervisor
+    gui = controller.create_gui(do_prompt_save=False)
+    cleanup = controller.spike_cleanup
+    gate = None
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        supervisor.select([_FIRST, _SECOND])
+        supervisor.block()
+        amplitude = gui.list_views(AmplitudeView)[0]
+        amplitude.amplitudes_type = 'template'
+        amplitude.plot()
+        before = supervisor.clustering.spike_clusters.copy()
+
+        # The controller does not use other threads: these are the results to find.
+        assert not cleanup._task.enable_threading
+        assert cleanup.find_double_counted_spikes() and not cleanup.is_searching
+        expected = cleanup.spike_ids.copy()
+        n_pairs = len(cleanup.duplicates.pairs)
+        cleanup.set_parameter('duplicate_window', 1.0)
+        expected_1ms = cleanup.spike_ids.copy()
+        assert len(expected) and not np.array_equal(expected, expected_1ms)
+        cleanup.exit()
+
+        cleanup._task.enable_threading = True
+        gate = _Gate(monkeypatch, 'find_double_counted')
+        assert cleanup.find_double_counted_spikes()
+        panel = cleanup.panel
+        qtbot.waitUntil(lambda: gate.n_calls == 1)
+
+        def check_searching():
+            # The panel says so and holds no number of an earlier search, and nothing is
+            # orange, so there is nothing to move.
+            assert cleanup.is_searching and cleanup.is_active
+            assert panel.duplicate_summary.text() == 'Comparing the spikes of the clusters…'
+            assert not panel.duplicate_table.isEnabled()
+            assert panel.apply.text() == 'Searching…' and not panel.apply.isEnabled()
+            assert cleanup.duplicates is None and not len(cleanup.spike_ids)
+            assert not len(amplitude._split_preview_spike_ids)
+            assert cleanup.move_to_noise() == 0
+            assert 'still running' in gui.status_message
+            np.testing.assert_array_equal(supervisor.clustering.spike_clusters, before)
+
+        check_searching()
+        assert panel.duplicate_table.rowCount() == 0
+        assert 'smaller amplitude' in panel.duplicate_help.text()
+
+        # A change of the window during the search replaces it: only the spikes of the last
+        # window are ever shown.
+        shown = []
+
+        @connect(event='split_preview_changed', sender=cleanup)
+        def on_split_preview_changed(sender, contains=None):
+            shown.append(cleanup.spike_ids.copy())
+
+        cleanup.set_parameter('duplicate_window', 0.25)
+        gate.open()
+        qtbot.waitUntil(lambda: not cleanup.is_searching)
+        unconnect(on_split_preview_changed)
+        assert gate.n_calls == 2
+        np.testing.assert_array_equal(cleanup.spike_ids, expected)
+        assert all(not len(ids) or np.array_equal(ids, expected) for ids in shown)
+        np.testing.assert_array_equal(amplitude._split_preview_spike_ids, expected)
+        assert panel.duplicate_table.isEnabled()
+        assert panel.duplicate_table.rowCount() == n_pairs
+        assert panel.apply.isEnabled() and f'{len(expected)} spikes' in panel.apply.text()
+
+        # As soon as a slider moves, the spikes shown are not those of its window.
+        gate.close()
+        cleanup.set_parameter('duplicate_window', 1.0, delay=True)
+        assert cleanup.is_searching and not panel.apply.isEnabled()
+        assert cleanup.move_to_noise() == 0
+        qtbot.waitUntil(lambda: gate.n_calls == 3)
+        # The previous spikes do not stay in the views during a long search.
+        qtbot.waitUntil(lambda: not len(amplitude._split_preview_spike_ids))
+        check_searching()
+        gate.open()
+        qtbot.waitUntil(lambda: not cleanup.is_searching)
+        np.testing.assert_array_equal(cleanup.spike_ids, expected_1ms)
+
+        # Unchecking a pair keeps the pairs listed during the search, disabled.
+        row = [p.is_within for p in cleanup.duplicates.pairs].index(False)
+        assert panel.duplicate_table.item(row, 0).checkState() == 2
+        gate.close()
+        panel.duplicate_table.item(row, 0).setCheckState(0)
+        qtbot.waitUntil(lambda: not panel.duplicate_table.isEnabled())
+        assert panel.duplicate_table.rowCount() == n_pairs
+        check_searching()
+        gate.open()
+        qtbot.waitUntil(lambda: not cleanup.is_searching)
+        assert panel.duplicate_table.item(row, 0).checkState() == 0
+        assert len(cleanup.spike_ids) < len(expected_1ms)
+
+        # The clusters change during the search: its result, of clusters that do not exist
+        # any more, is dropped, and the new clusters are searched.
+        gate.close()
+        n_calls = gate.n_calls
+        cleanup.update()
+        qtbot.waitUntil(lambda: gate.n_calls == n_calls + 1)
+        supervisor.merge([_FIRST, _SECOND])
+        supervisor.block()
+        merged = supervisor.clustering.spike_clusters[expected[0]]
+        assert cleanup.is_searching
+        gate.open()
+        qtbot.waitUntil(lambda: not cleanup.is_searching)
+        clusters = {c for p in cleanup.duplicates.pairs for c in (p.cluster_a, p.cluster_b)}
+        assert merged in clusters and clusters == set(supervisor.selected)
+        # What is shown is what moves.
+        moved = cleanup.spike_ids.copy()
+        assert len(moved) and cleanup.move_to_noise() == len(moved)
+        supervisor.block()
+        after = supervisor.clustering.spike_clusters
+        np.testing.assert_array_equal(np.flatnonzero(after == after[moved[0]]), moved)
+        qtbot.waitUntil(lambda: not cleanup.is_searching)
+
+        # Leaving during a search drops it.
+        gate.close()
+        n_calls = gate.n_calls
+        cleanup.update()
+        qtbot.waitUntil(lambda: gate.n_calls == n_calls + 1)
+        cleanup.exit()
+        assert not cleanup.is_searching
+        gate.open()
+        qtbot.waitUntil(lambda: cleanup._task._worker is None)
+        assert cleanup.duplicates is None and not len(cleanup.spike_ids)
+        assert not cleanup.is_active and not panel.isVisible()
+
+        # Closing the GUI during a search too.
+        gate.close()
+        n_calls = gate.n_calls
+        cleanup.find_double_counted_spikes()
+        qtbot.waitUntil(lambda: gate.n_calls == n_calls + 1)
+    finally:
+        gui.close()
+        if gate is not None:
+            gate.open()
+        qtbot.waitUntil(lambda: cleanup._task._worker is None)
+        controller.close()
+    assert cleanup.duplicates is None and cleanup.panel is None and not cleanup._handlers
+
+
+def test_synchronous_artifacts_in_the_background(qtbot, tempdir, monkeypatch):
+    controller, _, _ = _controller(tempdir)
+    supervisor = controller.supervisor
+    gui = controller.create_gui(default_views=(), do_prompt_save=False)
+    cleanup = controller.spike_cleanup
+    search = None
+    try:
+        supervisor.select([_ARTIFACT[0]])
+        supervisor.block()
+        cleanup.find_synchronous_artifacts()
+        expected, events = cleanup.spike_ids.copy(), cleanup.synchrony.events.copy()
+        qtbot.waitUntil(lambda: cleanup.expected_synchrony() is not None)
+        chance = cleanup.expected_synchrony()
+        first = expected[events == 0]
+        clusters = set(supervisor.clustering.spike_clusters[first].tolist())
+        cleanup.exit()
+
+        cleanup._task.enable_threading = True
+        search = _Gate(monkeypatch, 'find_synchrony')
+        count = _Gate(monkeypatch, 'chance_synchrony')
+        # The next event is shown when the search that it needs is done.
+        cleanup.actions.get('Next synchronous event').trigger()
+        panel = cleanup.panel
+        assert cleanup.is_searching and cleanup.synchrony is None
+        assert 'Searching the' in panel.synchrony_summary.text()
+        assert not panel.next_event.isEnabled() and not panel.synchrony_table.isEnabled()
+        assert supervisor.selected == [_ARTIFACT[0]]
+        # The search covers all clusters: another selection does not start it again.
+        qtbot.waitUntil(lambda: search.n_calls == 1)
+        supervisor.select([_ARTIFACT[1]])
+        supervisor.block()
+        assert cleanup.is_searching
+        search.open()
+        qtbot.waitUntil(lambda: not cleanup.is_searching)
+        assert search.n_calls == 1
+        np.testing.assert_array_equal(cleanup.spike_ids, expected)
+        supervisor.block()
+        assert set(supervisor.selected) == clusters
+        assert panel.event_label.text().startswith('Event 1 of')
+        assert panel.next_event.isEnabled() and panel.synchrony_table.isEnabled()
+
+        # The chance level is counted on the other thread as well. The spikes found can be
+        # moved meanwhile.
+        qtbot.waitUntil(lambda: count.n_calls == 1)
+        assert not cleanup.is_searching and panel.apply.isEnabled()
+        assert 'By chance: computing' in panel.synchrony_summary.text()
+        # A new search stops the count, whose result is not added to the new one.
+        cleanup.set_parameter('synchrony_window', 0.5)
+        count.open()
+        qtbot.waitUntil(lambda: cleanup.expected_synchrony() is not None)
+        assert len(cleanup.synchrony.chance) == _spike_cleanup.N_SHUFFLES
+        assert cleanup.expected_synchrony() == chance
+        np.testing.assert_array_equal(cleanup.spike_ids, expected)
+
+        # The merge preview shows clusters that do not exist: the spike cleanup leaves.
+        supervisor.select([_ARTIFACT[0], _ARTIFACT[1]])
+        supervisor.block()
+        supervisor.merge_preview.enter()
+        assert supervisor.merge_preview.is_active and not cleanup.is_active
+        supervisor.merge_preview.exit()
+
+        # A search that fails says so, and leaves nothing to move.
+        def fail(*args, **kwargs):
+            raise RuntimeError('no memory')
+
+        monkeypatch.setattr(_spike_cleanup, 'find_synchrony', fail)
+        cleanup.find_synchronous_artifacts()
+        qtbot.waitUntil(lambda: not cleanup.is_searching)
+        assert 'failed: no memory' in panel.synchrony_summary.text()
+        assert cleanup.synchrony is None and not panel.apply.isEnabled()
+        assert cleanup.move_to_noise() == 0
+    finally:
+        if search is not None:
+            search.open()
+            count.open()
         gui.close()
         controller.close()

@@ -4,6 +4,8 @@
 # Imports
 # ------------------------------------------------------------------------------
 
+import threading
+
 import numpy as np
 from numpy.testing import assert_allclose, assert_array_equal
 from phylib.utils import Bunch
@@ -359,3 +361,91 @@ def test_supervisor_merge_preview_summary_function(qtbot, gui, supervisor):  # n
     preview.toggle()
     assert not preview.is_active
     assert_allclose(supervisor.n_spikes(to), 4)
+
+
+def test_supervisor_merge_preview_summary_in_the_background(qtbot, gui, supervisor):  # noqa: F811
+    _select(supervisor, [30], [20])
+    preview = supervisor.merge_preview
+    gate = threading.Event()
+    n_calls = [0]
+
+    def summarize(cluster_ids, to=None):
+        # The clusters are read here, while they still have their spikes.
+        assert supervisor.clustering.merge_preview is None
+        n_spikes = {c: supervisor.n_spikes(c) for c in cluster_ids}
+
+        def compute():
+            assert threading.current_thread() is not threading.main_thread()
+            n_calls[0] += 1
+            gate.wait(10)
+            return merge_summary(cluster_ids, n_spikes, to=to, merged_contamination=(0.3, False))
+
+        return compute
+
+    def overlay():
+        return supervisor.cluster_view._interaction_overlay.text()
+
+    preview.summary_function = summarize
+    try:
+        # The preview is shown at once, without the summary.
+        preview.toggle()
+        to = supervisor.clustering.merge_preview.to
+        assert preview.is_active and preview.is_summarizing and preview.summary is None
+        assert 'Press P to leave the preview, G to merge.' in overlay()
+        assert 'Computing the merge summary…' in overlay()
+        assert preview._indicator.toolTip() == 'Computing the merge summary…'
+        assert 'as 31. Computing the summary… Press P to leave.' in preview._indicator.text()
+        qtbot.waitUntil(lambda: n_calls[0] == 1)
+        gate.set()
+        qtbot.waitUntil(lambda: preview.summary is not None)
+        assert not preview.is_summarizing
+        assert preview.summary.n_spikes == {30: 2, 20: 2} and preview.summary.to == to
+        assert format_summary_html(preview.summary) in overlay()
+        assert 'Computing' not in overlay() + preview._indicator.toolTip()
+        assert '30.0%' in preview._indicator.text()
+        assert 'Press P to leave' in gui.status_message
+        preview.toggle()
+
+        # Leaving the preview does not wait for the summary, which is dropped: it is not that
+        # of the next preview.
+        gate.clear()
+        preview.toggle()
+        qtbot.waitUntil(lambda: n_calls[0] == 2)
+        preview.toggle()
+        assert not preview.is_active and not preview.is_summarizing
+        _select(supervisor, [30], [11])
+        preview.toggle()
+        gate.set()
+        qtbot.waitUntil(lambda: preview.summary is not None)
+        assert preview.summary.cluster_ids == [30, 11] and n_calls[0] == 3
+        preview.toggle()
+
+        # Merging does not wait for it either.
+        gate.clear()
+        preview.toggle()
+        qtbot.waitUntil(lambda: n_calls[0] == 4)
+        supervisor.actions.merge()
+        supervisor.block()
+        assert supervisor.clustering.merge_preview is None
+        assert supervisor.n_spikes(to) == 4
+        gate.set()
+        qtbot.waitUntil(lambda: preview._summary_task._worker is None)
+        assert preview.summary is None and preview._indicator is None
+        assert not supervisor.cluster_view._interaction_overlay.isVisible()
+
+        # A failure leaves the preview without a summary.
+        def fail(cluster_ids, to=None):
+            def compute():
+                raise RuntimeError('no summary')
+
+            return compute
+
+        preview.summary_function = fail
+        _select(supervisor, [to], [10])
+        preview.toggle()
+        qtbot.waitUntil(lambda: not preview.is_summarizing)
+        assert preview.is_active and preview.summary is None
+        assert 'Computing' not in overlay() and overlay().startswith('MERGE PREVIEW\n')
+        preview.toggle()
+    finally:
+        gate.set()

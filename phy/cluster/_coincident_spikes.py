@@ -39,6 +39,10 @@ EXCESS_MIN_COUNT = 5
 # ------------------------------------------------------------------------------
 
 
+def _no_check():
+    """The default `check` of the long searches: they are never stopped."""
+
+
 def _as_times(times):
     return np.asarray(times, dtype=np.float64).ravel()
 
@@ -264,7 +268,13 @@ def cluster_ranking(cluster_ids, n_spikes, amplitudes=None):
 
 
 def find_double_counted(
-    spike_times, spikes_per_cluster, pairs, window, amplitudes=None, included=None
+    spike_times,
+    spikes_per_cluster,
+    pairs,
+    window,
+    amplitudes=None,
+    included=None,
+    check=_no_check,
 ):
     """Find the spikes counted twice in pairs of clusters.
 
@@ -293,6 +303,8 @@ def find_double_counted(
     included : function
         `included(pair)` tells whether the duplicates of a `PairCoincidences` are taken. By
         default, they are when the pair has more coincidences than chance.
+    check : function
+        `check()` is called before every pair. An exception that it raises stops the search.
 
     Returns
     -------
@@ -318,6 +330,7 @@ def find_double_counted(
     for a, b in pairs:
         if (a, b) in results or (b, a) in results:
             continue
+        check()
         if a == b:
             statistic = coincidence_statistic(times[a], window=window)
             n_coincident = len(repeated_spikes(times[a], window))
@@ -349,6 +362,7 @@ def find_double_counted(
         for (a, b), result in results.items():
             if a == b or not result.included or result.loser != loser:
                 continue
+            check()
             keeper = a if b == loser else b
             # The keeper ranks higher: the spikes it keeps are final.
             keeper_index = np.flatnonzero(kept[keeper])
@@ -443,7 +457,7 @@ def probe_parts(channel_positions, min_separation):
     return renumber[labels]
 
 
-def synchronous_spikes(spike_times, spike_parts, window, min_parts, min_spikes=0):
+def synchronous_spikes(spike_times, spike_parts, window, min_parts, min_spikes=0, check=_no_check):
     """Find the spikes that occur at once on several parts of the probe.
 
     A synchronous event has a central spike with spikes of at least `min_parts` parts of the
@@ -463,6 +477,9 @@ def synchronous_spikes(spike_times, spike_parts, window, min_parts, min_spikes=0
         In seconds.
     min_parts : int
     min_spikes : int
+    check : function
+        `check()` is called before every pass over the spikes. An exception that it raises
+        stops the search.
 
     Returns
     -------
@@ -490,6 +507,7 @@ def synchronous_spikes(spike_times, spike_parts, window, min_parts, min_spikes=0
     n_parts = np.zeros(len(candidates), dtype=np.int32)
     cumulated = np.zeros(n + 1, dtype=np.int32)
     for part in present:
+        check()
         np.cumsum(parts == part, dtype=np.int32, out=cumulated[1:])
         n_parts += cumulated[last_c] > cumulated[first_c]
     centre = np.zeros(n, dtype=bool)
@@ -549,8 +567,86 @@ def count_synchrony(spike_times, flagged, window, counted=None):
     return len(np.unique(events)), len(events)
 
 
+def find_synchrony(
+    spike_times,
+    spike_clusters,
+    cluster_parts,
+    window,
+    min_parts,
+    min_spikes=0,
+    noise_clusters=(),
+    check=_no_check,
+):
+    """Find the synchronous events of the spikes of all clusters (see `synchronous_spikes`).
+
+    The spikes of the noise clusters take part in the events, but are not returned: they are
+    in noise already.
+
+    Parameters
+    ----------
+
+    spike_times : array-like
+        Sorted spike times, in seconds.
+    spike_clusters : array-like
+        The cluster of every spike.
+    cluster_parts : dict
+        Maps the cluster ids to their part of the probe, from 0. The spikes of the other
+        clusters are left out.
+    window, min_parts, min_spikes, check
+        As in `synchronous_spikes`.
+    noise_clusters : list
+
+    Returns
+    -------
+
+    found : Bunch
+        `spike_ids` (sorted), `events` (the event of each of these spikes, from 0), `n_events`,
+        `clusters` and `counts` (the clusters of these spikes and how many each has, the
+        largest number first), `n_spikes` (the number of spikes searched), and `spike_parts`
+        and `counted`, the arguments of `chance_synchrony`.
+
+    """
+    times = _as_times(spike_times)
+    spike_clusters = np.asarray(spike_clusters)
+    size = int(max([-1, *cluster_parts, *noise_clusters, spike_clusters.max(initial=-1)])) + 1
+    part_of_cluster = np.full(size, -1, dtype=np.int64)
+    for cluster_id, part in cluster_parts.items():
+        part_of_cluster[cluster_id] = part
+    is_noise = np.zeros(size, dtype=bool)
+    is_noise[np.asarray(list(noise_clusters), dtype=np.int64)] = True
+    spike_parts = part_of_cluster[spike_clusters]
+    counted = ~is_noise[spike_clusters]
+
+    flagged = synchronous_spikes(times, spike_parts, window, min_parts, min_spikes, check=check)
+    # The events are those of all the flagged spikes: one with noise spikes in the middle is
+    # still one event.
+    ids = np.flatnonzero(flagged).astype(np.int64)
+    events = group_events(times[ids], window)
+    ids, events = ids[counted[ids]], events[counted[ids]]
+    events = np.unique(events, return_inverse=True)[1] if len(events) else events
+    clusters, counts = np.unique(spike_clusters[ids], return_counts=True)
+    order = np.lexsort((clusters, -counts))
+    return Bunch(
+        spike_ids=ids,
+        events=events,
+        n_events=int(events[-1]) + 1 if len(events) else 0,
+        clusters=clusters[order],
+        counts=counts[order],
+        n_spikes=len(times),
+        spike_parts=spike_parts,
+        counted=counted,
+    )
+
+
 def chance_synchrony(
-    spike_times, spike_parts, window, min_parts, min_spikes=0, counted=None, seed=0
+    spike_times,
+    spike_parts,
+    window,
+    min_parts,
+    min_spikes=0,
+    counted=None,
+    seed=0,
+    check=_no_check,
 ):
     """Count the synchronous events of spike trains shifted between the parts of the probe:
     one draw of what chance gives.
@@ -558,7 +654,7 @@ def chance_synchrony(
     Parameters
     ----------
 
-    spike_times, spike_parts, window, min_parts, min_spikes
+    spike_times, spike_parts, window, min_parts, min_spikes, check
         As in `synchronous_spikes`.
     counted : array-like
         A boolean for every spike: only these spikes are counted, though all take part.
@@ -577,6 +673,7 @@ def chance_synchrony(
         return 0, 0
     rng = np.random.default_rng(seed)
     times, shifted_parts, order = shifted_spike_times(spike_times, parts, n_parts, window, rng)
-    flagged = synchronous_spikes(times, shifted_parts, window, min_parts, min_spikes)
+    check()
+    flagged = synchronous_spikes(times, shifted_parts, window, min_parts, min_spikes, check=check)
     counted = np.asarray(counted, dtype=bool)[order] if counted is not None else None
     return count_synchrony(times, flagged, window, counted=counted)
