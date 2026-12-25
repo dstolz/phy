@@ -2127,6 +2127,19 @@ Restore a visual order by name, tolerating changed plugin columns.
 
 ---
 
+#### Table.set_column_texts
+
+
+**`Table.set_column_texts(self, texts)`**
+
+Give the longest text expected in some columns, as `{name: text}`.
+
+The widths of the columns are fitted once, to the first rows. This leaves enough room in
+a column whose values are computed later. It has an effect once per column and text, so
+that a column that the user made narrower stays so.
+
+---
+
 #### Table.set_highlighted_ids
 
 
@@ -2672,15 +2685,6 @@ Return the window size in pixels.
 **`BaseCanvas.get_visual(self, key)`**
 
 Get a visual from its key.
-
----
-
-#### BaseCanvas.grabFramebuffer
-
-
-**`BaseCanvas.grabFramebuffer(self)`**
-
-
 
 ---
 
@@ -4604,15 +4608,6 @@ Return the window size in pixels.
 **`PlotCanvas.get_visual(self, key)`**
 
 Get a visual from its key.
-
----
-
-#### PlotCanvas.grabFramebuffer
-
-
-**`PlotCanvas.grabFramebuffer(self)`**
-
-
 
 ---
 
@@ -8137,6 +8132,19 @@ Return the row selection produced by navigation without mutating the table.
 **`ClusterView.set_column_order(self, names)`**
 
 Restore a visual order by name, tolerating changed plugin columns.
+
+---
+
+#### ClusterView.set_column_texts
+
+
+**`ClusterView.set_column_texts(self, texts)`**
+
+Give the longest text expected in some columns, as `{name: text}`.
+
+The widths of the columns are fitted once, to the first rows. This leaves enough room in
+a column whose values are computed later. It has an effect once per column and text, so
+that a column that the user made narrower stays so.
 
 ---
 
@@ -12406,6 +12414,19 @@ Return the row selection produced by navigation without mutating the table.
 **`SimilarityView.set_column_order(self, names)`**
 
 Restore a visual order by name, tolerating changed plugin columns.
+
+---
+
+#### SimilarityView.set_column_texts
+
+
+**`SimilarityView.set_column_texts(self, texts)`**
+
+Give the longest text expected in some columns, as `{name: text}`.
+
+The widths of the columns are fitted once, to the first rows. This leaves enough room in
+a column whose values are computed later. It has an effect once per column and text, so
+that a column that the user made narrower stays so.
 
 ---
 

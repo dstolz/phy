@@ -132,10 +132,13 @@ class UnitMatchTests(MinimalControllerTests, unittest.TestCase):
         self.supervisor.block()
         assert view.table.get_selected_ids() == [other]
         assert f'unit {other}' in view.match_figure.get_suptitle()
-        # A cluster that is not in the table (noise) leaves the view as it is.
+        # A cluster that is not in the table (noise) does not keep the match of another one.
         self.supervisor.select([2])
         self.supervisor.block()
-        assert view.table.get_selected_ids() == [other]
+        assert view.table.get_selected_ids() == []
+        assert not view.match_figure.axes
+        assert 'Unit 2 was not matched' in view.match_figure.texts[0].get_text()
+        assert 'Only units labelled good' in view.info.text()
 
     def test_unit_match_4_export(self):
         cls = self.__class__

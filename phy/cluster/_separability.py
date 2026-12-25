@@ -146,8 +146,10 @@ def complete_features(features, channels):
     """
     features = _as_3d(features)
     channels = np.asarray(channels, dtype=np.int64)
-    x = features[:, channels, :].reshape((len(features), -1))
-    rows = np.isfinite(x).all(axis=1) if x.shape[1] else np.zeros(len(x), dtype=bool)
+    n_spikes, _, n_pcs = features.shape
+    # Not `-1`: a cluster that has just lost all its spikes has no value to infer it from.
+    x = features[:, channels, :].reshape((n_spikes, len(channels) * n_pcs))
+    rows = np.isfinite(x).all(axis=1) if x.shape[1] else np.zeros(n_spikes, dtype=bool)
     return x[rows], rows
 
 

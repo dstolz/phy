@@ -830,6 +830,7 @@ class Table(QWidget):
         self._batch_update_depth = 0
         self._fit_columns_pending = False
         self._column_widths_fitted = False
+        self._column_texts = {}
         self._row_height_fitted = False
         self.skip_masked = bool(skip_masked)
         self._drag_role = None
@@ -1204,6 +1205,7 @@ class Table(QWidget):
             if self._model.rowCount():
                 self.table_view.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
                 self._column_widths_fitted = True
+                self._widen_columns(self._column_texts)
         # With word wrapping disabled, table content does not affect row
         # height. Measure the first populated table once, then keep that fixed
         # height across model resets instead of visiting every row.
@@ -1213,6 +1215,30 @@ class Table(QWidget):
             vertical_header.setDefaultSectionSize(vertical_header.sectionSize(0))
             vertical_header.setSectionResizeMode(QHeaderView.Fixed)
             self._row_height_fitted = True
+
+    def _widen_columns(self, names):
+        metrics = self.table_view.fontMetrics()
+        # The padding of a cell in the style sheet, and the margin of the text in it.
+        margin = 2 * (6 + self.style().pixelMetric(QStyle.PM_FocusFrameHMargin) + 2)
+        for name in names:
+            if name in self.columns:
+                column = self.columns.index(name)
+                width = metrics.horizontalAdvance(self._column_texts[name]) + margin
+                if width > self.table_view.columnWidth(column):
+                    self.table_view.setColumnWidth(column, width)
+
+    def set_column_texts(self, texts):
+        """Give the longest text expected in some columns, as `{name: text}`.
+
+        The widths of the columns are fitted once, to the first rows. This leaves enough room in
+        a column whose values are computed later. It has an effect once per column and text, so
+        that a column that the user made narrower stays so.
+
+        """
+        new = {k: v for k, v in texts.items() if self._column_texts.get(k) != v}
+        self._column_texts.update(new)
+        if self._column_widths_fitted:
+            self._widen_columns(new)
 
     def _request_fit_columns(self):
         if self._batch_update_depth:

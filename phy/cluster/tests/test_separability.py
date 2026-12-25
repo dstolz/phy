@@ -76,6 +76,12 @@ def test_select_shared_channels_keeps_most_spikes_complete():
     assert complete_features(a, channels)[1].mean() == 0.5
 
 
+def test_complete_features_of_a_cluster_without_spikes():
+    # As right after all the spikes of a selected cluster moved to another one.
+    x, rows = complete_features(np.zeros((0, 4, 3)), np.array([0, 2]))
+    assert x.shape == (0, 6) and rows.shape == (0,)
+
+
 def test_select_shared_channels_without_shared_channels():
     a = np.zeros((10, 2, 3))
     b = np.zeros((10, 2, 3))

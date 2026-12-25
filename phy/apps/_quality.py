@@ -132,6 +132,15 @@ def _plain(value):
     return value
 
 
+# The longest texts of the columns, whose values are computed after the tables are laid out.
+_COLUMN_TEXTS = {
+    RP_COLUMN: RP_TOO_FEW,
+    RP_CONTAMINATION_COLUMN: '00.0',
+    DIP_P_COLUMN: '0.0000',
+    SPLIT_COLUMN: SPLIT_FLAG,
+}
+
+
 # ------------------------------------------------------------------------------
 # Session
 # ------------------------------------------------------------------------------
@@ -468,6 +477,9 @@ class QualityMetricsSession:
                         column = table.columns.index(name)
                         if table.table_view.isColumnHidden(column) == self.visible:
                             table.table_view.setColumnHidden(column, not self.visible)
+                if self.visible:
+                    # The columns are laid out before their values are computed.
+                    table.set_column_texts(_COLUMN_TEXTS)
             except RuntimeError:  # pragma: no cover
                 # The table was deleted with its GUI.
                 continue

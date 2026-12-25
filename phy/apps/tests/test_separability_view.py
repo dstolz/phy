@@ -195,6 +195,27 @@ def test_separability_view_isolation_and_previews(qtbot, tempdir):
         controller.close()
 
 
+def test_separability_view_of_a_cluster_that_lost_its_spikes(qtbot, tempdir):
+    controller, _ = _controller(tempdir)
+    supervisor = controller.supervisor
+    gui, view = _open(qtbot, controller)
+    try:
+        supervisor.select([0, 1])
+        supervisor.block()
+        assert view._panels[0].kind == 'pair'
+        supervisor.move_spikes_to_noise(supervisor.clustering.spikes_per_cluster[1])
+        supervisor.block()
+        assert 1 not in supervisor.clustering.cluster_ids
+
+        # A view can still be asked for the clusters selected before: it says why it is empty.
+        for cluster_ids in ([0, 1], [1, 0], [1]):
+            view.on_select(cluster_ids=cluster_ids)
+            assert [panel.kind for panel in view._panels] == ['message']
+    finally:
+        gui.close()
+        controller.close()
+
+
 def test_separability_view_needs_saved_features(tempdir):
     # No features.
     controller = _mock_controller(tempdir, MyController)

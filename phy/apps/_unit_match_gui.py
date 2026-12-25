@@ -531,8 +531,7 @@ class UnitMatchView(QWidget):
         self._unmatched = {u['unit']: u for u in result.unmatched_a}
         self.table.remove_all_and_add(rows)
         self.table.sort_by('score', 'desc')
-        self.match_figure.clear()
-        self.plot.draw_idle()
+        self._show_text('Select a unit, here or in the Cluster View, to compare its match.')
 
     def summary(self):
         """Lines of text describing the state of the view."""
@@ -547,7 +546,13 @@ class UnitMatchView(QWidget):
                 lines.append(f'Last session matched: {self.other_params_path}')
             return lines
         result = self.result
-        lines = [f'Other session: {result.b.path}', report.summary_text(result)]
+        lines = [
+            f'Other session: {result.b.path}',
+            report.summary_text(result),
+            'Only units labelled good are matched, in both sessions.'
+            if self.groups == 'good'
+            else 'All units not labelled noise are matched, in both sessions.',
+        ]
         lines.append(
             f'{len(result.unmatched_a)} units of this session and {len(result.unmatched_b)} of '
             f'the other have no match. {int((result.a_to_b >= 0).sum())} shared channels.'
@@ -589,6 +594,12 @@ class UnitMatchView(QWidget):
     # Links with the GUI
     # -------------------------------------------------------------------------
 
+    def _show_text(self, text):
+        """Write a line in the place of the plots."""
+        self.match_figure.clear()
+        self.match_figure.text(0.5, 0.5, text, ha='center', va='center', wrap=True)
+        self.plot.draw_idle()
+
     def show_unit(self, unit_id):
         """Draw the match of a unit of this session, if it has one."""
         if self.result is None:
@@ -596,11 +607,11 @@ class UnitMatchView(QWidget):
         match = self._matches.get(unit_id)
         if match is not None:
             report.draw_match(self.match_figure, self.result, match)
+            self.plot.draw_idle()
         else:
-            self.match_figure.clear()
             unmatched = self._unmatched.get(unit_id)
             if unmatched is None:
-                text = f'Unit {unit_id} is not in the match table.'
+                text = f'Unit {unit_id} was not matched: see above which units are.'
             elif unmatched['best_score'] is None:
                 text = f'Unit {unit_id}: no unit of the other session is close enough.'
             else:
@@ -608,8 +619,7 @@ class UnitMatchView(QWidget):
                     f'Unit {unit_id} has no match: its best candidate scores '
                     f'{unmatched["best_score"]:.2f}, below the threshold.'
                 )
-            self.match_figure.text(0.5, 0.5, text, ha='center', va='center')
-        self.plot.draw_idle()
+            self._show_text(text)
 
     def _on_row(self, sender, unit_id):
         if self._closed:
@@ -627,10 +637,12 @@ class UnitMatchView(QWidget):
         unit_id = int(cluster_ids[0])
         if self.table.get_selected_ids() == [unit_id]:
             return
-        if unit_id in self._matches or unit_id in self._unmatched:
-            self.table.set_selected_ids([unit_id])
+        # A cluster that was not matched has no row: clear the match of the previous one.
+        known = unit_id in self._matches or unit_id in self._unmatched
+        self.table.set_selected_ids([unit_id] if known else [])
+        if known:
             self.table.scroll_to(unit_id)
-            self.show_unit(unit_id)
+        self.show_unit(unit_id)
 
     def _on_cluster(self, sender, up):
         """A merge, a split or a change of group changes the units being matched: the matches
