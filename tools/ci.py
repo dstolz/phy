@@ -249,6 +249,7 @@ def run_section(name, uv_run):
         run('uv', 'pip', 'install', '--python', venv, *requirements)
         uv_run = ('uv', 'run', '--no-sync')
         run(*uv_run, 'python', '-c', check, **env)
+        run(*uv_run, 'python', '-c', DOWNLOAD, **env)
         run(
             *on_display(*uv_run, 'pytest', '--no-cov', *tests),
             QT_QPA_PLATFORM='offscreen',
