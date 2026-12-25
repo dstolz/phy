@@ -84,7 +84,10 @@ coverage:
 
 dev: install lint format test
 
-ci: lint format-check test-full build
+# The checks of GitHub Actions; `make ci SECTIONS="lint docs"` runs only these sections.
+SECTIONS ?= all
+ci:
+	python3 tools/ci.py --sections $(SECTIONS)
 
 RELEASE_SMOKE_DATASET ?= $(CURDIR)/../phy-data/template
 PYPROJECT_VERSION := $(shell python3 scripts/release_publish.py print-current-version)

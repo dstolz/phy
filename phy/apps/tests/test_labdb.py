@@ -744,8 +744,9 @@ def test_a_controller_opened_the_ordinary_way_does_nothing_new(tempdir, tmp_path
 
     home = tmp_path / 'home'
     home.mkdir()
-    monkeypatch.setattr(Path, 'home', lambda: home)
+    # Before the home directory changes: the downloaded test files are kept there.
     dataset = _make_dataset(tempdir, param='dense', has_spike_attributes=False)
+    monkeypatch.setattr(Path, 'home', lambda: home)
     threads = {t.name for t in threading.enumerate()}
     controller = _template_controller(tempdir, dataset.parent)
     try:

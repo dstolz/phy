@@ -483,6 +483,13 @@ class ManualClusteringView:
         def on_close(sender):
             gui.state.update_view_state(self, self.state)
 
+        @connect(sender=gui)
+        def on_closed(sender):
+            # The views of a GUI that is closed are not closed one by one. Without this, the
+            # selections in another GUI would still reach this view, whose data may be closed.
+            self._closed = True
+            unconnect(on_select, on_preview_clusters, on_closed)
+
         # HACK: Fix bug on macOS where docked OpenGL widgets were not displayed at startup.
         self._set_floating = AsyncCaller(delay=5)
 

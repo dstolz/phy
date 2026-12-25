@@ -8,41 +8,27 @@ on:
 permissions:
   contents: read
 
+env:
+  UV_PYTHON_PREFERENCE: only-managed
+
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
 
     steps:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-    - name: Set up display
-      run: |
-        sudo apt-get update
-        sudo apt-get install -y xvfb herbstluftwm
-        Xvfb :99 -screen 0 1400x900x24 -ac +extension GLX +render &
-        sleep 3
-        herbstluftwm &
-        sleep 1
-      env:
-        DISPLAY: :99.0
-
-    - name: Install uv
-      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+    - uses: ./.github/actions/setup
       with:
-        enable-cache: true
-        version: "0.11.31"
-
-    - name: Set up Python
-      run: uv python install 3.12
+        python-version: "3.12"
+        test-data: "true"
 
     - name: Install locked dependencies
-      run: uv sync --frozen --dev --python 3.12
+      run: uv sync --frozen --dev --extra recluster --extra classifier --extra labdb
 
     - name: Install phylib from upstream master
       run: uv pip install --python .venv "phylib @ git+https://github.com/cortex-lab/phylib.git@master"
 
-    - name: Test with pytest
-      run: uv run --no-sync pytest phy
-      env:
-        DISPLAY: :99.0
-        QT_QPA_PLATFORM: offscreen
+    - name: Run the tests
+      run: python3 tools/ci.py --sections core apps --no-sync
