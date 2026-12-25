@@ -45,7 +45,7 @@ wheels = [
 [[package]]
 name = "caraslabdb"
 version = "27.1"
-source = { git = "https://github.com/dstolz/CarasLabDB-client?subdirectory=python&rev=7f35ce22b901dcf1f58edf43ea6315ce7670c50f#7f35ce22b901dcf1f58edf43ea6315ce7670c50f" }
+source = { git = "https://github.com/dstolz/CarasLabDB-client?subdirectory=python&rev=c90165c2e1bf25236d2c84dab431cc02d75f5ab4#c90165c2e1bf25236d2c84dab431cc02d75f5ab4" }
 dependencies = [
     { name = "psycopg", extra = ["binary"] },
 ]
@@ -1463,7 +1463,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "caraslabdb", extras = ["gui"], marker = "extra == 'labdb'", git = "https://github.com/dstolz/CarasLabDB-client?subdirectory=python&rev=7f35ce22b901dcf1f58edf43ea6315ce7670c50f" },
+    { name = "caraslabdb", extras = ["gui"], marker = "extra == 'labdb'", git = "https://github.com/dstolz/CarasLabDB-client?subdirectory=python&rev=c90165c2e1bf25236d2c84dab431cc02d75f5ab4" },
     { name = "click" },
     { name = "colorcet" },
     { name = "coverage", marker = "extra == 'dev'" },
