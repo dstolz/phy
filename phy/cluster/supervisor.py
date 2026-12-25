@@ -2299,6 +2299,7 @@ class Supervisor:
             'reject_few_spikes',
             'trim_artifact_spikes',
             'move_outliers_to_noise',
+            'move_spikes_to_noise',
             'select',
             'select_all',
             'select_all_good',
@@ -2347,6 +2348,7 @@ class Supervisor:
             'reject_few_spikes',
             'trim_artifact_spikes',
             'move_outliers_to_noise',
+            'move_spikes_to_noise',
             'undo',
             'redo',
             'save',
@@ -3313,6 +3315,24 @@ class Supervisor:
             selection_after=self.selection.snapshot(),
         )
         return out, noise_id
+
+    def move_spikes_to_noise(self, spike_ids, callback=None):
+        """Move the given spikes, of any clusters, to one new noise cluster.
+
+        The clusters that lose spikes get a new id, as with a split, keep their group and
+        labels, and stay selected. The change is one undo step.
+
+        """
+        self._settle_selection()
+        output = None
+        spike_ids = np.unique(np.asarray(spike_ids, dtype=np.int64))
+        if self.selection.state.is_merge_mode:
+            logger.warning('Moving spikes to noise is unavailable in Merge mode.')
+        elif len(spike_ids):
+            output, _ = self._move_spikes_to_noise(spike_ids)
+        if callback is not None:
+            callback(output)
+        return output
 
     # Unit classifier suggestions
     # -------------------------------------------------------------------------
