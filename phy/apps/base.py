@@ -55,6 +55,7 @@ from phy.cluster.views import (
     ProbeView,
     RasterView,
     ScatterView,
+    SeparabilityView,
     SimilarityMatrixView,
     TemplateView,
     TraceImageView,
@@ -1287,9 +1288,120 @@ class FeatureMixin:
 
         return view
 
+    # Separability view
+    # -------------------------------------------------------------------------
+
+    def _get_separability_features(self, cluster_ids, n_spikes):
+        """Return the features of an evenly spaced sample of at most `n_spikes` spikes of every
+        cluster, on the best channels of all of them, with NaN where a spike has no features.
+        See `SeparabilityView`."""
+        channel_ids = []
+        for cluster_id in cluster_ids:
+            channel_ids.extend(
+                int(c) for c in self.get_best_channels(cluster_id) if int(c) not in channel_ids
+            )
+        if not channel_ids:
+            return None
+        channel_ids = np.array(channel_ids, dtype=np.int64)
+        spikes_per_cluster = self.supervisor.clustering.spikes_per_cluster
+        clusters = []
+        for cluster_id in cluster_ids:
+            all_spike_ids = spikes_per_cluster.get(cluster_id, np.array([], dtype=np.int64))
+            spike_ids = _sample_spikes_evenly(all_spike_ids, n_spikes)
+            data = None
+            if len(spike_ids):
+                data = self._get_lasso_spike_features(spike_ids, channel_ids)
+            if data is None:
+                spike_ids = spike_ids[:0]
+                data = np.zeros((0, len(channel_ids), 1))
+            clusters.append(
+                Bunch(
+                    cluster_id=cluster_id,
+                    spike_ids=spike_ids,
+                    data=data,
+                    n_spikes=len(all_spike_ids),
+                )
+            )
+        return Bunch(
+            channel_ids=channel_ids,
+            channel_labels=self._get_channel_labels(channel_ids),
+            clusters=clusters,
+        )
+
+    def _get_separability_other_features(self, cluster_id, channel_ids, n_spikes):
+        """Return the features on some channels of a sample of at most about `n_spikes` spikes
+        of the clusters near a cluster: those that have one of these channels among their best
+        channels. Every such cluster gives the same fraction of its spikes, evenly spaced.
+        See `SeparabilityView`."""
+        channel_ids = np.asarray(channel_ids, dtype=np.int64)
+        wanted = set(channel_ids.tolist())
+        spikes_per_cluster = self.supervisor.clustering.spikes_per_cluster
+        neighbors = [
+            (other, spikes_per_cluster[other])
+            for other in self.supervisor.clustering.cluster_ids
+            if other != cluster_id
+            and len(spikes_per_cluster.get(other, ()))
+            and wanted.intersection(int(c) for c in self.get_best_channels(other))
+        ]
+        n_total = sum(len(spike_ids) for _, spike_ids in neighbors)
+        if not n_total:
+            return None
+        fraction = min(1.0, n_spikes / n_total)
+        sample = [
+            _sample_spikes_evenly(spike_ids, int(round(fraction * len(spike_ids))))
+            for _, spike_ids in neighbors
+        ]
+        # Read the features in the order of the file.
+        spike_ids = np.sort(np.concatenate(sample))
+        if not len(spike_ids):  # pragma: no cover
+            return None
+        data = self._get_lasso_spike_features(spike_ids, channel_ids)
+        if data is None:  # pragma: no cover
+            return None
+        return Bunch(data=data, spike_ids=spike_ids, n_spikes=n_total, n_clusters=len(neighbors))
+
+    def create_separability_view(self):
+        """Create the view telling whether the selected clusters are separable in feature
+        space, and how well isolated a cluster is."""
+        # The features computed from the waveforms of a subset of spikes are not comparable
+        # between clusters.
+        if self.model.features is None:
+            return
+        names = [name for name in self._get_amplitude_functions() if name != 'raw']
+
+        def spike_amplitudes(spike_ids, amplitudes_type, cluster_id):
+            """The amplitudes of any spikes as the Amplitude View shows them with this cluster
+            selected, to preview its threshold."""
+            if amplitudes_type not in names:
+                return None
+            return self._resolve_spike_amplitudes(spike_ids, amplitudes_type, cluster_id)
+
+        view = SeparabilityView(
+            features=self._get_separability_features,
+            other_features=self._get_separability_other_features,
+            spike_amplitudes=spike_amplitudes,
+        )
+
+        def highlight_rows(cluster_ids):
+            for table in (self.supervisor.cluster_view, self.supervisor.similarity_view):
+                table.set_highlighted_ids(cluster_ids)
+
+        @connect(sender=view)
+        def on_highlight_clusters(sender, cluster_ids=()):
+            highlight_rows(cluster_ids)
+
+        @connect(sender=view)
+        def on_close_view(view_, gui):
+            highlight_rows(())
+            unconnect(on_highlight_clusters)
+            unconnect(on_close_view)
+
+        return view
+
     def _set_view_creator(self):
         super()._set_view_creator()
         self.view_creator['FeatureView'] = self.create_feature_view
+        self.view_creator['SeparabilityView'] = self.create_separability_view
 
 
 class TemplateMixin:

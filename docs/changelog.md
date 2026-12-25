@@ -51,6 +51,14 @@ behavior they verify rather than listed separately.
   through in the Trace View, and nothing changes until **Move … to noise**, one undo step that
   never takes both spikes of a coincident pair. See
   [Removing double-counted spikes and synchronous artifacts](clustering.md#removing-double-counted-spikes-and-synchronous-artifacts).
+- **Separability View** (**View > Add view > Add SeparabilityView**): with two or more clusters
+  selected, the histograms of their spikes on the Fisher linear discriminant of their PC features,
+  with d′ and the percentage of misclassified spikes, both cross-validated; with one cluster, its
+  isolation distance, L-ratio and nearest-neighbour hit rate against the spikes of the neighbouring
+  clusters, with the histograms of their Mahalanobis distances. It previews lasso, split-box and
+  amplitude-threshold splits as "split off vs kept", and follows the merge preview. All values are
+  estimates from sampled spikes and are relative to the sorter's features. See
+  [Separability view](visualization.md#separability-view).
 - **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
