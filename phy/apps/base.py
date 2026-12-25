@@ -41,6 +41,7 @@ from phy.cluster._propositions import (
     decode_curation_mapping,
     decode_review_mapping,
 )
+from phy.cluster._spike_cleanup import attach_spike_cleanup
 from phy.cluster._utils import RotatingProperty
 from phy.cluster.supervisor import Supervisor
 from phy.cluster.views import (
@@ -4234,6 +4235,7 @@ class BaseController:
         gui.set_default_actions()
         self.create_misc_actions(gui)
         self._create_similarity_actions(gui)
+        attach_spike_cleanup(self, gui)
         gui.create_views()
 
         @connect(sender=gui)
