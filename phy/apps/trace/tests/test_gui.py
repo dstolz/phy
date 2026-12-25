@@ -7,6 +7,9 @@
 import logging
 
 from phylib.io.tests.conftest import template_path  # noqa
+from phylib.utils import emit
+
+from phy.cluster.views.trace import TraceView
 
 from ..gui import create_trace_gui
 
@@ -26,6 +29,23 @@ def test_trace_gui_1(qtbot, template_path):  # noqa
         gui.show()
     gui.close()
     assert all(arr._mmap.closed for arr in mmaps)
+
+
+def test_closed_trace_gui_ignores_selections(qtbot, template_path, monkeypatch):  # noqa
+    selected = []
+    monkeypatch.setattr(TraceView, 'on_select', lambda self, **kwargs: selected.append(self))
+    gui = create_trace_gui(template_path)
+    qtbot.addWidget(gui)
+    with qtbot.waitExposed(gui):
+        gui.show()
+    (view,) = gui.list_views(TraceView)
+    emit('select', object(), [0])
+    assert selected == [view]
+
+    # The view stays attached to its GUI, but its recording is closed.
+    gui.close()
+    emit('select', object(), [1])
+    assert selected == [view]
 
 
 def test_trace_gui_consecutive_parts(qtbot, tmp_path):

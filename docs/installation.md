@@ -221,9 +221,24 @@ GUI, application, or data-model changes, run:
 make test-full
 ```
 
-`make test-full` includes lint and formatting checks. Tests default to Qt's
-offscreen platform; Linux GUI tests also need the display and OpenGL setup
-recorded in the CI workflow. Use `uv run --no-sync` and
+`make test-full` includes lint and formatting checks.
+
+`tools/ci.py` runs the same commands as the CI workflow, by section, and needs
+only Python 3.10 or newer and uv:
+
+```bash
+python tools/ci.py --list                     # the sections
+python tools/ci.py --sections lint docs       # some of them
+python tools/ci.py --sections changed         # what the changes since origin/master call for
+python tools/ci.py --sections all
+```
+
+The `core` and `apps` sections run the tests in up to four processes;
+`--workers 1` runs them in one. The `graphics` section needs Linux and
+`xvfb-run`.
+
+Tests default to Qt's offscreen platform; Linux GUI tests also need the display and OpenGL libraries
+listed in `.github/actions/setup/action.yml`. Use `uv run --no-sync` and
 `make test-full UV_RUN="uv run --no-sync"` when intentionally preserving an
 editable phylib source override. After another `uv sync`, reinstall that override.
 
@@ -236,16 +251,16 @@ exits with 3 and an `ACTION NEEDED` message when a native dialog waits for a
 person, and with 124 on timeout. Run lint and format checks separately with
 ruff.
 
-The hardened configuration/cache compatibility job also tests the merged phylib
-changes before their next package release. To reproduce that job after syncing:
+The `phylib` section of the CI also tests the merged phylib configuration and
+cache changes before their next package release. To reproduce it:
 
 ```bash
-uv pip install --python .venv "phylib @ git+https://github.com/cortex-lab/phylib.git@86216fbd50fbb35a9b17662a452ef6625fcb1439"
-uv run --no-sync pytest --no-cov phy/apps/tests/test_config_execution.py phy/apps/tests/test_trace_prefetch.py phy/utils/tests/test_context.py
+python tools/ci.py --sections phylib
 ```
 
-Use `uv run --no-sync` for subsequent commands to retain this exact override.
-This pin is a development/CI dependency, not a published minimum-version bump.
+It installs the phylib revision pinned in `tools/ci.py` in an environment of its
+own, `.venv-phylib`, and leaves `.venv` as it is. This pin is a development/CI
+dependency, not a published minimum-version bump.
 Before releasing these changes, require a published phylib version containing
 both configuration and pickle changes and update the lockfile accordingly.
 

@@ -18,6 +18,12 @@ from .test_base import MyControllerFull, _mock_controller
 
 def test_waveform_under_the_cursor_is_highlighted_in_the_feature_view(qtbot, tempdir):
     controller = _mock_controller(tempdir, MyControllerFull)
+    # The mock model draws new random features at every call: make them stable, as a spike can be
+    # both in the cluster and among the background spikes.
+    features = controller.model.features
+    controller.model.get_features = lambda spike_ids, channel_ids: features[np.asarray(spike_ids)][
+        :, np.asarray(channel_ids), :
+    ].copy()
     gui = controller.create_gui(do_prompt_save=False)
     try:
         with qtbot.waitExposed(gui):

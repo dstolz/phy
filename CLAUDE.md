@@ -12,7 +12,7 @@ architecture behind them.
 
 - `uv sync --dev` creates `.venv`. `pyproject.toml` pins uv `>=0.11.8,<0.13`
   (`[tool.uv] required-version`); an older uv refuses every `uv run`. CI uses uv 0.11.31 and adds
-  `--extra recluster`.
+  the extras `recluster`, `classifier` and `labdb`.
 - Python 3.10–3.12, PyQt5 5.15 only.
 - phylib (cortex-lab/phylib) is a separate package: data loading (`phylib.io.model.TemplateModel`,
   trace readers), the event bus, `Bunch`, mock data and shared pytest fixtures. Bugs often span
@@ -34,11 +34,14 @@ directly. The checked paths are `phy scripts/diagnose_graphics.py scripts/tests`
 | Both | `make test-full` | |
 | Regenerate and verify docs | `make doc-check` | see [Documentation](#documentation) |
 | Package | `uv build` | |
+| CI sections | `make ci SECTIONS="lint docs"` | `python tools/ci.py --sections lint docs` (`--list`, `changed`, `all`) |
 
 - One test: `uv run pytest phy/cluster/tests/test_supervisor.py::test_task_logger_delegates_merge_follow_up --no-cov`.
   `addopts` always adds `--cov=phy`; `--no-cov` keeps focused runs fast and quiet.
 - `--repeat N` (defined in `phy/conftest.py`) runs each selected test N times, for timing-dependent
   GUI failures.
+- `-n 4 --dist worksteal` (pytest-xdist) runs tests in parallel. Set `OMP_NUM_THREADS=1` with it:
+  scikit-learn's own threads otherwise make the classifier tests several times slower.
 - Run the GUI: `uv run phy template-gui path/to/params.py`. `--debug` gives verbose logging,
   `--pdb` a post-mortem debugger, `--prof`/`--lprof` profiling. `uv run phy template-describe params.py`
   checks a dataset without opening a window.
@@ -56,6 +59,8 @@ Test environment:
   waits for a person: an `ACTION NEEDED` block names it) or 124 (timeout). A worktree has no
   `.venv`: pass `-Python <checkout>\.venv\Scripts\python.exe`. Call it in-session
   (`& tools\Run-Tests.ps1 ... -- -x`), not as `pwsh -File`, which does not accept `--`.
+- On Windows, the `core` and `apps` sections of `tools/ci.py` do not use the hidden desktop: use
+  `Run-Tests.ps1` for tests there.
 - Tests under `phy/apps/` are sorted to run last. `phy/apps/kwik` is ignored by default because the
   `kwik` extra conflicts with the dev dependency group.
 - Real-OpenGL tests in `scripts/tests/test_diagnose_graphics.py` are skipped unless

@@ -1,0 +1,34 @@
+name: Set up uv, Python and a display
+description: What every job needs before it calls tools/ci.py. The checkout comes first.
+
+inputs:
+  python-version:
+    description: Python version of the uv environments
+    required: true
+  display:
+    description: Install, on Linux, the X server and the libraries that Qt and OpenGL need
+    default: "true"
+
+runs:
+  using: composite
+  steps:
+    - name: Install the display libraries (Linux)
+      if: runner.os == 'Linux' && inputs.display == 'true'
+      shell: bash
+      # The PyQt5 wheel's xcb platform plugin needs the libxcb and xkbcommon libraries.
+      run: |
+        sudo apt-get update -q
+        sudo apt-get install -qy --no-install-recommends xvfb xauth \
+          libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 \
+          libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 libxkbcommon-x11-0 \
+          libegl1 libegl-mesa0 libgl1 libglx-mesa0 libgl1-mesa-dri
+
+    - name: Install uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      with:
+        version: "0.11.31"
+        python-version: ${{ inputs.python-version }}
+        enable-cache: true
+        # Jobs install different packages: without a suffix, the first to finish decides what the
+        # cache of this Python version holds.
+        cache-suffix: ${{ github.job }}
