@@ -262,6 +262,17 @@ phy template-gui /path/to/output/params.py
 [Preparing a dataset](dataset.md) if phy cannot load the output, or
 [Quickstart](quickstart.md) for a guided first session.
 
+## Lab database support
+
+The [lab database commands](database.md) (`phy db-browse`, `phy db-roots`, `phy db-send`) need the
+`labdb` extra, which installs the lab database's Python client. In a source checkout:
+
+```bash
+uv sync --dev --extra labdb
+```
+
+phy runs without it; only those three commands need it.
+
 ## Unit classifier support
 
 The [unit classifier](clustering.md#first-pass-group-suggestions), which suggests a group for

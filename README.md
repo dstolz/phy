@@ -154,6 +154,9 @@ uv pip install --editable ../phylib
 Windows PowerShell instructions, update commands, and verification of the exact commits are in the
 [source installation guide](https://phy.readthedocs.io/en/latest/installation/#install-the-latest-phy-and-phylib-source).
 
+The optional lab database commands (`phy db-browse`, `phy db-roots`, `phy db-send`) need the
+`labdb` extra: `uv sync --dev --extra labdb`. See [docs/database.md](docs/database.md).
+
 ## Documentation and help
 
 * [Documentation home](https://phy.readthedocs.io/en/latest/)

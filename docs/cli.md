@@ -25,6 +25,16 @@ GUI commands accept:
 --clear-cache     remove and rebuild the dataset .phy cache
 ```
 
+## Lab database
+
+```bash
+phy db-browse
+phy db-roots [NAME PATH]
+phy db-send [--retry-failed]
+```
+
+These need the optional `labdb` extra and are described in the [lab database guide](database.md).
+
 ## Raw trace viewer
 
 ```bash
