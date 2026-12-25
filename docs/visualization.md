@@ -943,6 +943,109 @@ Snippets
 ```
 
 
+### Separability view
+
+This view answers two questions from the sorter's PC features: *can these two clusters be told
+apart?* and *how well is this cluster isolated from its neighbours?* Open it with
+**View > Add view > Add SeparabilityView**; the layout remembers it.
+
+All its numbers are **estimates from a sample of spikes** (1,000 per cluster by default, evenly
+spaced in the cluster and always the same ones), and they are **relative, not absolute**: the
+sorter saves the principal components of every spike on a few channels only, computed its own
+way, so the values depend on the sorter, on the channels and on the neighbours. Use them to
+compare clusters within one recording, not against thresholds from the literature. The status
+bar repeats this next to the numbers.
+
+#### Two or more clusters: are they separable?
+
+Each subplot compares the first selected cluster with one of the others (at most four). The
+spikes of both clusters are projected on their **Fisher linear discriminant**, the axis of
+feature space that separates the two clusters best given their pooled covariance, and the two
+histograms are drawn over each other in the colors of the clusters. The x axis is in pooled
+standard deviations, with 0 (white line) halfway between the two means.
+
+* **Two humps** are two separable clusters; **one lump** is a candidate for merging. Check the
+  correlograms before merging: two neurons can have the same features.
+* **d′** is the distance between the two means on that axis, divided by the root mean square of
+  the two standard deviations. For two Gaussian clusters, d′ = 2 misclassifies about 16% of the
+  spikes, d′ = 4 about 2%.
+* **% misclassified** is the percentage of spikes on the wrong side of the midpoint, averaged
+  over the two clusters so that it does not depend on their sizes. 50% is chance.
+* Both are measured on spikes that were not used to find the axis: the axis is found on every
+  other sampled spike and applied to the rest, and conversely. Without this, a discriminant in
+  many dimensions would separate even two random halves of one cluster.
+* The clusters are compared on the channels where at least half of the sampled spikes of both
+  have features, at most 4 by default, and only spikes with features on all of them are used.
+  The second line of text gives the numbers of spikes and the channels. Clusters without such
+  a channel, or with fewer than 10 such spikes, get a message instead of a number.
+
+#### One cluster: how well is it isolated?
+
+With one cluster selected, the view compares its sampled spikes with a sample of the spikes of
+the **neighbouring clusters**: the clusters that have one of the compared channels among their
+best channels, each giving the same fraction of its spikes (10 times as many spikes as for the
+cluster, at most). Noise and multi-unit clusters count as neighbours; spikes that the sorter
+did not detect cannot. The histograms are those of the squared Mahalanobis distance to the
+center of the cluster, on a log10 axis, of its own spikes (in the cluster's color) and of the
+other spikes (gray). The text gives:
+
+* **Isolation distance**: the squared Mahalanobis distance of the *n*-th closest other spike,
+  *n* being the number of spikes of the cluster (white line). Larger is better. It is `n/a`
+  when the neighbours have fewer spikes than the cluster.
+* **L-ratio**: the sum over the other spikes of the probability that a spike of the cluster
+  lies that far from its center (the χ² survival function, with as many degrees of freedom as
+  features), divided by the number of spikes of the cluster. Smaller is better.
+* **NN hit rate**: the fraction of the 4 nearest neighbours of the cluster's spikes, in feature
+  space, that belong to the cluster. Closer to 100% is better. It depends on how many own
+  spikes there are for every other spike, so the larger of the two samples is thinned until
+  both are the same fraction of their spikes; the text gives the numbers compared. Thinning
+  lowers the rate somewhat, more so for a small cluster among many other spikes.
+
+Isolation distance and L-ratio follow Schmitzer-Torbert, Jackson, Henze, Harris and Redish
+(2005), [Quantitative measures of cluster quality for use in extracellular recordings](https://doi.org/10.1016/j.neuroscience.2004.09.066),
+*Neuroscience* 131(1):1–11; with samples, the isolation distance is the corresponding quantile
+of the sampled distances and the L-ratio sum is scaled to all other spikes. The nearest-neighbour
+hit rate is the one of the Allen Institute and [SpikeInterface quality metrics](https://spikeinterface.readthedocs.io/en/latest/modules/qualitymetrics.html),
+after Chung et al. (2017), [A fully automated approach to spike sorting](https://doi.org/10.1016/j.neuron.2017.08.030),
+*Neuron* 95(6):1381–1394.
+
+#### Previews, hovering and settings
+
+* **Split previews**: with one cluster selected, a lasso in the Feature or Amplitude View, the
+  split boxes of the Waveform View, or the amplitude threshold of the Amplitude View
+  (**Alt**+right-drag) turns the view into a comparison of the spikes the split would split
+  off (orange) with the spikes the cluster would keep: d′ tells whether the split separates two
+  groups or cuts one lump in two. With several clusters selected, the view keeps comparing the
+  clusters.
+* **Merge preview** (`P`): the view shows the isolation of the cluster the merge would create.
+* **Hovering** a histogram names its cluster and the heights of both histograms at that
+  position in the status bar, and outlines the cluster's row in the cluster and similarity
+  views.
+* The view menu has **Set number of sampled spikes per cluster** (`:sepn 2000`),
+  **Set number of histogram bins** (`:sepb 80`), **Set number of channels compared**
+  (`:sepc 6`), **Normalize histograms** and **View settings** for all of them. With
+  **Normalize histograms** checked (the default) every histogram has an area of 1, so that a
+  small cluster shows next to a large one; unchecked, the heights are the estimated numbers of
+  spikes of the whole cluster per bin. The settings are remembered.
+
+The view only reads the features: it never changes clusters. It needs the features that the
+sorter saved (`pc_features.npy`); it is not offered without them.
+
+#### Keyboard shortcuts
+
+```text
+Keyboard shortcuts for SeparabilityView
+
+----------------
+
+Snippets
+- Set number of channels compared          :sepc
+- Set number of histogram bins             :sepb
+- Set number of sampled spikes per cluster :sepn
+
+
+```
+
 ### Similarity matrix view
 
 Add this view with **View > Add view > SimilarityMatrixView**. It shows the similarity between

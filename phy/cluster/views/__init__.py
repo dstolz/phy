@@ -15,6 +15,7 @@ from .missed_spikes import MissedSpikesView, estimate_missed_spikes  # noqa
 from .probe import ProbeView  # noqa
 from .raster import RasterView  # noqa
 from .scatter import ScatterView  # noqa
+from .separability import SeparabilityView  # noqa
 from .similarity_matrix import SimilarityMatrixView  # noqa
 from .template import TemplateView  # noqa
 from .trace import TraceView, TraceImageView, select_traces  # noqa
