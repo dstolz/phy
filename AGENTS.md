@@ -47,6 +47,19 @@
 - Consider large-dataset memory and rendering costs when changing views. Avoid
   unbounded allocations or work proportional to every spike during interactive
   updates.
+- Keep the button bars of the views up to date. When a change adds, renames, or
+  removes a function of a view or a cluster table, change its button in the same
+  commit:
+  - Add a view function with `view.actions.add()`, or a list of choices with
+    `view.actions.add_view_submenu()`, and give it an `icon` that no other
+    button of the view has and a short `tooltip`. Do not leave the generic icon.
+  - Add a function about a cluster table to its `_..._MENU` tuple in
+    `phy/cluster/supervisor.py`.
+  - Keep a checkable action checked exactly when its option is on, whatever
+    turned it on.
+  - Use `view_button=False` only when another button does the same, and list the
+    action in `_NO_BUTTON` of `phy/apps/template/tests/test_button_bars.py`. That
+    test fails for a view function without a button, an icon, or a tooltip.
 - Add user-visible changes to the unreleased section of
   `docs/changelog.md`; pure tests, refactors, and formatting changes do not need
   entries.
