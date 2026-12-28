@@ -1540,13 +1540,40 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         """Attach the view to the GUI."""
         super().attach(gui)
 
-        self.actions.add(self.toggle_waveform_overlap, checkable=True, checked=self.overlap)
-        self.actions.add(self.toggle_show_labels, checkable=True, checked=self.do_show_labels)
-        self.actions.add(self.next_waveforms_type)
-        self.actions.add(self.previous_waveforms_type)
-        self.actions.add(self.toggle_mean_waveforms, checkable=True)
+        self.actions.add(
+            self.toggle_waveform_overlap,
+            checkable=True,
+            checked=self.overlap,
+            icon='f5fd',
+            tooltip='Overlap the waveforms of the clusters',
+        )
+        self.actions.add(
+            self.toggle_show_labels,
+            checkable=True,
+            checked=self.do_show_labels,
+            icon='f02b',
+            tooltip='Show the labels',
+        )
+        self.actions.add(
+            self.previous_waveforms_type, icon='f83e+f0d9', tooltip='Previous type of waveforms'
+        )
+        self.actions.add(
+            self.next_waveforms_type, icon='f83e+f0da', tooltip='Next type of waveforms'
+        )
+        self.actions.add(
+            self.toggle_mean_waveforms,
+            checkable=True,
+            checked=self.waveforms_type == 'mean_waveforms',
+            icon='f55b',
+            tooltip='Show the mean waveforms',
+        )
         if self._set_spike_sample is not None:
-            self.actions.add(self.refresh_waveform_sample, set_busy=True)
+            self.actions.add(
+                self.refresh_waveform_sample,
+                set_busy=True,
+                icon='f074',
+                tooltip='Show the waveforms of a different sample of spikes',
+            )
             button = self.dock.add_button(
                 callback=lambda checked: self.actions.get('refresh_waveform_sample').trigger(),
                 name='refresh_waveform_sample',
@@ -1563,6 +1590,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
 
             return callback
 
+        self.actions.add_view_submenu(
+            'Error band of the mean waveforms',
+            icon='f1fe',
+            tooltip='Choose the error band of the mean waveforms',
+        )
         for name, label in WAVEFORM_ERROR_BANDS.items():
             self.actions.add(
                 _make_error_band_action(name),
@@ -1574,21 +1606,32 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
                 else 'Draw no error band behind the mean waveforms.',
                 view_submenu='Error band of the mean waveforms',
             )
-        self.actions.add(self.next_error_band)
-        self.actions.add(self.previous_error_band)
+        self.actions.add(
+            self.previous_error_band, icon='f1fe+f0d9', tooltip='Previous type of error band'
+        )
+        self.actions.add(self.next_error_band, icon='f1fe+f0da', tooltip='Next type of error band')
         self.actions.add(
             self.toggle_show_primary_channel,
             checkable=True,
             checked=self.show_primary_channel,
             show_shortcut=False,
+            icon='f069',
+            tooltip='Mark the best channel of every cluster',
         )
         self.actions.add(
             self.toggle_highlight_waveform_on_hover,
             checkable=True,
             checked=self.highlight_waveform_on_hover,
             show_shortcut=False,
+            icon='f245',
+            tooltip='Highlight the waveform under the mouse',
         )
-        self.actions.add(self.clear_waveform_split_boxes, show_shortcut=False)
+        self.actions.add(
+            self.clear_waveform_split_boxes,
+            show_shortcut=False,
+            icon='f12d',
+            tooltip='Clear the split boxes',
+        )
         self.actions.separator()
         self._add_split_box_gestures()
 
@@ -1613,17 +1656,25 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             unconnect(on_close_view)
 
         # Box scaling.
-        self.actions.add(self.widen)
-        self.actions.add(self.narrow)
+        self.actions.add(self.widen, icon='f337+f067', tooltip='Wider waveforms')
+        self.actions.add(self.narrow, icon='f337+f068', tooltip='Narrower waveforms')
         self.actions.separator()
 
         # Probe scaling.
-        self.actions.add(self.extend_horizontally)
-        self.actions.add(self.shrink_horizontally)
+        self.actions.add(
+            self.extend_horizontally, icon='f0db+f067', tooltip='Move the channels apart sideways'
+        )
+        self.actions.add(
+            self.shrink_horizontally, icon='f0db+f068', tooltip='Move the channels closer sideways'
+        )
         self.actions.separator()
 
-        self.actions.add(self.extend_vertically)
-        self.actions.add(self.shrink_vertically)
+        self.actions.add(
+            self.extend_vertically, icon='f338+f067', tooltip='Move the channels apart vertically'
+        )
+        self.actions.add(
+            self.shrink_vertically, icon='f338+f068', tooltip='Move the channels closer vertically'
+        )
         self.actions.separator()
 
     @property
@@ -3050,6 +3101,14 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if value != 'waveforms' and hasattr(self, '_highlighted_spike_ids'):
             self._highlighted_spike_ids = np.array([], dtype=np.int64)
         self._rescale_if_waveforms_type_changed(previous_type)
+        self._check_mean_waveforms_action()
+
+    def _check_mean_waveforms_action(self):
+        """Check the menu item and the button of the mean waveforms when they are displayed."""
+        actions = getattr(self, 'actions', None)
+        action = actions.get('toggle_mean_waveforms') if actions is not None else None
+        if action is not None:
+            action.setChecked(self.waveforms_type == 'mean_waveforms')
 
     # Waveforms types drawn in the same units, which share the y axis bounds.
     _waveforms_type_units = {'waveforms': 'raw', 'mean_waveforms': 'raw'}
@@ -3077,6 +3136,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if self.waveforms_type != 'waveforms':
             self._highlighted_spike_ids = np.array([], dtype=np.int64)
         self._rescale_if_waveforms_type_changed(previous_type)
+        self._check_mean_waveforms_action()
         logger.debug('Switch to waveforms type %s.', self.waveforms_type)
         self.plot()
 
@@ -3087,6 +3147,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if self.waveforms_type != 'waveforms':
             self._highlighted_spike_ids = np.array([], dtype=np.int64)
         self._rescale_if_waveforms_type_changed(previous_type)
+        self._check_mean_waveforms_action()
         logger.debug('Switch to waveforms type %s.', self.waveforms_type)
         self.plot()
 
@@ -3100,3 +3161,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             self.waveforms_type = 'mean_waveforms'
             logger.debug('Switch to mean waveforms.')
             self.plot()
+        else:
+            # The click has checked the action, but there are no mean waveforms to show.
+            self._check_mean_waveforms_action()

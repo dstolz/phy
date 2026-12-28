@@ -14,13 +14,17 @@ from itertools import zip_longest
 from phylib.utils import connect, emit
 
 from .actions import Actions, Snippets, _action_text, _get_shortcut_string
+from .button_bar import BUTTON_BAR_MODES, DEFAULT_BUTTON_BAR_MODE, ButtonBar
 from .layouts import N_LAYOUTS, ViewLayouts
 from .qt import (
     QAbstractItemView,
+    QActionGroup,
     QApplication,
     QCheckBox,
+    QCursor,
     QDialog,
     QDockWidget,
+    QEvent,
     QHBoxLayout,
     QHeaderView,
     QLabel,
@@ -28,6 +32,7 @@ from .qt import (
     QMainWindow,
     QMenu,
     QMessageBox,
+    QObject,
     QPoint,
     QPushButton,
     QSize,
@@ -44,6 +49,7 @@ from .qt import (
     _wait,
     _wrap_tooltip,
     prompt,
+    pyqtSignal,
     show_box,
 )
 from .qt import screenshot as make_screenshot
@@ -53,6 +59,12 @@ logger = logging.getLogger(__name__)
 
 # How long a restored dock layout waits for the window to get the size it was saved at, in ms.
 _DOCK_STATE_SETTLE_MS = 2000
+
+# How long the button bar shown on hover stays after the mouse has left the view, in ms.
+_BUTTON_BAR_HIDE_MS = 250
+
+# Width of the arrow that opens and closes the button bar, in pixels.
+_BUTTON_BAR_ARROW_WIDTH = 18
 
 
 # -----------------------------------------------------------------------------
@@ -244,7 +256,16 @@ class DockWidget(QDockWidget):
     By default, the buttons on the right are screenshot and close. New buttons can be added
     in this group, from right to left.
 
+    The dock also has a button bar (`button_bar`), with a small button for every function in the
+    menu of the view that has no button in the title bar. Depending on the mode, the button bar
+    is always visible in a row of its own below the title bar, shown in the title bar while the
+    mouse is over the view, or hidden. The arrow on the left of the title bar opens and closes the
+    row for this view only.
+
     """
+
+    # Emitted when the user opens or closes the button bar of this view.
+    button_bar_toggled = pyqtSignal(bool)
 
     confirm_before_close_view = False
     max_status_length = 64
@@ -258,6 +279,9 @@ class DockWidget(QDockWidget):
         self._font = _load_font('fa-solid-900.ttf')
         self._dock_widgets = {}
         self._widget = widget
+        self._button_bar_mode = DEFAULT_BUTTON_BAR_MODE
+        self._is_button_bar_toggled = False
+        self._is_hovered = False
 
     def closeEvent(self, e):
         """Qt slot when the window is closed."""
@@ -466,11 +490,10 @@ class DockWidget(QDockWidget):
         label.setMinimumWidth(0)
         label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
         label.setToolTip(self.windowTitle())
-        self._layout.addWidget(label)
-
-        # Space.
-        # ------
-        self._layout.addStretch(1)
+        # The name takes the space that the buttons leave: without a stretch factor, a label that
+        # can be as narrow as needed has no width at all.
+        self._layout.addWidget(label, 1)
+        self._title_label = label
 
         # Buttons on the right.
         # ---------------------
@@ -510,6 +533,174 @@ class DockWidget(QDockWidget):
         widget_container.setLayout(widget_layout)
         self.setWidget(widget_container)
 
+    # Button bar
+    # -------------------------------------------------------------------------
+
+    def _create_button_bar(self):
+        """Create the button bar and the arrow that opens and closes it."""
+        self.button_bar = ButtonBar(self._menu, exclude=self._has_title_button, parent=self)
+        self.button_bar.hide()
+        self.button_bar.changed.connect(self._update_button_bar)
+
+        arrow = self.add_button(
+            callback=lambda checked: self.toggle_button_bar(), name='button_bar', text='▸'
+        )
+        arrow.setFocusPolicy(Qt.NoFocus)
+        arrow.setContextMenuPolicy(Qt.CustomContextMenu)
+        # The two arrows do not have the same width: nothing should move when the bar opens.
+        arrow.setFixedWidth(_BUTTON_BAR_ARROW_WIDTH)
+        # On the left of the title bar, before the name of the view.
+        self._buttons_layout.removeWidget(arrow)
+        self._layout.insertWidget(0, arrow)
+
+        # The button bar stays for a moment after the mouse has left the view.
+        self._hover_timer = QTimer(self)
+        self._hover_timer.setSingleShot(True)
+        self._hover_timer.setInterval(_BUTTON_BAR_HIDE_MS)
+        self._hover_timer.timeout.connect(self._check_hover)
+        self._title_bar.installEventFilter(self)
+        self._buttons.installEventFilter(self)
+        self._update_button_bar()
+
+    def _has_title_button(self, name):
+        """Whether an action of the view menu already has a button in the title bar."""
+        name = name.lower()
+        return name in self._dock_widgets or name.replace('toggle_', '') in self._dock_widgets
+
+    @property
+    def is_button_bar_open(self):
+        """Whether the button bar has a row of its own, below the title bar."""
+        return (self._button_bar_mode == 'always') != self._is_button_bar_toggled
+
+    def set_button_bar_mode(self, mode, toggled=False):
+        """Set when the button bar is shown.
+
+        Parameters
+        ----------
+
+        mode : str
+            `always`, `hover` (while the mouse is over the view), or `hidden`.
+        toggled : boolean
+            Whether the user has closed the button bar of this view if the mode is `always`, or
+            opened it in another mode.
+
+        """
+        if mode not in BUTTON_BAR_MODES:
+            raise ValueError(f'The button bar mode must be one of {", ".join(BUTTON_BAR_MODES)}.')
+        self._button_bar_mode = mode
+        self._is_button_bar_toggled = bool(toggled)
+        self._update_button_bar()
+
+    def toggle_button_bar(self):
+        """Open or close the button bar of this view, whatever the mode is."""
+        self._is_button_bar_toggled = not self._is_button_bar_toggled
+        self._update_button_bar()
+        self.button_bar_toggled.emit(self._is_button_bar_toggled)
+
+    def _update_button_bar(self):
+        """Show the button bar where it belongs, or hide it."""
+        bar, arrow = self.button_bar, self._dock_widgets['button_bar']
+        is_open = self.is_button_bar_open
+        icon, text = ('f0d7', '▾') if is_open else ('f0da', '▸')
+        has_icon = arrow.fontMetrics().inFont(chr(int(icon, 16)))
+        arrow.setText(chr(int(icon, 16)) if has_icon else text)
+        arrow.setToolTip(f'{"Hide" if is_open else "Show"} the buttons of this view')
+        arrow.setVisible(not bar.is_empty)
+
+        container = self.widget()
+        if bar.is_empty:
+            bar.hide()
+        elif is_open:
+            if bar.parent() is not container:
+                container.layout().insertWidget(0, bar)
+            bar.show()
+        elif self._button_bar_mode == 'hover' and self._is_hovered:
+            if bar.parent() is not self._title_bar:
+                bar.setParent(self._title_bar)
+            self._place_button_bar_in_title()
+            bar.show()
+            bar.raise_()
+        else:
+            bar.hide()
+
+    def _place_button_bar_in_title(self):
+        """Put the button bar between the name of the view and the title bar buttons.
+
+        There, showing it neither hides a part of the view nor resizes it.
+
+        """
+        bar, label = self.button_bar, self._title_label
+        left, right = label.x(), self._buttons.x()
+        # Without room for everything, a part of the name remains, to drag the view with.
+        name_width = min(label.fontMetrics().horizontalAdvance(label.text()) + 8, right - left)
+        width = min(bar.content_width(), right - left - min(name_width, (right - left) // 4))
+        top = (self._title_bar.height() - bar.height()) // 2
+        bar.setGeometry(right - width, top, width, bar.height())
+
+    # Mouse over the view
+    # -------------------------------------------------------------------------
+
+    def _watch_canvas(self, canvas):
+        """Follow the mouse over an OpenGL canvas, a native window whose events the dock does not
+        get."""
+        if isinstance(canvas, QObject):
+            canvas.installEventFilter(self)
+
+    def eventFilter(self, obj, event):
+        """Follow the mouse over the canvas, and the room left in the title bar."""
+        kind = event.type()
+        if obj is self._title_bar or obj is self._buttons:
+            is_moved = kind in (QEvent.Resize, QEvent.Move)
+            if is_moved and self.button_bar.parent() is self._title_bar:
+                self._place_button_bar_in_title()
+        elif kind == QEvent.Enter:
+            self._set_hovered(True)
+        elif kind == QEvent.Leave:
+            self._hover_timer.start()
+        return False
+
+    def enterEvent(self, e):
+        """Show the button bar when the mouse enters the view."""
+        super().enterEvent(e)
+        self._set_hovered(True)
+
+    def leaveEvent(self, e):
+        """Hide the button bar when the mouse leaves the view."""
+        super().leaveEvent(e)
+        self._hover_timer.start()
+
+    def _set_hovered(self, hovered):
+        self._hover_timer.stop()
+        if hovered != self._is_hovered:
+            self._is_hovered = hovered
+            self._update_button_bar()
+
+    def _contains_cursor(self):
+        """Whether the mouse cursor is over the visible dock."""
+        return self.isVisible() and self.rect().contains(self.mapFromGlobal(QCursor.pos()))
+
+    def _check_hover(self):
+        """Hide the button bar, unless the mouse is still in the view or in one of the menus that
+        the buttons open."""
+        if self.button_bar.is_menu_open or self._contains_cursor():
+            self._hover_timer.start()
+        else:
+            self._set_hovered(False)
+
+    # View menu
+    # -------------------------------------------------------------------------
+
+    def add_to_menu(self, *items):
+        """Add existing actions and submenus to the menu of this view, and so to its button bar.
+        None adds a separator."""
+        for item in items:
+            if item is None:
+                self._menu.addSeparator()
+            elif isinstance(item, QMenu):
+                self._menu.addMenu(item)
+            else:
+                self._menu.addAction(item)
+
 
 def _create_dock_widget(widget, name, closable=True, floatable=True):
     """Create a dock widget wrapping any Qt widget."""
@@ -535,6 +726,7 @@ def _create_dock_widget(widget, name, closable=True, floatable=True):
     dock._create_menu()
     dock._create_title_bar()
     dock._create_status_bar()
+    dock._create_button_bar()
 
     return dock
 
@@ -703,6 +895,13 @@ class GUI(QMainWindow):
         default_state_path = kwargs.pop('default_state_path', _get_default_state_path(self))
         self.state = GUIState(state_path, default_state_path=default_state_path, **kwargs)
 
+        # When the button bars of the views are shown, and the views where the user has opened or
+        # closed it (see `DockWidget.set_button_bar_mode()`).
+        saved = self.state.get('button_bars', None) or {}
+        mode = saved.get('mode', None)
+        self._button_bar_mode = mode if mode in BUTTON_BAR_MODES else DEFAULT_BUTTON_BAR_MODE
+        self._toggled_button_bars = set(saved.get('toggled', None) or ())
+
         # The view layouts, if this GUI has some.
         self.layouts = ViewLayouts(self, default_layouts) if default_layouts else None
 
@@ -790,6 +989,9 @@ class GUI(QMainWindow):
         if self.layouts:
             self.layouts.create_actions()
             self.view_actions.separator()
+
+        self._create_button_bar_actions()
+        self.view_actions.separator()
 
         # Help menu.
         @self.help_actions.add(shortcut=('HelpContents', 'h'), icon='f128', toolbar=True)
@@ -1065,6 +1267,12 @@ class GUI(QMainWindow):
         dock.persistent = persistent
         dock.below = below
         view.dock = dock
+        dock._watch_canvas(getattr(view, 'canvas', view))
+        dock.set_button_bar_mode(self._button_bar_mode, toggled=name in self._toggled_button_bars)
+        dock.button_bar_toggled.connect(partial(self._on_button_bar_toggled, name))
+        dock.get_widget('button_bar').customContextMenuRequested.connect(
+            lambda pos: self._show_button_bar_menu(dock)
+        )
 
         # Emit the close_view event when the dock widget is closed.
         @connect(sender=dock)
@@ -1081,6 +1289,78 @@ class GUI(QMainWindow):
         dock.show()
         logger.log(5, 'Add %s to GUI.', name)
         return dock
+
+    # Button bars of the views
+    # -------------------------------------------------------------------------
+
+    _button_bar_texts = {
+        'always': ('Always visible', 'Always show the buttons of every view.'),
+        'hover': ('Show on hover', 'Show the buttons of a view while the mouse is over it.'),
+        'hidden': ('Hidden', 'Hide the buttons of every view.'),
+    }
+
+    @property
+    def button_bar_mode(self):
+        """When the button bars of the views are shown: `always`, `hover` or `hidden`."""
+        return self._button_bar_mode
+
+    def set_button_bar_mode(self, mode):
+        """Set when the button bars of all views are shown: `always`, `hover` (while the mouse is
+        over the view), or `hidden`. The choice is remembered across sessions."""
+        if mode not in BUTTON_BAR_MODES:
+            raise ValueError(f'The button bar mode must be one of {", ".join(BUTTON_BAR_MODES)}.')
+        self._button_bar_mode = mode
+        self._toggled_button_bars.clear()
+        for view in self.views:
+            view.dock.set_button_bar_mode(mode)
+        for name in BUTTON_BAR_MODES:
+            action = self.view_actions.get(f'button_bars_{name}')
+            if action is not None:
+                action.setChecked(name == mode)
+        self._save_button_bars()
+
+    def _on_button_bar_toggled(self, view_name, toggled):
+        """Remember in which views the user has opened or closed the button bar."""
+        (self._toggled_button_bars.add if toggled else self._toggled_button_bars.discard)(
+            view_name
+        )
+        self._save_button_bars()
+
+    def _save_button_bars(self):
+        self.state['button_bars'] = {
+            'mode': self._button_bar_mode,
+            'toggled': sorted(self._toggled_button_bars),
+        }
+
+    def _create_button_bar_actions(self):
+        """Add the submenu that sets when the button bars are shown."""
+        group = QActionGroup(self)
+        group.setExclusive(True)
+        for mode in BUTTON_BAR_MODES:
+
+            def set_mode(checked=True, mode=mode):
+                self.set_button_bar_mode(mode)
+
+            text, docstring = self._button_bar_texts[mode]
+            name = f'button_bars_{mode}'
+            self.view_actions.add(
+                set_mode,
+                name=name,
+                docstring=docstring,
+                submenu='Button bars',
+                checkable=True,
+                checked=mode == self._button_bar_mode,
+                show_shortcut=False,
+            )
+            action = self.view_actions.get(name)
+            action.setText(text)
+            group.addAction(action)
+
+    def _show_button_bar_menu(self, dock):  # pragma: no cover
+        """Show the button bar submenu below the arrow of a view."""
+        arrow = dock.get_widget('button_bar')
+        menu = self.get_submenu('&View', 'Button bars')
+        menu.popup(arrow.mapToGlobal(QPoint(0, arrow.height())))
 
     # Menu bar
     # -------------------------------------------------------------------------

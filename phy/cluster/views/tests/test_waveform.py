@@ -429,6 +429,31 @@ def test_waveform_view_mean_waveforms_error_band(qtbot, gui):
     _stop_and_close(qtbot, v)
 
 
+def test_waveform_view_mean_waveforms_action_follows_the_type(qtbot, gui):
+    """The mean waveforms action and its button are checked when the mean waveforms are shown,
+    whatever action has shown them."""
+    raw = np.random.default_rng(1).normal(size=(5, 10, 3))
+    v, _, _ = _band_view(qtbot, gui, raw, 3)
+    action = v.actions.get('toggle_mean_waveforms')
+    button = v.dock.button_bar.get_button('toggle_mean_waveforms')
+    v.on_select(cluster_ids=[0])
+    assert not action.isChecked()
+
+    for change, is_mean in (
+        (v.next_waveforms_type, True),
+        (v.previous_waveforms_type, False),
+        (action.trigger, True),
+        (button.click, False),
+        (lambda: setattr(v, 'waveforms_type', 'mean_waveforms'), True),
+        (button.click, False),
+    ):
+        change()
+        assert (v.waveforms_type == 'mean_waveforms') == is_mean
+        assert action.isChecked() == button.isChecked() == is_mean
+
+    _stop_and_close(qtbot, v)
+
+
 def test_waveform_view_change_error_band(qtbot, gui):
     n_channels, n_samples = 3, 10
     rng = np.random.default_rng(2)

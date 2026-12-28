@@ -235,7 +235,13 @@ class ProbeView(ManualClusteringView):
     def attach(self, gui):
         """Attach the view to the GUI."""
         super().attach(gui)
-        self.actions.add(self.toggle_show_labels, checkable=True, checked=self.do_show_labels)
+        self.actions.add(
+            self.toggle_show_labels,
+            checkable=True,
+            checked=self.do_show_labels,
+            icon='f02b',
+            tooltip='Show the channel labels',
+        )
 
         if not self.do_show_labels:
             self.text_visual.hide()

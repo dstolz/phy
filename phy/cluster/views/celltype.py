@@ -149,9 +149,17 @@ class CellTypeScatterView(ClusterScatterView):
         """Attach the view to the GUI."""
         super().attach(gui)
         self.actions.separator()
-        self.actions.add(self.reset_to_cell_type_preset)
         self.actions.add(
-            self.set_guide_line, prompt=True, prompt_default=lambda: f'{self.guide_line_ms:g}'
+            self.reset_to_cell_type_preset,
+            icon='f2ea',
+            tooltip='Show trough-to-peak duration against firing rate again',
+        )
+        self.actions.add(
+            self.set_guide_line,
+            prompt=True,
+            prompt_default=lambda: f'{self.guide_line_ms:g}',
+            icon='f548',
+            tooltip='Place the guide line…',
         )
 
     @property

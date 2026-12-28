@@ -2424,6 +2424,74 @@ def test_supervisor_select_first_similar_config(gui, cluster_ids, similarity):
         supervisor.select_first_similar(1.5)
 
 
+def _button_names(view):
+    """Name the buttons in the button bar of a view."""
+    buttons = view.dock.button_bar.buttons
+    return [button.action.objectName() or button.action.text() for button in buttons]
+
+
+def test_table_button_bars(
+    qtbot, gui, cluster_ids, cluster_groups, cluster_labels, similarity, tempdir
+):
+    """The menus and the button bars of the tables have the actions about each table."""
+    supervisor = _proposition_supervisor(
+        gui, cluster_ids, cluster_groups, cluster_labels, similarity, tempdir
+    )
+    select = supervisor.select_actions
+    assert _button_names(supervisor.cluster_view) == [
+        'reset_wizard',
+        'previous_best',
+        'next_best',
+        'select_all',
+        'select_all_good',
+        'Select shank',
+        'filter',
+        'cycle_group_filter',
+        'clear_filter',
+        'Sort by',
+        'skip_noise_and_mua',
+    ]
+    assert _button_names(supervisor.similarity_view) == [
+        'previous',
+        'next',
+        'select_previous_similar',
+        'select_first_similar',
+        'select_n_similar',
+        'unselect_similar',
+        'skip_noise_and_mua',
+    ]
+    assert _button_names(supervisor.merge_propositions_view) == [
+        'previous_merge_proposition',
+        'next_merge_proposition',
+        'reject_merge_proposition',
+        'reset_merge_proposition',
+    ]
+
+    # The buttons are those of the actions in the main menus: they do the same, and are available
+    # at the same time.
+    bar = supervisor.cluster_view.dock.button_bar
+    bar.get_button('next_best').click()
+    supervisor.block()
+    first = supervisor.selected
+    assert len(first) == 1
+    bar.get_button('next_best').click()
+    supervisor.block()
+    assert supervisor.selected != first
+    skip = bar.get_button('skip_noise_and_mua')
+    was_checked = skip.isChecked()
+    select.get('skip_noise_and_mua').trigger()
+    other = supervisor.similarity_view.dock.button_bar.get_button('skip_noise_and_mua')
+    assert skip.isChecked() == other.isChecked() == (not was_checked)
+
+    # The Merge View gets its buttons when it is created.
+    _select(supervisor, [11], [10])
+    supervisor.toggle_merge_mode()
+    assert supervisor.merge_view.dock.button_bar.get_button('merge') is not None
+    assert not bar.get_button('next_best').isEnabled()
+    supervisor.toggle_merge_mode()
+    assert bar.get_button('next_best').isEnabled()
+
+
 def _toolbar_items(toolbar):
     """Name the toolbar's buttons, captions and separators, in order."""
     items = []

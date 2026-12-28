@@ -438,7 +438,12 @@ class ManualClusteringView:
 
         # Freeze and unfreeze the view when selecting clusters.
         self.actions.add(
-            self.toggle_auto_update, checkable=True, checked=self.auto_update, show_shortcut=False
+            self.toggle_auto_update,
+            checkable=True,
+            checked=self.auto_update,
+            show_shortcut=False,
+            icon='f021',
+            tooltip='Update this view when the selected clusters change',
         )
         self.actions.add(self.screenshot, show_shortcut=False)
         self.actions.add(self.close, show_shortcut=False)
@@ -755,6 +760,9 @@ class BaseColorView(BaseWheelMixin):
 
             return callback
 
+        self.actions.add_view_submenu(
+            'Change color scheme', icon='f53f', tooltip='Choose the colors of the clusters'
+        )
         for cs in self.color_schemes.keys():
             name = f'Change color scheme to {cs}'
             self.actions.add(
@@ -764,8 +772,10 @@ class BaseColorView(BaseWheelMixin):
                 view_submenu='Change color scheme',
             )
 
-        self.actions.add(self.next_color_scheme)
-        self.actions.add(self.previous_color_scheme)
+        self.actions.add(
+            self.previous_color_scheme, icon='f53f+f0d9', tooltip='Previous color scheme'
+        )
+        self.actions.add(self.next_color_scheme, icon='f53f+f0da', tooltip='Next color scheme')
         self.actions.separator()
 
     def on_mouse_wheel(self, e):  # pragma: no cover
@@ -791,9 +801,9 @@ class ScalingMixin(BaseWheelMixin):
 
     def attach(self, gui):
         super().attach(gui)
-        self.actions.add(self.increase)
-        self.actions.add(self.decrease)
-        self.actions.add(self.reset_scaling)
+        self.actions.add(self.increase, icon='f00e', tooltip='Scale up')
+        self.actions.add(self.decrease, icon='f010', tooltip='Scale down')
+        self.actions.add(self.reset_scaling, icon='f002+f2ea', tooltip='Reset the scale')
         self.actions.separator()
 
     def on_mouse_wheel(self, e):  # pragma: no cover
@@ -864,9 +874,11 @@ class MarkerSizeMixin(BaseWheelMixin):
 
     def attach(self, gui):
         super().attach(gui)
-        self.actions.add(self.increase_marker_size)
-        self.actions.add(self.decrease_marker_size)
-        self.actions.add(self.reset_marker_size)
+        self.actions.add(self.increase_marker_size, icon='f111+f067', tooltip='Larger points')
+        self.actions.add(self.decrease_marker_size, icon='f111+f068', tooltip='Smaller points')
+        self.actions.add(
+            self.reset_marker_size, icon='f111+f2ea', tooltip='Reset the size of the points'
+        )
         self.actions.separator()
 
     def increase_marker_size(self):

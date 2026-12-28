@@ -394,6 +394,9 @@ class AmplitudeView(
 
             return callback
 
+        self.actions.add_view_submenu(
+            'Change amplitudes type', icon='f012', tooltip='Choose the type of amplitude'
+        )
         for a in self.amplitudes_types.keys():
             name = f'Change amplitudes type to {a}'
             self.actions.add(
@@ -403,9 +406,24 @@ class AmplitudeView(
                 view_submenu='Change amplitudes type',
             )
 
-        self.actions.add(self.next_amplitudes_type, set_busy=True)
-        self.actions.add(self.previous_amplitudes_type, set_busy=True)
-        self.actions.add(self.clear_amplitude_split_threshold, show_shortcut=False)
+        self.actions.add(
+            self.previous_amplitudes_type,
+            set_busy=True,
+            icon='f012+f0d9',
+            tooltip='Previous type of amplitude',
+        )
+        self.actions.add(
+            self.next_amplitudes_type,
+            set_busy=True,
+            icon='f012+f0da',
+            tooltip='Next type of amplitude',
+        )
+        self.actions.add(
+            self.clear_amplitude_split_threshold,
+            show_shortcut=False,
+            icon='f12d',
+            tooltip='Clear the split threshold',
+        )
 
         # Mouse gestures, listed in the GUI's reference of shortcuts and commands. The lasso
         # gestures come from `LassoMixin`; Control+right-click clears the threshold too.

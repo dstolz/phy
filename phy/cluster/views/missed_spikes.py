@@ -759,6 +759,9 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
 
             return callback
 
+        self.actions.add_view_submenu(
+            'Change amplitudes type', icon='f012', tooltip='Choose the type of amplitude'
+        )
         for a in self.amplitudes_types.keys():
             self.actions.add(
                 _make_amplitude_action(a),
@@ -766,8 +769,18 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
                 name=f'Change amplitudes type to {a}',
                 view_submenu='Change amplitudes type',
             )
-        self.actions.add(self.next_amplitudes_type, set_busy=True)
-        self.actions.add(self.previous_amplitudes_type, set_busy=True)
+        self.actions.add(
+            self.previous_amplitudes_type,
+            set_busy=True,
+            icon='f012+f0d9',
+            tooltip='Previous type of amplitude',
+        )
+        self.actions.add(
+            self.next_amplitudes_type,
+            set_busy=True,
+            icon='f012+f0da',
+            tooltip='Next type of amplitude',
+        )
         self.actions.separator()
         self.actions.add(
             self.set_detection_threshold,
@@ -776,10 +789,22 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
             prompt_default=lambda: (
                 'auto' if self.detection_threshold is None else f'{self.detection_threshold:g}'
             ),
+            icon='f1de',
+            tooltip='Set the detection threshold…',
         )
-        self.actions.add(self.use_lowest_amplitude_as_threshold, show_shortcut=False)
         self.actions.add(
-            self.set_n_bins, alias='msn', prompt=True, prompt_default=lambda: self.n_bins
+            self.use_lowest_amplitude_as_threshold,
+            show_shortcut=False,
+            icon='f1de+f2ea',
+            tooltip='Use the lowest amplitude of each cluster as threshold',
+        )
+        self.actions.add(
+            self.set_n_bins,
+            alias='msn',
+            prompt=True,
+            prompt_default=lambda: self.n_bins,
+            icon='f080+f292',
+            tooltip='Set the number of bins…',
         )
         self.actions.separator()
 

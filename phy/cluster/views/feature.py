@@ -507,8 +507,10 @@ class FeatureView(
             self.toggle_automatic_channel_selection,
             checked=not self.fixed_channels,
             checkable=True,
+            icon='f0d0',
+            tooltip='Choose the channels automatically for every selection',
         )
-        self.actions.add(self.clear_channels)
+        self.actions.add(self.clear_channels, icon='f12d', tooltip='Go back to the best channels')
         self.actions.separator()
         self._add_lasso_gestures()
 

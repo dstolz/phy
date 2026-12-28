@@ -137,7 +137,7 @@ Graphical views constitute the most important part of the GUI. They represent di
 
 Views can be resized, moved around, tabbed in the GUI. You can close views that you don't need, you can add new views. You can also add multiple views of the same type. You can disable automatic updating of any view upon cluster selection.
 
-The **view bar** is displayed at the top of every view. The **view buttons** are at the top right of every view, in the view bar. There are buttons to close the view, to make a screenshot of the view (saved in `~/.phy/screenshots`), to display the **view menu** that is specific to every view, and to toggle the automatic update of the view when selecting new clusters
+The **view bar** is displayed at the top of every view. The **view buttons** are at the top right of every view, in the view bar. There are buttons to close the view, to make a screenshot of the view (saved in `~/.phy/screenshots`), to display the **view menu** that is specific to every view, and to toggle the automatic update of the view when selecting new clusters. The other functions of the view have small buttons in its [button bar](gui.md#button-bars), shown by default while the mouse is over the view.
 
 ![screenshot_2020-01-30-14-33-47](https://user-images.githubusercontent.com/1942359/73454051-93e55d00-436d-11ea-991b-e0587c8081fd.png)
 

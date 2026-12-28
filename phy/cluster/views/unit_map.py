@@ -351,6 +351,9 @@ class UnitMapView(ClusterScatterView):
 
             return callback
 
+        self.actions.add_view_submenu(
+            'Layout', icon='f279', tooltip='Choose the layout of the probe'
+        )
         for layout, (title, _) in UNIT_MAP_LAYOUTS.items():
             self.actions.add(
                 _make_layout_action(layout),
@@ -365,13 +368,23 @@ class UnitMapView(ClusterScatterView):
             action = self.actions.get(title)
             self._layout_action_group.addAction(action)
             self._layout_actions[layout] = action
-        self.actions.add(self.set_layout, prompt=True, prompt_default=lambda: self.layout)
+        self.actions.add(
+            self.set_layout, prompt=True, prompt_default=lambda: self.layout, view_button=False
+        )
         self.actions.add(
             self.toggle_spread_coincident_units,
             checkable=True,
             checked=self.spread_coincident_units,
+            icon='f31e',
+            tooltip='Spread the clusters that are at the same position',
         )
-        self.actions.add(self.toggle_show_sites, checkable=True, checked=self.show_sites)
+        self.actions.add(
+            self.toggle_show_sites,
+            checkable=True,
+            checked=self.show_sites,
+            icon='f00a',
+            tooltip='Show the recording sites',
+        )
 
     # Status
     # -------------------------------------------------------------------------

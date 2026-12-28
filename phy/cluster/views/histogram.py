@@ -213,29 +213,39 @@ class HistogramView(ScalingMixin, ManualClusteringView):
             alias=f'{self.alias_char}n',
             prompt=True,
             prompt_default=lambda: self.n_bins,
+            icon='f080+f292',
+            tooltip='Set the number of bins…',
         )
         self.actions.add(
             self.set_bin_size,
             alias=f'{self.alias_char}b',
             prompt=True,
             prompt_default=lambda: self.bin_size,
+            icon='f080',
+            tooltip='Set the bin size…',
         )
         self.actions.add(
             self.set_x_min,
             alias=f'{self.alias_char}min',
             prompt=True,
             prompt_default=lambda: self.x_min,
+            icon='f048',
+            tooltip='Set the start of the x axis…',
         )
         self.actions.add(
             self.set_x_max,
             alias=f'{self.alias_char}max',
             prompt=True,
             prompt_default=lambda: self.x_max,
+            icon='f051',
+            tooltip='Set the end of the x axis…',
         )
         self.actions.add(
             self.edit_view_settings,
             name='View settings',
             show_shortcut=False,
+            icon='f013',
+            tooltip='View settings…',
         )
         self.actions.separator()
 
