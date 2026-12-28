@@ -314,7 +314,7 @@ class HistogramView(ScalingMixin, ManualClusteringView):
                     'maximum': 10**9,
                     'decimals': 6,
                     'suffix': f' {self.bin_unit}',
-                    'tooltip': 'Width of each histogram bin.',
+                    'tooltip': 'Width of each bar of the histogram.',
                 },
                 {
                     'name': 'x_min',
@@ -325,7 +325,7 @@ class HistogramView(ScalingMixin, ManualClusteringView):
                     'maximum': 10**9,
                     'decimals': 6,
                     'suffix': f' {self.bin_unit}',
-                    'tooltip': 'Beginning of the displayed histogram range.',
+                    'tooltip': 'Smallest value shown on the horizontal axis.',
                 },
                 {
                     'name': 'x_max',
@@ -336,7 +336,7 @@ class HistogramView(ScalingMixin, ManualClusteringView):
                     'maximum': 10**9,
                     'decimals': 6,
                     'suffix': f' {self.bin_unit}',
-                    'tooltip': 'End of the displayed histogram range.',
+                    'tooltip': 'Largest value shown on the horizontal axis.',
                 },
             ],
             parent=self.gui,

@@ -8,6 +8,7 @@ import logging
 import os
 import os.path as op
 import sys
+import textwrap
 import traceback
 from contextlib import contextmanager
 from datetime import datetime
@@ -461,6 +462,17 @@ def is_high_dpi():
 
     """
     return screen_size()[0] > 3000
+
+
+def _wrap_tooltip(text, width=80):
+    """Break the long lines of a tooltip: Qt wraps rich text, but shows every line of a plain
+    text on one line of the screen, however long."""
+    if not text or Qt.mightBeRichText(text):
+        return text
+    return '\n'.join(
+        textwrap.fill(line, width, break_long_words=False, break_on_hyphens=False)
+        for line in text.split('\n')
+    )
 
 
 def _get_icon(icon, size=64, color='black'):

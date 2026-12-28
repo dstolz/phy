@@ -1553,7 +1553,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
                 icon='f074',
             )
             shortcut = self.shortcuts.get('refresh_waveform_sample')
-            label = 'Show the waveforms of other spikes'
+            label = 'Show the waveforms of a different sample of spikes'
             button.setToolTip(f'{label} ({shortcut})' if shortcut else label)
 
         # Error band actions.

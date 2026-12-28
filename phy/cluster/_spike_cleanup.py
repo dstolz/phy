@@ -34,6 +34,7 @@ from phy.gui.qt import (
     QTimer,
     QVBoxLayout,
     QWidget,
+    _wrap_tooltip,
     pyqtSignal,
 )
 
@@ -45,6 +46,7 @@ from ._coincident_spikes import (
     neighbour_clusters,
     probe_parts,
 )
+from ._noise_rules import _SLIDER_TOOLTIP
 
 logger = logging.getLogger(__name__)
 
@@ -142,12 +144,12 @@ class _ParameterSlider:
         self.slider.setSingleStep(1)
         self.slider.setPageStep(5)
         self.slider.setMinimumWidth(180)
-        self.slider.setToolTip('Drag, or scroll the mouse wheel over the slider.\n' + tooltip)
+        self.slider.setToolTip(_wrap_tooltip(f'{tooltip}\n{_SLIDER_TOOLTIP}'))
         # Keys go to the shortcuts of the main window.
         self.slider.setFocusPolicy(Qt.NoFocus)
         self.text = QLabel(panel)
         self.text.setMinimumWidth(60)
-        self.label.setToolTip(tooltip)
+        self.label.setToolTip(_wrap_tooltip(tooltip))
 
     @property
     def widgets(self):
@@ -188,7 +190,7 @@ def _item(text, data=None, tooltip=''):
     if data is not None:
         item.setData(Qt.UserRole, data)
     if tooltip:
-        item.setToolTip(tooltip)
+        item.setToolTip(_wrap_tooltip(tooltip))
     return item
 
 
@@ -248,12 +250,13 @@ class SpikeCleanupPanel(QWidget):
         layout.addLayout(buttons)
         self.apply = QPushButton(self)
         self.apply.setToolTip(
-            'Move the orange spikes to one new noise cluster, as one undo step'
+            'Move the spikes found to one new noise cluster'
             + (f' ({apply_key})' if apply_key else '')
+            + '.\nOne undo puts them back.'
         )
         self.apply.clicked.connect(self.apply_requested.emit)
         self.leave = QPushButton('Leave the preview', self)
-        self.leave.setToolTip('Stop the preview: nothing is changed')
+        self.leave.setToolTip('Stop the preview without moving any spike')
         self.leave.clicked.connect(self.close)
         buttons.addWidget(self.apply)
         buttons.addStretch(1)
@@ -303,13 +306,13 @@ class SpikeCleanupPanel(QWidget):
                 (
                     'duplicate_window',
                     'Spikes within ±',
-                    'Two spikes at most this far apart are one spike counted twice.',
+                    'Two spikes at most this far apart in time count as one spike detected twice.',
                 ),
                 (
                     'neighbour_distance',
                     'Neighbours within',
-                    'Clusters whose best channel is at most this far from the best channel of '
-                    'the first selected cluster, from the channel positions.',
+                    'Compare with the clusters whose best channel is at most this far from the '
+                    'best channel of the first selected cluster.',
                 ),
             ),
         )
@@ -338,27 +341,30 @@ class SpikeCleanupPanel(QWidget):
                 (
                     'synchrony_window',
                     'Spikes within ±',
-                    'The spikes of an event are at most this far from its central spike.',
+                    'Spikes belong to an event if they are at most this far in time from its '
+                    'central spike.',
                 ),
                 (
                     'min_separation',
                     'Probe parts more than',
-                    'Channels at most this far apart, directly or through other channels, are '
-                    'one part of the probe. Between the site spacing and the shank spacing, '
-                    'the parts are the shanks. The channel positions are used, not the '
-                    'shank numbers.',
+                    'Channels at most this far apart, directly or through channels in '
+                    'between, count as one part of the probe.\n'
+                    'To make each shank one part, choose a distance between the site spacing '
+                    'and the shank spacing. Shank numbers are not used.',
                 ),
                 (
                     'min_parts',
                     'Spikes on at least',
-                    'Number of parts of the probe with a spike in an event. Two busy units '
-                    'often fire together by chance: three parts or more do less often.',
+                    'How many parts of the probe must have a spike in an event.\n'
+                    'Two busy units often fire together by chance; three or more parts do so '
+                    'less often.',
                 ),
                 (
                     'min_spikes',
                     'Events of at least',
-                    'Number of spikes in an event, all clusters together. An artifact reaches '
-                    'many units at once; raise it when chance gives as many events as found.',
+                    'How many spikes an event must have, over all clusters. An artifact reaches '
+                    'many units at once.\n'
+                    'Raise this if about as many events are expected by chance as are found.',
                 ),
             ),
         )
@@ -380,8 +386,8 @@ class SpikeCleanupPanel(QWidget):
         self.event_label = QLabel(self)
         self.selected_only = QCheckBox('Move the spikes of the selected clusters only', self)
         self.selected_only.setToolTip(
-            'Unchecked, the button below moves the flagged spikes of all clusters: every '
-            'cluster that loses spikes gets a new id.'
+            'If unchecked, the spikes found in all clusters are moved.\n'
+            'Every cluster that loses spikes gets a new id.'
         )
         self.selected_only.toggled.connect(self.selected_only_changed.emit)
         for widget in (self.previous_event, self.next_event, self.selected_only):
@@ -517,8 +523,8 @@ class SpikeCleanupPanel(QWidget):
         self.duplicate_summary.setText(summary)
         low, high = (f * window_ms for f in FLANK)
         chance = (
-            f'Number of pairs expected within the window if the clusters fired independently: '
-            f'the mean of the cross-correlogram at lags from {low:g} to {high:g} ms.'
+            f'How many pairs to expect by chance, estimated from the correlogram between '
+            f'{low:g} and {high:g} ms away from zero.'
         )
         rows = []
         for pair in pairs:
@@ -526,9 +532,11 @@ class SpikeCleanupPanel(QWidget):
             use.setFlags(Qt.ItemIsEnabled | Qt.ItemIsSelectable | Qt.ItemIsUserCheckable)
             use.setCheckState(Qt.Checked if pair.included else Qt.Unchecked)
             use.setToolTip(
-                'Checked: the duplicates of this pair are drawn in orange and moved by the '
-                'button below. Checked at first for the pairs with more coincidences than '
-                'chance explains.'
+                _wrap_tooltip(
+                    'Check to show the duplicates of this pair in orange, and to move them with '
+                    'the button below.\n'
+                    'Pairs with clearly more coincidences than chance start checked.'
+                )
             )
             if pair.is_within:
                 name = f'{pair.cluster_a} alone'
@@ -541,19 +549,21 @@ class SpikeCleanupPanel(QWidget):
                     use,
                     _item(name),
                     _item(f'{distance:.0f} µm' if distance is not None else ''),
-                    _item(f'{pair.n_coincident:,}', tooltip='Pairs of spikes within the window.'),
+                    _item(
+                        f'{pair.n_coincident:,}',
+                        tooltip='Number of spike pairs within the time window.',
+                    ),
                     _item(_number(pair.expected), tooltip=chance),
                     _item(
                         ratio,
-                        tooltip='Coincident pairs divided by the number expected by chance. '
-                        'Empty when no pair is expected by chance. The pairs with clearly more '
-                        'coincidences than chance are checked at first.',
+                        tooltip='Coincident pairs divided by the number expected by chance: '
+                        'near 1, chance explains them.\nEmpty if none is expected.',
                     ),
                     _item(_percent(pair.percent_a)),
                     _item('' if pair.is_within else _percent(pair.percent_b)),
                     _item(
                         f'{pair.loser}: {len(pair.spike_ids):,}' if pair.included else '',
-                        tooltip='The cluster that loses its duplicates, and how many.',
+                        tooltip='The cluster that the duplicates are moved from, and how many.',
                     ),
                 )
             )

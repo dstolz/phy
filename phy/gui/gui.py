@@ -42,6 +42,7 @@ from .qt import (
     QWidget,
     _load_font,
     _wait,
+    _wrap_tooltip,
     prompt,
     show_box,
 )
@@ -272,6 +273,7 @@ class DockWidget(QDockWidget):
         checked=False,
         event=None,
         name=None,
+        tooltip=None,
     ):
         """Add a button to the dock title bar, to the right.
 
@@ -295,6 +297,8 @@ class DockWidget(QDockWidget):
             via another mean than clicking on the button.
         name : str
             Name of the button.
+        tooltip : str
+            What the button does, shown when hovering over it. By default, its name.
 
         """
         if callback is None:
@@ -306,6 +310,7 @@ class DockWidget(QDockWidget):
                 checkable=checkable,
                 checked=checked,
                 event=event,
+                tooltip=tooltip,
             )
 
         name = name or getattr(callback, '__name__', None) or text
@@ -318,7 +323,7 @@ class DockWidget(QDockWidget):
         button.setCheckable(checkable)
         if checkable:
             button.setChecked(checked)
-        button.setToolTip(name)
+        button.setToolTip(_wrap_tooltip(tooltip or _action_text(name)))
 
         if callback:
 
@@ -339,7 +344,7 @@ class DockWidget(QDockWidget):
 
         return button
 
-    def add_checkbox(self, callback=None, text=None, checked=False, name=None):
+    def add_checkbox(self, callback=None, text=None, checked=False, name=None, tooltip=None):
         """Add a checkbox to the dock title bar, to the right.
 
         Parameters
@@ -353,16 +358,20 @@ class DockWidget(QDockWidget):
             Whether the checkbox is initially checked.
         name : str
             Name of the button.
+        tooltip : str
+            What the checkbox does, shown when hovering over it. By default, its name.
 
         """
         if callback is None:
-            return partial(self.add_checkbox, text=text, checked=checked, name=name)
+            return partial(
+                self.add_checkbox, text=text, checked=checked, name=name, tooltip=tooltip
+            )
 
         name = name or getattr(callback, '__name__', None) or text
         assert name
         checkbox = QCheckBox(text)
         checkbox.setLayoutDirection(2)
-        checkbox.setToolTip(name)
+        checkbox.setToolTip(_wrap_tooltip(tooltip or _action_text(name)))
         if checked:
             checkbox.setCheckState(Qt.Checked if checked else Qt.Unchecked)
         if callback:
@@ -401,7 +410,7 @@ class DockWidget(QDockWidget):
         # Only show the close button if the dock widget is closable.
         if int(self.features()) % 2 == 1:
             # Close button.
-            @self.add_button(name='close', text='✕')
+            @self.add_button(name='close', text='✕', tooltip='Close this view')
             def on_close(e):  # pragma: no cover
                 if (
                     not self.confirm_before_close_view
@@ -417,7 +426,9 @@ class DockWidget(QDockWidget):
                     self.close()
 
         # Screenshot button.
-        @self.add_button(name='screenshot', icon='f030')
+        @self.add_button(
+            name='screenshot', icon='f030', tooltip='Save an image of this view (PNG)'
+        )
         def on_screenshot(e):  # pragma: no cover
             if hasattr(self.view, 'screenshot'):
                 self.view.screenshot()
@@ -425,7 +436,7 @@ class DockWidget(QDockWidget):
                 make_screenshot(self.view)
 
         # View menu button.
-        @self.add_button(name='view_menu', icon='f0c9')
+        @self.add_button(name='view_menu', icon='f0c9', tooltip='Open the menu of this view')
         def on_view_menu(e):  # pragma: no cover
             # Display the view menu.
             button = self._dock_widgets['view_menu']
@@ -755,7 +766,7 @@ class GUI(QMainWindow):
         # File menu.
         if self.has_save_action:
 
-            @self.file_actions.add(icon='f0c7', toolbar=True)
+            @self.file_actions.add(icon='f0c7', toolbar=True, tooltip='Save your changes')
             def save():
                 emit('request_save', self)
 

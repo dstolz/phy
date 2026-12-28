@@ -2506,12 +2506,13 @@ def test_supervisor_toolbars(tempdir, qtbot, cluster_ids, similarity, default_ac
     # Tooltips say what a button does and which keys do the same.
     # Qt names keys as the platform does: the Down key is an arrow on macOS.
     down = QKeySequence('down').toString(QKeySequence.NativeText)
-    assert creator.select_actions.get('next_best').toolTip() == f'Next cluster ({down})'
+    next_best = creator.select_actions.get('next_best')
+    assert next_best.toolTip() == f'Select the next cluster in the Cluster View ({down})'
     reset = creator.select_actions.get('reset_wizard')
-    assert reset.toolTip().startswith('Go back to the first cluster (')
+    assert reset.toolTip().startswith('Select the first cluster in the Cluster View (')
     assert creator.edit_actions.get('merge').toolTip() == 'Merge the selected clusters (G)'
     good = creator.edit_actions.get('move_best_to_good')
-    assert good.toolTip().startswith('Move the Cluster View selection to good (')
+    assert good.toolTip().startswith('Mark the clusters selected in the Cluster View as good (')
     assert curation.widgetForAction(good).toolTip() == good.toolTip()
 
     # A group button moves the Cluster View selection; its arrow offers the other selections.

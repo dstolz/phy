@@ -1075,7 +1075,7 @@ in this group, from right to left.
 #### DockWidget.add_button
 
 
-**`DockWidget.add_button(self, callback=None, text=None, icon=None, checkable=False, checked=False, event=None, name=None)`**
+**`DockWidget.add_button(self, callback=None, text=None, icon=None, checkable=False, checked=False, event=None, name=None, tooltip=None)`**
 
 Add a button to the dock title bar, to the right.
 
@@ -1106,12 +1106,15 @@ Add a button to the dock title bar, to the right.
 * `name : str`
     Name of the button.
 
+* `tooltip : str`
+    What the button does, shown when hovering over it. By default, its name.
+
 ---
 
 #### DockWidget.add_checkbox
 
 
-**`DockWidget.add_checkbox(self, callback=None, text=None, checked=False, name=None)`**
+**`DockWidget.add_checkbox(self, callback=None, text=None, checked=False, name=None, tooltip=None)`**
 
 Add a checkbox to the dock title bar, to the right.
 
@@ -1129,6 +1132,9 @@ Add a checkbox to the dock title bar, to the right.
 
 * `name : str`
     Name of the button.
+
+* `tooltip : str`
+    What the checkbox does, shown when hovering over it. By default, its name.
 
 ---
 

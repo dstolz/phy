@@ -29,11 +29,12 @@ def test_merge_propositions_compact_projection_and_activation(qtbot):
     assert view._model.row_by_id(0)['proposition'] == 'P12 · 1, 2, …, 6 (6) ⇒ 42'
     index = view._model.index(0, 0)
     assert view._model.data(index, Qt.ToolTipRole) == (
-        'P12 · 1, 2, 3, 4, 5, 6 ⇒ 42\n'
-        'Status: accepted_modified\n'
-        'Reference: 1\n'
+        'P12 · Merge clusters 1, 2, 3, 4, 5, 6\n'
+        'Status: accepted with changes\n'
+        'Reference cluster: 1\n'
+        'Proposed id: 42 (phy assigns its own)\n'
         'Key: merge:1\n'
-        'reviewed with an extra unit'
+        'Reason: reviewed with an extra unit'
     )
     assert view._model.data(index, Qt.ForegroundRole).name() == '#e6ad4c'
     assert view._foreground_color({'status': 'active'}, 'proposition') is None

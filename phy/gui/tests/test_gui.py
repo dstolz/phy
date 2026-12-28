@@ -259,7 +259,8 @@ def test_gui_dock_widget_1(qtbot, gui):
         pass
 
     # Add 2 buttons.
-    v.dock.add_button(name='b1', text='hello world', callback=callback)
+    b1 = v.dock.add_button(name='b1', text='hello world', callback=callback, tooltip='Say hello')
+    assert b1.toolTip() == 'Say hello'
 
     @v.dock.add_button(
         name='b2', checkable=True, checked=True, icon='f15c', event='button_clicked'
@@ -271,6 +272,13 @@ def test_gui_dock_widget_1(qtbot, gui):
     @v.dock.add_checkbox(name='c1', text='checkbox', checked=True)
     def callback_2(checked):
         pass
+
+    # Without a tooltip, a widget shows its name, and never as an identifier.
+    assert v.dock.get_widget('c1').toolTip() == 'C1'
+    unnamed = v.dock.add_button(name='do_something', text='x', callback=callback)
+    assert unnamed.toolTip() == 'Do something'
+    for name in ('close', 'screenshot', 'view_menu'):
+        assert v.dock.get_widget(name).toolTip().endswith(('this view', '(PNG)'))
 
     # Make sure the second button reacts to events.
     b2 = v.dock.get_widget('b2')

@@ -209,6 +209,17 @@ def test_key_value_1(qtbot):
     widget.close()
 
 
+def test_key_value_long_tooltip(qtbot):
+    # Qt shows a line of plain text on one line of the screen, however long.
+    widget = KeyValueWidget()
+    qtbot.addWidget(widget)
+    widget.add_pair('n', 1, 'int', tooltip='word ' * 40 + '\nSecond paragraph.')
+    lines = widget.get_widget('n').toolTip().splitlines()
+    assert max(map(len, lines)) <= 80
+    assert lines[-1] == 'Second paragraph.'
+    assert ' '.join(lines[:-1]).split() == ['word'] * 40
+
+
 def test_view_settings_dialog(qtbot):
     fields = [
         {

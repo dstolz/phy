@@ -632,6 +632,9 @@ behavior they verify rather than listed separately.
 
 ### Changed
 
+- Tooltips are written in plainer words, and long ones are wrapped instead of running across the
+  screen. The buttons of a view's title bar say what they do instead of showing an internal name
+  such as `view_menu`, and `add_button()` and `add_checkbox()` of a dock widget take a `tooltip`.
 - The Waveform View displays up to 32 selected clusters instead of 8.
 - The Template GUI ranks similar clusters by primary channel similarity instead
   of template similarity. Restore template similarity from **Select > Similarity

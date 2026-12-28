@@ -230,9 +230,8 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
                     'minimum': 2 * MIN_SPIKES,
                     'maximum': 20000,
                     'suffix': ' spikes',
-                    'tooltip': 'Number of spikes of every cluster, evenly spaced in the '
-                    'cluster, whose features are compared. More spikes give steadier '
-                    'numbers and take longer to load.',
+                    'tooltip': 'How many spikes of each cluster to compare, spread evenly over '
+                    'the cluster. More spikes give steadier numbers but take longer to load.',
                 },
                 {
                     'name': 'n_bins',
@@ -242,7 +241,7 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
                     'minimum': 2,
                     'maximum': 1000,
                     'suffix': ' bins',
-                    'tooltip': 'Number of bins of the histograms.',
+                    'tooltip': 'Number of bars in each histogram.',
                 },
                 {
                     'name': 'n_channels',
@@ -252,8 +251,8 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
                     'minimum': 1,
                     'maximum': 32,
                     'suffix': ' channels',
-                    'tooltip': 'The features are compared on the channels where most spikes '
-                    'of the clusters have features, up to this number.',
+                    'tooltip': 'Largest number of channels to compare. Only channels where most '
+                    'spikes of each cluster have features are used.',
                 },
             ],
             parent=self.gui,

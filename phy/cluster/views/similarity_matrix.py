@@ -530,7 +530,7 @@ class SimilarityMatrixView(ManualClusteringView):
                     callback=lambda checked, action=action: action.trigger(), name=name, icon=icon
                 )
                 shortcut = self.shortcuts.get(name)
-                label = name.replace('_', ' ').capitalize()
+                label = f'Show the {name.replace("_", " ")} in this view'
                 button.setToolTip(f'{label} ({shortcut})' if shortcut else label)
 
         @connect(event='similarity_changed')

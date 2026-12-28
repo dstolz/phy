@@ -28,6 +28,7 @@ from phy.gui.qt import (
     QVBoxLayout,
     QWidget,
     _get_icon,
+    _wrap_tooltip,
     pyqtSignal,
 )
 
@@ -153,6 +154,17 @@ _FEATURE_BATCH_SIZE = 10000
 # to zero, and a small one tells nothing.
 _AMPLITUDE_OUTLIER_SDS = 3
 
+# What the two methods of `DISTANCE_METHODS` compare, for the box that chooses one.
+_METHOD_TOOLTIP = (
+    'How the distance is measured.\n'
+    'Waveform RMS: average (root mean square) difference from the mean waveform, over all '
+    'samples and channels. Reads the raw data.\n'
+    'PCA of the features: distance between the features (principal components) saved by the '
+    'sorter. Faster, and needs no raw data.\n'
+    'Each method keeps its own threshold.'
+)
+_SLIDER_TOOLTIP = 'Drag the slider, or scroll the mouse wheel over it.'
+
 # Points of the mean waveform that give the amplitude of a spike: those at this fraction of
 # its peak or more, on any channel.
 _AMPLITUDE_POINTS = 0.3
@@ -205,12 +217,10 @@ TRIM_CRITERIA = (
         maximum=100,
         step=1,
         spin_maximum=100,
-        tooltip='Amplitude of the spike, as a percentage of the mean waveform of its cluster: '
-        'how much of the mean waveform is in the spike, at the samples and channels where the '
-        'mean waveform is the largest.\n'
-        'A spike far below 100 % has no spike of the cluster in it. In a cluster of small '
-        'spikes, whose amplitudes spread down to zero, only the spikes well below the others '
-        'count (3 robust standard deviations below the median amplitude).',
+        tooltip='Size of the spike compared with the mean waveform of its cluster: 100 % is '
+        'the same size, and near 0 % there is probably no spike.\n'
+        'Only spikes that are also unusually small for their cluster count, so that clusters '
+        'of small spikes keep theirs.',
     ),
     _Criterion(
         'distance',
@@ -223,14 +233,9 @@ TRIM_CRITERIA = (
         maximum=40,
         step=0.5,
         spin_maximum=1000,
-        tooltip='Distance of the spike from its cluster, counted in robust standard deviations '
-        'above the median distance of the cluster. It finds large slow deflections that no '
-        'single sample reveals.\n'
-        'Waveform RMS: root mean square of the distance from the mean waveform over all '
-        'samples and channels, read from the raw data.\n'
-        'PCA of the features: Mahalanobis distance of the features saved by the sorter (the '
-        'principal components of the waveforms). It needs no raw data and is instant. Each '
-        'method keeps its own threshold.',
+        tooltip='How much the whole spike differs from its cluster, in (robust) standard '
+        'deviations above a typical spike, which is at 0.\n'
+        'Finds large, slow deflections that no single sample reveals.',
     ),
     _Criterion(
         'peak',
@@ -243,9 +248,10 @@ TRIM_CRITERIA = (
         maximum=100,
         step=1,
         spin_maximum=1000,
-        tooltip='Distance from the mean waveform of the cluster, in standard deviations, at the '
-        'sample and channel where it is the largest.\n'
-        'Below about 15 SD, many spikes are real ones that overlap with another unit.',
+        tooltip='Largest difference between the spike and the mean waveform of its cluster at '
+        'any one sample of one channel, in standard deviations (SD).\n'
+        'Below about 15 SD, many of the spikes found are real ones that overlap a spike of '
+        'another unit.',
     ),
 )
 
@@ -884,12 +890,12 @@ class _RuleRow:
 
         self.enabled = QCheckBox(rule.label, dialog)
         self.enabled.setChecked(rule.enabled)
-        self.enabled.setToolTip('Include this rule in "Apply checked rules"')
+        self.enabled.setToolTip('Use this rule when you press "Apply checked rules"')
 
         self.direction = QComboBox(dialog)
         self.direction.addItems(list(_DIRECTIONS))
         self.direction.setCurrentText(rule.direction)
-        self.direction.setToolTip('Mark the clusters below or above the value')
+        self.direction.setToolTip('Mark clusters below or above this threshold')
 
         if rule.integer:
             self.threshold = QSpinBox(dialog)
@@ -900,7 +906,7 @@ class _RuleRow:
             self.threshold.setDecimals(2)
             self.threshold.setRange(0.01, 1e9)
         self.threshold.setValue(rule.threshold)
-        self.threshold.setToolTip('A cluster exactly at this value is not marked')
+        self.threshold.setToolTip('Threshold. Clusters exactly at this value are not marked')
 
         self.apply = QToolButton(dialog)
         self.apply.setIcon(_get_icon('f05e'))
@@ -922,7 +928,7 @@ def _method_combo(parent):
     """Return a box to choose how the distance is measured."""
     combo = QComboBox(parent)
     combo.addItems(list(DISTANCE_METHODS.values()))
-    combo.setToolTip(TRIM_CRITERIA[1].tooltip)
+    combo.setToolTip(_wrap_tooltip(_METHOD_TOOLTIP))
     return combo
 
 
@@ -942,7 +948,7 @@ class _TrimRow:
         self.thresholds = {}
         for criterion in TRIM_CRITERIA:
             use = self.use[criterion.name] = QCheckBox(criterion.label, dialog)
-            use.setToolTip(criterion.tooltip)
+            use.setToolTip(_wrap_tooltip(criterion.tooltip))
             spin = self.thresholds[criterion.name] = QDoubleSpinBox(dialog)
             spin.setDecimals(1 if criterion.step < 1 or criterion.name == 'peak' else 0)
             spin.setRange(
@@ -950,7 +956,7 @@ class _TrimRow:
             )
             spin.setSingleStep(criterion.step)
             spin.setSuffix(criterion.suffix)
-            spin.setToolTip(criterion.tooltip)
+            spin.setToolTip(_wrap_tooltip(criterion.tooltip))
             use.toggled.connect(spin.setEnabled)
         self.n_sds = self.thresholds['peak']
         self.method = _method_combo(dialog)
@@ -960,7 +966,13 @@ class _TrimRow:
 
         self.scope = QComboBox(dialog)
         self.scope.addItems(self._SCOPES)
-        self.scope.setToolTip('Clusters to trim. Noise clusters are never trimmed.')
+        self.scope.setToolTip(
+            _wrap_tooltip(
+                'Which clusters to take spikes from.\n'
+                f'Skipped: noise clusters, clusters with fewer than {MIN_TRIM_SPIKES} spikes, '
+                'and clusters that would lose more than half of their spikes.'
+            )
+        )
 
         self.apply = QToolButton(dialog)
         self.apply.setIcon(_get_icon('f0c4'))
@@ -1064,7 +1076,7 @@ class NoiseRulesDialog(QDialog):
         layout.addLayout(buttons)
         self.apply_checked = QPushButton('Apply checked rules', self)
         self.apply_checked.setToolTip(
-            'Mark as noise every cluster that matches at least one checked rule'
+            'Mark every cluster that matches at least one checked rule as noise'
         )
         self.apply_checked.clicked.connect(
             lambda: self.apply_requested.emit(tuple(r for r in self.rules() if r.enabled))
@@ -1102,16 +1114,17 @@ class NoiseRulesDialog(QDialog):
         buttons.addWidget(row.apply)
         buttons.addStretch(1)
         buttons.addWidget(row.preview)
+        unavailable = 'Unavailable: this dataset has no spike waveforms or features'
         for widget in row.widgets:
             widget.setEnabled(can_trim)
             if not can_trim:
-                widget.setToolTip('This dataset has no spike waveforms')
+                widget.setToolTip(unavailable)
         row.set_rule(row.rule())
         row.preview.setToolTip(
-            'Draw the spikes that the rule would move in orange in every view, for the selected '
-            'clusters, and change the thresholds while looking at them'
+            'Show the spikes that would be moved in orange, and adjust the thresholds.\n'
+            'Nothing changes until you move them.'
             if can_trim
-            else 'This dataset has no spike waveforms'
+            else unavailable
         )
         row.scope.currentIndexChanged.connect(self._on_trim_change)
         row.apply.clicked.connect(lambda: self.trim_requested.emit(self.trim_row.rule()))
@@ -1162,9 +1175,11 @@ class NoiseRulesDialog(QDialog):
         row = self.trim_row
         rule = row.rule()
         row.apply.setEnabled(rule.is_used)
+        clusters = 'the selected clusters' if rule.selected_only else 'all clusters'
         row.apply.setToolTip(
-            f'Move the spikes {rule.condition} to a new noise cluster, in '
-            f'{row.scope.currentText()}'
+            f'Move spikes from {clusters} to a new noise cluster, if they are\n{rule.condition}'
+            if rule.is_used
+            else 'Check at least one criterion first'
         )
 
     def _update_buttons(self):
@@ -1188,7 +1203,7 @@ class _ThresholdSlider:
     def __init__(self, criterion, panel):
         self.criterion = criterion
         self.use = QCheckBox(criterion.label, panel)
-        self.use.setToolTip(criterion.tooltip)
+        self.use.setToolTip(_wrap_tooltip(criterion.tooltip))
         self.slider = QSlider(Qt.Horizontal, panel)
         self.slider.setRange(
             0, int(round((criterion.maximum - criterion.minimum) / criterion.step))
@@ -1196,9 +1211,7 @@ class _ThresholdSlider:
         self.slider.setSingleStep(1)
         self.slider.setPageStep(5)
         self.slider.setMinimumWidth(160)
-        self.slider.setToolTip(
-            'Drag, or scroll the mouse wheel over the slider.\n' + criterion.tooltip
-        )
+        self.slider.setToolTip(_wrap_tooltip(f'{criterion.tooltip}\n{_SLIDER_TOOLTIP}'))
         self.text = QLabel(panel)
         self.text.setMinimumWidth(48)
         # Keys go to the shortcuts of the main window: these widgets take the mouse only.
@@ -1298,7 +1311,10 @@ class OutlierPreviewPanel(QWidget):
         )
         self.apply.clicked.connect(self.apply_requested.emit)
         self.leave = QPushButton('Leave the preview', self)
-        self.leave.setToolTip('Stop the preview' + (f' ({toggle_key})' if toggle_key else ''))
+        self.leave.setToolTip(
+            'Stop the preview without moving any spike'
+            + (f' ({toggle_key})' if toggle_key else '')
+        )
         self.leave.clicked.connect(self.close)
         buttons.addWidget(self.apply)
         buttons.addStretch(1)

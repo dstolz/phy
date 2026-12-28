@@ -14,6 +14,14 @@ from phylib.utils import emit
 from phy.gui.qt import QAbstractItemView, QColor
 from phy.gui.widgets import Table
 
+# Statuses as the row tooltip shows them, where the name of the status is not clear enough.
+_STATUS_TEXTS = {
+    'pending': 'to review',
+    'active': 'being reviewed',
+    'accepted_modified': 'accepted with changes',
+    'stale': 'out of date',
+}
+
 
 class MergePropositionsView(Table):
     """A compact, persistent table of merge-proposition projections.
@@ -101,15 +109,17 @@ class MergePropositionsView(Table):
         new_unit_id = row.get('new_unit_id')
         reference = row.get('reference', unit_ids[0] if unit_ids else None)
         invalid_or_stale = status in {'invalid', 'stale'}
-        full_proposition = ', '.join(map(str, unit_ids))
-        if new_unit_id is not None and new_unit_id != '':
-            full_proposition = f'{full_proposition} ⇒ {new_unit_id}'
-        tooltip = f'{display_id} · {full_proposition}\nStatus: {status}'
+        tooltip = display_id
+        if unit_ids:
+            tooltip = f'{display_id} · Merge clusters {", ".join(map(str, unit_ids))}'
+        tooltip = f'{tooltip}\nStatus: {_STATUS_TEXTS.get(status, status)}'
         if reference is not None:
-            tooltip = f'{tooltip}\nReference: {reference}'
+            tooltip = f'{tooltip}\nReference cluster: {reference}'
+        if new_unit_id is not None and new_unit_id != '':
+            tooltip = f'{tooltip}\nProposed id: {new_unit_id} (phy assigns its own)'
         tooltip = f'{tooltip}\nKey: {key}'
         if row.get('reason'):
-            tooltip = f'{tooltip}\n{row["reason"]}'
+            tooltip = f'{tooltip}\nReason: {row["reason"]}'
         return {
             'id': index,
             'proposition': self._format_proposition(unit_ids, new_unit_id, display_id),
