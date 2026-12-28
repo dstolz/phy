@@ -243,6 +243,9 @@ class ButtonBar(QWidget):
     # Emitted after a change of the menu.
     changed = pyqtSignal()
 
+    # Used when Python has cleared the attributes of the bar and Qt has not destroyed it yet.
+    _timer = None
+
     def __init__(self, menu, exclude=None, parent=None):
         super().__init__(parent)
         self._menu = menu
@@ -275,7 +278,8 @@ class ButtonBar(QWidget):
 
     def eventFilter(self, obj, event):
         """Follow the changes of the menu."""
-        if event.type() in (QEvent.ActionAdded, QEvent.ActionRemoved):
+        changes = (QEvent.ActionAdded, QEvent.ActionRemoved)
+        if self._timer is not None and event.type() in changes:
             self._is_stale = True
             self._timer.start()
         return False

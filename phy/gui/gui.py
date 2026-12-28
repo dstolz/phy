@@ -267,6 +267,12 @@ class DockWidget(QDockWidget):
     # Emitted when the user opens or closes the button bar of this view.
     button_bar_toggled = pyqtSignal(bool)
 
+    # When Python frees a closed GUI, it can clear the attributes of a dock before Qt destroys the
+    # dock, and Qt still sends it events in between. The dock then has these values, and ignores
+    # the events.
+    _title_bar = None
+    _hover_timer = None
+
     confirm_before_close_view = False
     max_status_length = 64
     # Whether closing the dock only hides it, and the view it is placed below by default.
@@ -648,6 +654,8 @@ class DockWidget(QDockWidget):
 
     def eventFilter(self, obj, event):
         """Follow the mouse over the canvas, and the room left in the title bar."""
+        if self._title_bar is None:
+            return False
         kind = event.type()
         if obj is self._title_bar or obj is self._buttons:
             is_moved = kind in (QEvent.Resize, QEvent.Move)
@@ -656,7 +664,7 @@ class DockWidget(QDockWidget):
         elif kind == QEvent.Enter:
             self._set_hovered(True)
         elif kind == QEvent.Leave:
-            self._hover_timer.start()
+            self._on_mouse_left()
         return False
 
     def enterEvent(self, e):
@@ -667,9 +675,15 @@ class DockWidget(QDockWidget):
     def leaveEvent(self, e):
         """Hide the button bar when the mouse leaves the view."""
         super().leaveEvent(e)
-        self._hover_timer.start()
+        self._on_mouse_left()
+
+    def _on_mouse_left(self):
+        if self._hover_timer is not None:
+            self._hover_timer.start()
 
     def _set_hovered(self, hovered):
+        if self._hover_timer is None:
+            return
         self._hover_timer.stop()
         if hovered != self._is_hovered:
             self._is_hovered = hovered

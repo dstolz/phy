@@ -4,6 +4,7 @@
 # Imports
 # ------------------------------------------------------------------------------
 
+from PyQt5 import sip
 from pytest import fixture, mark, raises
 
 from phy.plot import BaseCanvas
@@ -382,6 +383,30 @@ def test_button_bar_state(tempdir, qtbot):
     gui, _ = create_gui()
     assert gui.button_bar_mode == 'hover'
     gui.close()
+
+
+def test_button_bar_events_while_the_gui_is_freed(tempdir, qtbot):
+    """Python can clear the attributes of a dock before Qt destroys it, when it frees a closed GUI.
+    The events that Qt sends in between raise no error."""
+    gui = GUI(position=(200, 100), size=(800, 400), config_dir=tempdir)
+    gui.set_default_actions()
+    show_and_wait(qtbot, gui)
+    views = [_add_view(gui, 3), _add_view(gui, 3, view=BaseCanvas())]
+    docks = [view.dock for view in views]
+    bars = [dock.button_bar for dock in docks]
+    menus = [dock._menu for dock in docks]
+
+    with qtbot.capture_exceptions() as exceptions:
+        for widget in (*docks, *bars):
+            widget.__dict__.clear()
+        for dock, view, menu in zip(docks, views, menus, strict=True):
+            for kind in (QEvent.Enter, QEvent.Leave):
+                QApplication.sendEvent(dock, QEvent(kind))
+                QApplication.sendEvent(view, QEvent(kind))
+            menu.addAction('late')
+        sip.delete(gui)
+        QApplication.processEvents()
+    assert exceptions == []
 
 
 # ------------------------------------------------------------------------------
