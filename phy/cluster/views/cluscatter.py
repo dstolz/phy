@@ -134,6 +134,12 @@ class ClusterScatterView(
 
     # Dimensions that the view menu lets the user bind to another cluster attribute.
     _binding_dims = _dims
+    # Icon and tooltip of the button that opens the submenu of every binding.
+    _binding_buttons = {
+        'x_axis': ('f337', 'Choose the x axis'),
+        'y_axis': ('f338', 'Choose the y axis'),
+        'size': ('f192', 'Choose what the size of the points shows'),
+    }
 
     def __init__(
         self,
@@ -458,6 +464,8 @@ class ClusterScatterView(
         # Change the bindings.
         for dim in self._binding_dims:
             view_submenu = f'Change {dim}'
+            icon, tooltip = self._binding_buttons[dim]
+            self.actions.add_view_submenu(view_submenu, icon=icon, tooltip=tooltip)
 
             # Change to every cluster info.
             for name in self.fields:
@@ -480,12 +488,25 @@ class ClusterScatterView(
             )
 
         self.actions.separator()
+        # Typed equivalents of the submenus, which have the buttons.
         if 'x_axis' in self._binding_dims:
-            self.actions.add(self.set_x_axis, prompt=True, prompt_default=lambda: self.x_axis)
+            self.actions.add(
+                self.set_x_axis,
+                prompt=True,
+                prompt_default=lambda: self.x_axis,
+                view_button=False,
+            )
         if 'y_axis' in self._binding_dims:
-            self.actions.add(self.set_y_axis, prompt=True, prompt_default=lambda: self.y_axis)
+            self.actions.add(
+                self.set_y_axis,
+                prompt=True,
+                prompt_default=lambda: self.y_axis,
+                view_button=False,
+            )
         if 'size' in self._binding_dims:
-            self.actions.add(self.set_size, prompt=True, prompt_default=lambda: self.size)
+            self.actions.add(
+                self.set_size, prompt=True, prompt_default=lambda: self.size, view_button=False
+            )
 
         connect(self.on_select)
         connect(self.on_cluster)

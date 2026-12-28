@@ -515,6 +515,8 @@ class SimilarityMatrixView(ManualClusteringView):
             checkable=True,
             checked=self.sort_by_similarity,
             show_shortcut=False,
+            icon='f160',
+            tooltip='Put similar clusters next to each other',
         )
 
         if self.similarity_names is not None:

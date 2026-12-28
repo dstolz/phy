@@ -6,6 +6,7 @@
 # -----------------------------------------------------------------------------
 
 import logging
+from functools import partial
 
 import numpy as np
 from phylib.utils import Bunch, emit
@@ -1132,7 +1133,35 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
                 checkable=True,
                 checked=False,
                 show_shortcut=False,
+                icon='f019',
+                tooltip='Load the neighboring times in the background',
             )
+
+    def _add_navigation_actions(self):
+        """Add the actions that change the time interval."""
+        # Their buttons come first: they are the most used ones.
+        add = partial(self.actions.add, button_order=-1)
+        add(
+            self.go_to,
+            prompt=True,
+            prompt_default=lambda: str(self.time),
+            icon='f017',
+            tooltip='Go to a time…',
+        )
+        add(self.shift, prompt=True, icon='f362', tooltip='Move by a duration…')
+        self.actions.separator()
+
+        add(self.go_to_start, icon='f049', tooltip='Start of the recording')
+        add(self.jump_left, icon='f04a', tooltip='Jump back')
+        add(self.go_left, icon='f0d9', tooltip='Earlier')
+        add(self.go_right, icon='f0da', tooltip='Later')
+        add(self.jump_right, icon='f04e', tooltip='Jump forward')
+        add(self.go_to_end, icon='f050', tooltip='End of the recording')
+        self.actions.separator()
+
+        add(self.widen, icon='f337+f067', tooltip='Show a longer time')
+        add(self.narrow, icon='f337+f068', tooltip='Show a shorter time')
+        self.actions.separator()
 
     def toggle_background_prefetch(self, checked):
         """Allow background lookahead for this view until the GUI is closed."""
@@ -1154,22 +1183,36 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         super().attach(gui)
         self._add_prefetch_action()
 
-        self.actions.add(self.toggle_show_labels, checkable=True, checked=self.do_show_labels)
+        self.actions.add(
+            self.toggle_show_labels,
+            checkable=True,
+            checked=self.do_show_labels,
+            icon='f02b',
+            tooltip='Show the channel labels',
+        )
         if self._has_groups():
             self.actions.add(
                 self.toggle_show_groups,
                 checkable=True,
                 checked=self.do_show_groups,
                 show_shortcut=False,
+                icon='f247',
+                tooltip='Group the channels by shank and probe',
             )
         self.actions.add(
-            self.toggle_highlighted_spikes, checkable=True, checked=self.show_all_spikes
+            self.toggle_highlighted_spikes,
+            checkable=True,
+            checked=self.show_all_spikes,
+            icon='f0e7',
+            tooltip='Color the spikes of all clusters, not only the selected ones',
         )
         self.actions.add(
             self.toggle_spike_blocks,
             checkable=True,
             checked=self.do_show_spike_blocks,
             show_shortcut=False,
+            icon='f009',
+            tooltip='Show the spikes as colored blocks behind the traces',
         )
         if self.hover_linked:
             self.actions.add(
@@ -1177,40 +1220,39 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
                 checkable=True,
                 checked=self.go_to_hovered_spike,
                 show_shortcut=False,
+                icon='f05b',
+                tooltip='Go to the spike under the mouse in another view',
             )
             self.actions.add(
                 self.toggle_zoom_to_hovered_channels,
                 checkable=True,
                 checked=self.zoom_to_hovered_channels,
                 show_shortcut=False,
+                icon='f689',
+                tooltip='Center the channels of the cluster under the mouse in another view',
             )
-        self.actions.add(self.toggle_auto_scale, checkable=True, checked=self.auto_scale)
-        self.actions.add(self.switch_origin)
+        self.actions.add(
+            self.toggle_auto_scale,
+            checkable=True,
+            checked=self.auto_scale,
+            icon='f0d0',
+            tooltip='Scale the traces automatically',
+        )
+        self._add_switch_origin_action()
         self._add_channel_sort_actions()
         self._add_trace_color_scheme_actions()
         self.actions.separator()
 
-        self.actions.add(self.go_to, prompt=True, prompt_default=lambda: str(self.time))
-        self.actions.separator()
+        self._add_navigation_actions()
 
-        self.actions.add(self.go_to_start)
-        self.actions.add(self.go_to_end)
-        self.actions.separator()
-
-        self.actions.add(self.shift, prompt=True)
-        self.actions.add(self.go_right)
-        self.actions.add(self.go_left)
-        self.actions.add(self.jump_right)
-        self.actions.add(self.jump_left)
-        self.actions.separator()
-
-        self.actions.add(self.widen)
-        self.actions.add(self.narrow)
-        self.actions.separator()
-
-        self.actions.add(self.go_to_next_spike)
-        self.actions.add(self.go_to_previous_spike)
-        self.actions.add(self.go_to_next_short_isi)
+        add = partial(self.actions.add, button_order=-1)
+        add(self.go_to_previous_spike, icon='f0e7+f0d9', tooltip='Previous spike')
+        add(self.go_to_next_spike, icon='f0e7+f0da', tooltip='Next spike')
+        add(
+            self.go_to_next_short_isi,
+            icon='f7a5+f0da',
+            tooltip='Next pair of spikes within the refractory period',
+        )
         self.actions.separator()
 
         self.set_interval()
@@ -1294,6 +1336,9 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         if getattr(self, '_interval', None) is not None:
             self.plot()
 
+    def _add_switch_origin_action(self):
+        self.actions.add(self.switch_origin, icon='f0dc', tooltip='Flip the channels upside down')
+
     def _add_channel_sort_actions(self):
         def _make_callback(channel_sort):
             def callback(checked):
@@ -1306,6 +1351,9 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             'depth': 'Show the channels ordered by depth, whatever their shank.',
             'original': 'Show the channels in the order of the data.',
         }
+        self.actions.add_view_submenu(
+            'Channel order', icon='f0cb', tooltip='Choose the order of the channels'
+        )
         for channel_sort, name in CHANNEL_SORTS.items():
             self.actions.add(
                 _make_callback(channel_sort),
@@ -1405,6 +1453,9 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             'grey': 'Show every trace in grey.',
             'white': 'Show every trace in white.',
         }
+        self.actions.add_view_submenu(
+            'Trace colors', icon='f1fc', tooltip='Choose the colors of the traces'
+        )
         for scheme, name in TRACE_COLOR_SCHEMES.items():
             if not self._trace_color_scheme_available(scheme):
                 continue
@@ -2002,27 +2053,11 @@ class TraceImageView(TraceView):
 
         # self.actions.add(self.toggle_show_labels, checkable=True, checked=self.do_show_labels)
         # self.actions.add(self.toggle_auto_scale, checkable=True, checked=self.auto_scale)
-        self.actions.add(self.switch_origin)
+        self._add_switch_origin_action()
         self._add_channel_sort_actions()
         self.actions.separator()
 
-        self.actions.add(self.go_to, prompt=True, prompt_default=lambda: str(self.time))
-        self.actions.separator()
-
-        self.actions.add(self.go_to_start)
-        self.actions.add(self.go_to_end)
-        self.actions.separator()
-
-        self.actions.add(self.shift, prompt=True)
-        self.actions.add(self.go_right)
-        self.actions.add(self.go_left)
-        self.actions.add(self.jump_right)
-        self.actions.add(self.jump_left)
-        self.actions.separator()
-
-        self.actions.add(self.widen)
-        self.actions.add(self.narrow)
-        self.actions.separator()
+        self._add_navigation_actions()
 
         self.set_interval()
 

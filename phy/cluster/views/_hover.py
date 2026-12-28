@@ -332,6 +332,8 @@ class HoverSpikeMixin(_HoverTargetMixin):
             checkable=True,
             checked=self.highlight_waveform_on_hover,
             show_shortcut=False,
+            icon='f245',
+            tooltip='Highlight the spike under the mouse, and its waveform',
         )
         # Keep the toggle apart from the view's own actions that follow it.
         self.actions.separator()
@@ -443,6 +445,8 @@ class HoverWaveformMixin(_HoverTargetMixin):
             checkable=True,
             checked=self.show_waveform_on_hover,
             show_shortcut=False,
+            icon='f245+f83e',
+            tooltip='Show the waveform of the point under the mouse',
         )
         # Keep the toggle apart from the view's own actions that follow it.
         self.actions.separator()

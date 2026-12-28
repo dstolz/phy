@@ -790,7 +790,7 @@ This class attaches to a GUI and implements the following features:
 #### Actions.add
 
 
-**`Actions.add(self, callback=None, name=None, shortcut=None, alias=None, prompt=False, n_args=None, docstring=None, menu=None, submenu=None, view=None, view_submenu=None, verbose=True, checkable=False, checked=False, set_busy=False, prompt_default=None, show_shortcut=True, icon=None, toolbar=False, tooltip=None)`**
+**`Actions.add(self, callback=None, name=None, shortcut=None, alias=None, prompt=False, n_args=None, docstring=None, menu=None, submenu=None, view=None, view_submenu=None, verbose=True, checkable=False, checked=False, set_busy=False, prompt_default=None, show_shortcut=True, icon=None, toolbar=False, tooltip=None, view_button=True, button_order=0)`**
 
 Add an action with a keyboard shortcut.
 
@@ -850,14 +850,23 @@ Add an action with a keyboard shortcut.
     Whether to show the shortcut in the Help action that displays all GUI shortcuts.
 
 * `icon : str`
-    Hexadecimal code of the font-awesome icon.
+    Hexadecimal code of the font-awesome icon. The icon of a view action is the one of its
+    button in the button bar of the view. It can be two codes joined by `+`, as in
+    `f53f+f0da`: the second icon is drawn small in the corner of the first one.
 
 * `toolbar : boolean`
     Whether to add the action to the toolbar.
 
 * `tooltip : str`
-    A short description shown when hovering over the action in a toolbar, followed by
-    the action's keyboard shortcuts. The action name by default.
+    A short description shown when hovering over the action in a toolbar or in the button
+    bar of a view, followed by the action's keyboard shortcuts. The action name by default.
+
+* `view_button : boolean`
+    Whether a view action has a button in the button bar of the view.
+
+* `button_order : int`
+    The buttons of a view are in the order of its menu, but those with a lower number come
+    first. In a narrow view, the last buttons are the ones that do not fit.
 
 ---
 
@@ -884,6 +893,36 @@ to the reference: it creates no action, menu item or keyboard shortcut.
 
 * `docstring : str`
     What the gesture does.
+
+---
+
+#### Actions.add_view_submenu
+
+
+**`Actions.add_view_submenu(self, name, icon=None, tooltip=None, button_order=None, view=None)`**
+
+Add a submenu to the menu of the view, or get it if it exists, and return it.
+
+Actions go into a submenu with `add(..., view_submenu=name)`, which creates it if needed.
+This method also sets how the button bar of the view shows the submenu.
+
+**Parameters**
+
+
+* `name : str`
+    Name of the submenu.
+
+* `icon : str`
+    Hexadecimal code of the font-awesome icon of its button (see `add()`).
+
+* `tooltip : str`
+    A short description shown when hovering over its button.
+
+* `button_order : int`
+    The place of its button (see `add()`).
+
+* `view : QWidget`
+    The view, by default the one of this group of actions.
 
 ---
 
@@ -1070,6 +1109,12 @@ The title bar has a status text at the middle, and a group of buttons on the rig
 By default, the buttons on the right are screenshot and close. New buttons can be added
 in this group, from right to left.
 
+The dock also has a button bar (`button_bar`), with a small button for every function in the
+menu of the view that has no button in the title bar. Depending on the mode, the button bar
+is always visible in a row of its own below the title bar, shown in the title bar while the
+mouse is over the view, or hidden. The arrow on the left of the title bar opens and closes the
+row for this view only.
+
 ---
 
 #### DockWidget.add_button
@@ -1138,12 +1183,40 @@ Add a checkbox to the dock title bar, to the right.
 
 ---
 
+#### DockWidget.add_to_menu
+
+
+**`DockWidget.add_to_menu(self, *items)`**
+
+Add existing actions and submenus to the menu of this view, and so to its button bar.
+None adds a separator.
+
+---
+
 #### DockWidget.closeEvent
 
 
 **`DockWidget.closeEvent(self, e)`**
 
 Qt slot when the window is closed.
+
+---
+
+#### DockWidget.enterEvent
+
+
+**`DockWidget.enterEvent(self, e)`**
+
+Show the button bar when the mouse enters the view.
+
+---
+
+#### DockWidget.eventFilter
+
+
+**`DockWidget.eventFilter(self, obj, event)`**
+
+Follow the mouse over the canvas, and the room left in the title bar.
 
 ---
 
@@ -1156,12 +1229,58 @@ Get a dock title bar widget by its name.
 
 ---
 
+#### DockWidget.leaveEvent
+
+
+**`DockWidget.leaveEvent(self, e)`**
+
+Hide the button bar when the mouse leaves the view.
+
+---
+
+#### DockWidget.set_button_bar_mode
+
+
+**`DockWidget.set_button_bar_mode(self, mode, toggled=False)`**
+
+Set when the button bar is shown.
+
+**Parameters**
+
+
+* `mode : str`
+    `always`, `hover` (while the mouse is over the view), or `hidden`.
+
+* `toggled : boolean`
+    Whether the user has closed the button bar of this view if the mode is `always`, or
+    opened it in another mode.
+
+---
+
 #### DockWidget.set_status
 
 
 **`DockWidget.set_status(self, text)`**
 
 Set the status text of the widget.
+
+---
+
+#### DockWidget.toggle_button_bar
+
+
+**`DockWidget.toggle_button_bar(self)`**
+
+Open or close the button bar of this view, whatever the mode is.
+
+---
+
+#### DockWidget.is_button_bar_open
+
+
+**`DockWidget.is_button_bar_open`**
+
+Whether the button bar has a row of its own, below the title bar.
 
 ---
 
@@ -1403,6 +1522,16 @@ This function can be called in `on_close()`.
 
 ---
 
+#### GUI.set_button_bar_mode
+
+
+**`GUI.set_button_bar_mode(self, mode)`**
+
+Set when the button bars of all views are shown: `always`, `hover` (while the mouse is
+over the view), or `hidden`. The choice is remembered across sessions.
+
+---
+
 #### GUI.set_default_actions
 
 
@@ -1445,6 +1574,15 @@ Open a searchable reference of the active shortcuts and commands.
 **`GUI.unlock_status(self)`**
 
 Unlock the status bar.
+
+---
+
+#### GUI.button_bar_mode
+
+
+**`GUI.button_bar_mode`**
+
+When the button bars of the views are shown: `always`, `hover` or `hidden`.
 
 ---
 

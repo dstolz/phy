@@ -816,6 +816,8 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             prompt=True,
             prompt_default=lambda: self.n_spikes,
             show_shortcut=False,
+            icon='f0e7+f292',
+            tooltip='Set the number of spikes sampled per cluster…',
         )
         self.actions.add(
             self.set_n_bins,
@@ -824,6 +826,8 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             prompt=True,
             prompt_default=lambda: self.n_bins,
             show_shortcut=False,
+            icon='f080+f292',
+            tooltip='Set the number of bins…',
         )
         self.actions.add(
             self.set_n_channels,
@@ -832,6 +836,8 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             prompt=True,
             prompt_default=lambda: self.n_channels,
             show_shortcut=False,
+            icon='f2db+f292',
+            tooltip='Set the number of channels compared…',
         )
         self.actions.add(
             self.toggle_normalize,
@@ -839,8 +845,16 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             checkable=True,
             checked=self.normalize,
             show_shortcut=False,
+            icon='f24e',
+            tooltip='Give every histogram the same area',
         )
-        self.actions.add(self.edit_view_settings, name='View settings', show_shortcut=False)
+        self.actions.add(
+            self.edit_view_settings,
+            name='View settings',
+            show_shortcut=False,
+            icon='f013',
+            tooltip='View settings…',
+        )
         self.actions.separator()
 
         @connect(event='amplitude_split_preview_changed')

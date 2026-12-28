@@ -169,6 +169,12 @@ class OutlierPreview:
         if not _is_waveform_view(view) or actions is None or view in self._method_views:
             return
         method = self.supervisor.trim_rule.distance_method
+        actions.add_view_submenu(
+            'Outlier distance',
+            icon='f545',
+            tooltip='Choose how the distance of outlier spikes is measured',
+            button_order=1,
+        )
         for name, label in DISTANCE_METHODS.items():
             actions.add(
                 partial(self._on_method_action, name),

@@ -104,6 +104,25 @@ def test_correlogram_view(qtbot, gui):
     _stop_and_close(qtbot, v)
 
 
+def test_correlogram_normalization_action_starts_with_the_saved_state(qtbot, gui):
+    v = CorrelogramView(
+        correlograms=lambda cluster_ids, bin_size, window_size: artificial_correlograms(
+            len(cluster_ids), int(window_size / bin_size)
+        ),
+        sample_rate=100.0,
+    )
+    gui.state['CorrelogramView'] = {'uniform_normalization': True}
+    v.attach(gui)
+    button = v.dock.button_bar.get_button('toggle_normalization')
+    assert v.uniform_normalization
+    assert button.isChecked()
+    v.on_select(cluster_ids=[0])
+    button.click()
+    assert not v.uniform_normalization
+    assert not button.isChecked()
+    _stop_and_close(qtbot, v)
+
+
 def test_correlogram_label_gutter_tracks_id_width_and_canvas_size():
     v = CorrelogramView(
         correlograms=lambda cluster_ids, bin_size, window_size: artificial_correlograms(

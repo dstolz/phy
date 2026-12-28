@@ -163,6 +163,8 @@ This object provides a lightweight generic GUI with the following features:
 
 Default menus are accessible with `gui.file_actions`, `gui.select_actions`, and so on. These are instances of the `Actions` class. The main method of `Actions` is `Actions.add()`. This method has many arguments, see the Plugins section for a few examples, and the API documentation for more details.
 
+An action added to a view with `view.actions.add()` appears in the view menu and in the [button bar](gui.md#button-bars) of the view. Give it an `icon`, the hexadecimal code of a [Font Awesome 5 icon](https://fontawesome.com/v5/search?m=free&s=solid), and a short `tooltip`: otherwise its button has a generic icon, and its tooltip is the action name. Two codes joined by `+`, as in `f53f+f0da`, draw the second icon small in the corner of the first one. Pass `view_button=False` for an action that needs no button. `view.actions.add_view_submenu()` sets the icon and the tooltip of a submenu.
+
 
 #### GUI state
 

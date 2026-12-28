@@ -295,18 +295,43 @@ class CorrelogramView(ScalingMixin, ManualClusteringView):
         """Attach the view to the GUI."""
         super().attach(gui)
 
-        self.actions.add(self.toggle_normalization, shortcut='n', checkable=True)
-        self.actions.add(self.toggle_labels, checkable=True, checked=True)
+        self.actions.add(
+            self.toggle_normalization,
+            shortcut='n',
+            checkable=True,
+            checked=self.uniform_normalization,
+            icon='f24e',
+            tooltip='Use the same vertical scale for all correlograms',
+        )
+        self.actions.add(
+            self.toggle_labels,
+            checkable=True,
+            checked=True,
+            icon='f02b',
+            tooltip='Show the labels',
+        )
         self.actions.separator()
 
-        self.actions.add(self.set_bin, prompt=True, prompt_default=lambda: self.bin_size * 1000)
         self.actions.add(
-            self.set_window, prompt=True, prompt_default=lambda: self.window_size * 1000
+            self.set_bin,
+            prompt=True,
+            prompt_default=lambda: self.bin_size * 1000,
+            icon='f080',
+            tooltip='Set the bin size…',
+        )
+        self.actions.add(
+            self.set_window,
+            prompt=True,
+            prompt_default=lambda: self.window_size * 1000,
+            icon='f337',
+            tooltip='Set the time window…',
         )
         self.actions.add(
             self.set_refractory_period,
             prompt=True,
             prompt_default=lambda: self.refractory_period * 1000,
+            icon='f2f2',
+            tooltip='Set the refractory period…',
         )
         self.actions.separator()
 

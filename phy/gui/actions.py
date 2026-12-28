@@ -14,6 +14,7 @@ from functools import partial, wraps
 
 from phylib.utils import Bunch
 
+from .button_bar import set_button
 from .qt import QAction, QKeySequence, _get_icon, busy_cursor, input_dialog, require_qt
 
 logger = logging.getLogger(__name__)
@@ -215,10 +216,11 @@ def _action_text(name):
 
 
 @require_qt
-def _create_qaction(gui, **kwargs):
+def _create_qaction(gui, in_button_bar=False, **kwargs):
     # Create the QAction instance.
     name = _action_text(kwargs.get('name', ''))
     action = QAction(name, gui)
+    action.setObjectName(kwargs.get('name', ''))
 
     # Show an input dialog if there are args.
     callback = kwargs.get('callback')
@@ -260,8 +262,14 @@ def _create_qaction(gui, **kwargs):
     action.setWhatsThis(docstring)
     action.setCheckable(kwargs.get('checkable'))
     action.setChecked(kwargs.get('checked'))
-    if kwargs.get('icon'):
+    if kwargs.get('icon') and not in_button_bar:
         action.setIcon(_get_icon(kwargs['icon']))
+    set_button(
+        action,
+        icon=kwargs.get('icon'),
+        visible=kwargs.get('view_button', True),
+        order=kwargs.get('button_order', 0),
+    )
     # Private actions are never shown, and snippet mode toggles many of them at once.
     if not name.startswith('_'):
         _keep_tooltip_current(action, kwargs.get('tooltip'))
@@ -335,10 +343,8 @@ class Actions:
 
         # If the action is a view action, it should be added to the view's menu in the dock widget.
         if view:
-            if view_submenu and view_submenu not in self._view_submenus:
-                self._view_submenus[view_submenu] = view.dock._menu.addMenu(view_submenu)
             if view_submenu:
-                return self._view_submenus[view_submenu]
+                return self.add_view_submenu(view_submenu, view=view)
             else:
                 return view.dock._menu
 
@@ -350,6 +356,33 @@ class Actions:
             menu = submenu
         if menu:
             return self.gui.get_menu(menu)
+
+    def add_view_submenu(self, name, icon=None, tooltip=None, button_order=None, view=None):
+        """Add a submenu to the menu of the view, or get it if it exists, and return it.
+
+        Actions go into a submenu with `add(..., view_submenu=name)`, which creates it if needed.
+        This method also sets how the button bar of the view shows the submenu.
+
+        Parameters
+        ----------
+
+        name : str
+            Name of the submenu.
+        icon : str
+            Hexadecimal code of the font-awesome icon of its button (see `add()`).
+        tooltip : str
+            A short description shown when hovering over its button.
+        button_order : int
+            The place of its button (see `add()`).
+        view : QWidget
+            The view, by default the one of this group of actions.
+
+        """
+        if name not in self._view_submenus:
+            self._view_submenus[name] = (view or self.view).dock._menu.addMenu(name)
+        submenu = self._view_submenus[name]
+        set_button(submenu, icon=icon, tooltip=tooltip, order=button_order)
+        return submenu
 
     def add(
         self,
@@ -373,6 +406,8 @@ class Actions:
         icon=None,
         toolbar=False,
         tooltip=None,
+        view_button=True,
+        button_order=0,
     ):
         """Add an action with a keyboard shortcut.
 
@@ -416,12 +451,19 @@ class Actions:
         show_shortcut : boolean
             Whether to show the shortcut in the Help action that displays all GUI shortcuts.
         icon : str
-            Hexadecimal code of the font-awesome icon.
+            Hexadecimal code of the font-awesome icon. The icon of a view action is the one of its
+            button in the button bar of the view. It can be two codes joined by `+`, as in
+            `f53f+f0da`: the second icon is drawn small in the corner of the first one.
         toolbar : boolean
             Whether to add the action to the toolbar.
         tooltip : str
-            A short description shown when hovering over the action in a toolbar, followed by
-            the action's keyboard shortcuts. The action name by default.
+            A short description shown when hovering over the action in a toolbar or in the button
+            bar of a view, followed by the action's keyboard shortcuts. The action name by default.
+        view_button : boolean
+            Whether a view action has a button in the button bar of the view.
+        button_order : int
+            The buttons of a view are in the order of its menu, but those with a lower number come
+            first. In a narrow view, the last buttons are the ones that do not fit.
 
         """
         param_names = sorted(inspect.signature(Actions.add).parameters)
@@ -449,7 +491,9 @@ class Actions:
 
         # Create and register the action.
         kwargs.update(name=name, alias=alias, shortcut=shortcut, docstring=docstring)
-        action = _create_qaction(self.gui, **kwargs)
+        # The button bar of a view draws the icons itself.
+        in_button_bar = bool(view or self.view) and not toolbar
+        action = _create_qaction(self.gui, in_button_bar=in_button_bar, **kwargs)
         action_obj = Bunch(qaction=action, **kwargs)
         if verbose and not name.startswith('_'):
             logger.log(5, 'Add action `%s` (%s).', name, _get_shortcut_string(action.shortcut()))

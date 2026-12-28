@@ -19,6 +19,12 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **Button bars**: every view, and each cluster table, has a bar of small icon buttons for the
+  functions of its menu, with tooltips. **View > Button bars** shows them always, while the mouse is
+  over the view (the default), or never, and an arrow in the title bar opens and closes the bar of
+  one view. The view menus of the cluster tables, empty until now, have the actions about each
+  table. Plugins give their view actions an icon and a tooltip with `Actions.add()` and
+  `Actions.add_view_submenu()`. See [Button bars](gui.md#button-bars).
 - **Lab database** (optional extra `labdb`): `phy db-browse` lists the sorted recordings the lab's
   database knows, with their status and unit counts, opens the chosen one, and records each save
   in the database without making the save wait; `phy db-roots` says where the database's storage
@@ -457,6 +463,11 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- The title bar of every view shows the name of the view again. It had no width since docks can be
+  made narrower.
+- **Toggle mean waveforms** in the menu of the Waveform View is checked whenever the mean waveforms
+  are shown, also after `W` or `Shift+W`, and **Toggle normalization** in the menu of the
+  Correlogram View starts with the saved setting.
 - A trace GUI that was closed no longer reacts to the selections made in another GUI of the same
   Python session. It read its closed recording, which raised errors or crashed Python.
 - The keyboard shortcuts and snippets of a view work again after you close the view and add it

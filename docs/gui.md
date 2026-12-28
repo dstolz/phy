@@ -31,6 +31,25 @@ Each graphical view has controls for:
 
 The arrangement and most view settings are restored the next time phy opens.
 
+### Button bars
+
+Every view that has functions in its menu, and each cluster table, has a bar of small buttons for
+them. Hover over a button to see what it does and its keyboard shortcuts. A highlighted button is an
+option that is on, and a button with a small down arrow opens a list of choices.
+
+Choose when the bars are shown in **View > Button bars**:
+
+* **Always visible**: in a row below the title bar of every view.
+* **Show on hover** (the default): in the title bar, while the mouse is over the view. The buttons
+  neither cover the plot nor change its size.
+* **Hidden**: only the menus and the keyboard shortcuts remain.
+
+The arrow on the left of a title bar opens and closes the row of buttons of that view only, whatever
+the choice is. Right-click it to change the choice for all views. phy remembers both.
+
+In a narrow view, the buttons that do not fit are listed under the **…** button at the end of the
+bar.
+
 ### View layouts
 
 The Template GUI has four layouts, which show different views for different steps of the curation.
@@ -62,8 +81,8 @@ stays open when you switch layouts in Merge mode.
 
 ### View settings
 
-Open a plot's view-specific menu and choose **View settings** to edit related
-parameters together:
+Open a plot's view-specific menu and choose **View settings**, or click the gear in its
+[button bar](#button-bars), to edit related parameters together:
 
 * Waveform, Amplitude, and Correlogram views expose independent per-cluster
   spike budgets and an optional shared total budget.

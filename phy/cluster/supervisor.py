@@ -17,6 +17,7 @@ import numpy as np
 from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.gui.actions import Actions
+from phy.gui.button_bar import set_button
 from phy.gui.qt import (
     QAbstractItemView,
     QApplication,
@@ -693,6 +694,39 @@ _CURATION_TOOLBAR = (
     ),
     ('undo', 'redo'),
 )
+# Functions of the tables: the actions in their view menu and their button bar, with None between
+# groups. The submenus of the Select menu are named by their title.
+_CLUSTER_VIEW_MENU = (
+    ('reset_wizard', 'previous_best', 'next_best'),
+    ('select_all', 'select_all_good', 'Select shank'),
+    ('filter', 'cycle_group_filter', 'clear_filter', 'Sort by'),
+    ('skip_noise_and_mua',),
+)
+_SIMILARITY_VIEW_MENU = (
+    ('previous', 'next'),
+    ('select_previous_similar', 'select_first_similar', 'select_n_similar', 'unselect_similar'),
+    ('skip_noise_and_mua',),
+)
+_MERGE_VIEW_MENU = (('merge', 'preview_merge'),)
+_PROPOSITIONS_MENU = (
+    ('previous_merge_proposition', 'next_merge_proposition'),
+    ('reject_merge_proposition', 'reset_merge_proposition'),
+)
+# Buttons of the actions and submenus above that have no icon of their own in the toolbars, or
+# another one: icon and tooltip.
+_TABLE_BUTTONS = {
+    'Select shank': ('f7a5', 'Select the clusters of a shank'),
+    'filter': ('f0b0', None),
+    'cycle_group_filter': ('f0b0+f0da', None),
+    'clear_filter': ('f0b0+f00d', None),
+    'Sort by': ('f0dc', 'Choose the column that sorts the clusters'),
+    'skip_noise_and_mua': ('f061+f05e', None),
+    'select_n_similar': ('f292', None),
+    'previous_merge_proposition': ('f0aa', None),
+    'next_merge_proposition': ('f0ab', None),
+    'reject_merge_proposition': ('f00d', None),
+    'reset_merge_proposition': ('f2ea', None),
+}
 # Button texts that differ from the action names.
 _TOOLBAR_LABELS = {
     'toggle_merge_mode': 'Merge mode',
@@ -979,6 +1013,7 @@ class ActionCreator:
             n_args=1,
             prompt_default=lambda: self.supervisor.n_similar_clusters_to_select,
             docstring='Select the first N eligible clusters shown in the similarity view.',
+            tooltip='Select a number of clusters in the Similarity View…',
         )
         self.add(
             w,
@@ -1020,14 +1055,21 @@ class ActionCreator:
             checkable=True,
             checked=getattr(self.supervisor, 'skip_masked_clusters', True),
             docstring='Skip noise and MUA clusters during automatic navigation and selection.',
+            tooltip='Skip noise and multi-unit clusters when moving through the clusters',
         )
         self.select_actions.get('skip_noise_and_mua').setText('Skip noise and MUA')
         self.select_actions.separator()
 
         # Sort and filter
-        self.add(w, 'filter', prompt=True, n_args=1)
+        self.add(
+            w,
+            'filter',
+            prompt=True,
+            n_args=1,
+            tooltip='Show only the clusters that match a condition…',
+        )
         self.add(w, 'sort', prompt=True, n_args=1)
-        self.add(w, 'clear_filter')
+        self.add(w, 'clear_filter', tooltip='Show all clusters again')
         self.add(
             w,
             'cycle_group_filter',
@@ -1096,10 +1138,13 @@ class ActionCreator:
         )
 
         proposition_submenu = 'Merge propositions'
-        self.add(w, 'next_merge_proposition', submenu=proposition_submenu)
-        self.add(w, 'previous_merge_proposition', submenu=proposition_submenu)
-        self.add(w, 'reject_merge_proposition', submenu=proposition_submenu)
-        self.add(w, 'reset_merge_proposition', submenu=proposition_submenu)
+        for name, tooltip in (
+            ('next_merge_proposition', 'Review the next proposition'),
+            ('previous_merge_proposition', 'Review the previous proposition'),
+            ('reject_merge_proposition', 'Reject the proposition, and review the next one'),
+            ('reset_merge_proposition', 'Review the highlighted proposition again'),
+        ):
+            self.add(w, name, submenu=proposition_submenu, tooltip=tooltip)
 
     def _create_toolbar(self, gui):
         """Lay out the toolbars: moving through clusters in the main toolbar, and changing
@@ -1149,6 +1194,22 @@ class ActionCreator:
             button.setMenu(menu)
             button.setPopupMode(QToolButton.MenuButtonPopup)
         curation.show()
+
+    def fill_table_menu(self, view, groups):
+        """Add the actions about a table to its view menu, which its button bar shows too."""
+        select, edit = self.select_actions, self.edit_actions
+        for i, names in enumerate(groups):
+            items = [None] if i > 0 else []
+            for name in names:
+                item = select.get(name) or edit.get(name) or select.gui._menus.get(name)
+                if item is None:
+                    # Preview merge needs a Supervisor.
+                    continue
+                if name in _TABLE_BUTTONS:
+                    icon, tooltip = _TABLE_BUTTONS[name]
+                    set_button(item, icon=icon, tooltip=tooltip)
+                items.append(item)
+            view.dock.add_to_menu(*items)
 
     def _show_group_filter(self, text):
         """Show on the group filter button which units the Cluster View filter shows."""
@@ -1670,6 +1731,7 @@ class Supervisor:
         # The button keeps its full width when there is room. In a narrower column it shrinks
         # instead of widening the column, which would shrink every dock outside it.
         cancel_button.setMinimumWidth(1)
+        self.action_creator.fill_table_menu(self.merge_view, _MERGE_VIEW_MENU)
         return self.merge_view
 
     def _show_merge_view(self, state=None):
@@ -2756,6 +2818,10 @@ class Supervisor:
 
         # Create all supervisor actions (edit and view menu).
         self.action_creator.attach(gui)
+        self.action_creator.fill_table_menu(self.cluster_view, _CLUSTER_VIEW_MENU)
+        self.action_creator.fill_table_menu(self.similarity_view, _SIMILARITY_VIEW_MENU)
+        if self.merge_propositions_view is not None:
+            self.action_creator.fill_table_menu(self.merge_propositions_view, _PROPOSITIONS_MENU)
         self.merge_preview.attach(gui)
         self.outlier_preview.attach(gui)
         self.actions = self.action_creator.edit_actions  # clustering actions

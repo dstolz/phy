@@ -272,9 +272,25 @@ class UnitMatchView(QWidget):
             name='Choose session…',
             alias='umc',
             show_shortcut=False,
+            icon='f07c',
+            tooltip='Choose the session to compare with…',
         )
-        self.actions.add(self.match_again, name='Match again', alias='uma', show_shortcut=False)
-        self.actions.add(self.export_tsv, name='Export TSV…', alias='ume', show_shortcut=False)
+        self.actions.add(
+            self.match_again,
+            name='Match again',
+            alias='uma',
+            show_shortcut=False,
+            icon='f2f1',
+            tooltip='Compute the matches again',
+        )
+        self.actions.add(
+            self.export_tsv,
+            name='Export TSV…',
+            alias='ume',
+            show_shortcut=False,
+            icon='f56e',
+            tooltip='Save the matches in a file…',
+        )
         self.actions.add(
             self.set_threshold,
             name='Set score threshold (0 to 1)…',
@@ -282,6 +298,8 @@ class UnitMatchView(QWidget):
             prompt=True,
             prompt_default=lambda: f'{self.threshold:g}',
             show_shortcut=False,
+            icon='f1de',
+            tooltip='Set the lowest score of a match…',
         )
         self.actions.add(
             self.set_max_distance_um,
@@ -290,6 +308,8 @@ class UnitMatchView(QWidget):
             prompt=True,
             prompt_default=lambda: f'{self.max_distance_um:g}',
             show_shortcut=False,
+            icon='f337',
+            tooltip='Set the largest distance between matched units…',
         )
         self.actions.add(
             self.set_max_shift_um,
@@ -298,6 +318,8 @@ class UnitMatchView(QWidget):
             prompt=True,
             prompt_default=lambda: f'{self.max_shift_um:g}',
             show_shortcut=False,
+            icon='f338',
+            tooltip='Set the largest shift of the probe…',
         )
         self.actions.add(
             self.toggle_all_units,
@@ -306,6 +328,8 @@ class UnitMatchView(QWidget):
             checkable=True,
             checked=self.groups == 'all',
             show_shortcut=False,
+            icon='f0ae',
+            tooltip='Match every unit that is not marked as noise',
         )
         self.actions.add(self.close, name='Close', show_shortcut=False)
 

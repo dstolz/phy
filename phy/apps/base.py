@@ -67,6 +67,7 @@ from phy.cluster.views import (
 from phy.cluster.views.base import BaseColorView, ManualClusteringView, RecordingTimeAxisMixin
 from phy.cluster.views.trace import _iter_spike_waveforms
 from phy.gui import GUI
+from phy.gui.button_bar import set_button
 from phy.gui.gui import _prompt_save
 from phy.gui.qt import AsyncCaller, QActionGroup
 from phy.gui.state import _gui_state_path
@@ -980,6 +981,9 @@ class WaveformMixin:
                 alias='wn',
                 prompt=True,
                 prompt_default=lambda: str(self.n_spikes_waveforms),
+                icon='f292',
+                tooltip='Set the number of waveforms per cluster…',
+                button_order=1,
             )
             def change_n_spikes_waveforms(n_spikes_waveforms):
                 """Change the number of spikes displayed in the waveform view."""
@@ -1008,6 +1012,9 @@ class WaveformMixin:
                 edit_view_settings,
                 name='View settings',
                 show_shortcut=False,
+                icon='f013',
+                tooltip='View settings…',
+                button_order=1,
             )
             view.actions.separator()
 
@@ -3716,6 +3723,9 @@ class BaseController:
                 edit_view_settings,
                 name='View settings',
                 show_shortcut=False,
+                icon='f013',
+                tooltip='View settings…',
+                button_order=1,
             )
 
         @connect(sender=view)
@@ -4010,6 +4020,9 @@ class BaseController:
                 edit_view_settings,
                 name='View settings',
                 show_shortcut=False,
+                icon='f013',
+                tooltip='View settings…',
+                button_order=1,
             )
 
         @connect(sender=view)
@@ -4231,6 +4244,9 @@ class BaseController:
             action.setText(label)
             self._similarity_action_group.addAction(action)
             self._similarity_actions[name] = action
+        submenu = gui.get_submenu(actions.menu, 'Similarity metric')
+        set_button(submenu, icon='f24e', tooltip='Choose what ranks the similar clusters')
+        self.supervisor.similarity_view.dock.add_to_menu(submenu)
 
     def set_similarity(self, name):
         """Rank the clusters in the similarity view with a function of `similarity_functions`.
