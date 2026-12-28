@@ -295,7 +295,7 @@ def _spike_budget_fields(per_cluster, total, max_n_clusters, background=None):
             'label': 'Use per-cluster budget',
             'default': per_cluster is not None,
             'vtype': 'bool',
-            'tooltip': 'Bound the spikes sampled independently from each selected cluster.',
+            'tooltip': 'Limit how many spikes are used from each selected cluster.',
         },
         {
             'name': 'per_cluster',
@@ -305,7 +305,7 @@ def _spike_budget_fields(per_cluster, total, max_n_clusters, background=None):
             'minimum': 1,
             'maximum': 10**9,
             'suffix': ' spikes',
-            'tooltip': 'Maximum spikes sampled independently from every selected cluster.',
+            'tooltip': 'Largest number of spikes used from each selected cluster.',
             'enabled_by': 'use_per_cluster',
         },
         {
@@ -313,7 +313,7 @@ def _spike_budget_fields(per_cluster, total, max_n_clusters, background=None):
             'label': 'Use shared total budget',
             'default': total is not None,
             'vtype': 'bool',
-            'tooltip': 'Also bound the total work shared by all selected clusters.',
+            'tooltip': 'Limit how many spikes are used from all selected clusters together.',
         },
         {
             'name': 'total',
@@ -323,7 +323,8 @@ def _spike_budget_fields(per_cluster, total, max_n_clusters, background=None):
             'minimum': 1,
             'maximum': 10**9,
             'suffix': ' spikes',
-            'tooltip': 'Maximum spikes shared fairly across the selected clusters.',
+            'tooltip': 'Largest number of spikes used from all selected clusters together, '
+            'shared evenly. What small clusters do not need goes to the larger ones.',
             'enabled_by': 'use_total',
         },
     ]
@@ -337,7 +338,7 @@ def _spike_budget_fields(per_cluster, total, max_n_clusters, background=None):
                 'minimum': 1,
                 'maximum': 10**9,
                 'suffix': ' spikes',
-                'tooltip': 'Total grey background spikes sampled across unselected clusters.',
+                'tooltip': 'Largest number of grey spikes shown from clusters that are not selected.',
             }
         )
     return fields
@@ -3958,7 +3959,7 @@ class BaseController:
                             'maximum': 10**6,
                             'decimals': 3,
                             'suffix': ' ms',
-                            'tooltip': 'Width of each correlogram bin.',
+                            'tooltip': 'Width of each bar of the correlograms.',
                         },
                         {
                             'name': 'window_size',
@@ -3969,7 +3970,8 @@ class BaseController:
                             'maximum': 10**6,
                             'decimals': 3,
                             'suffix': ' ms',
-                            'tooltip': 'Total time span shown by the correlogram.',
+                            'tooltip': 'Total time shown, centered on zero: 50 ms shows '
+                            '-25 to +25 ms.',
                         },
                         {
                             'name': 'refractory_period',
@@ -3980,7 +3982,8 @@ class BaseController:
                             'maximum': 10**6,
                             'decimals': 3,
                             'suffix': ' ms',
-                            'tooltip': 'Interval highlighted around zero lag.',
+                            'tooltip': 'Vertical lines mark this time on both sides of zero. '
+                            'A single neuron should have almost no spikes this close together.',
                         },
                     ]
                 )
@@ -4344,6 +4347,7 @@ class BaseController:
                     checked=view.auto_update,
                     event='toggle_auto_update',
                     callback=view.toggle_auto_update,
+                    tooltip='Update this view when the selected clusters change',
                 )
 
                 # Show selected clusters when adding new views in the GUI.

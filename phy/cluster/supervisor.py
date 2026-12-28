@@ -625,13 +625,18 @@ class MergeView(Table):
 # -----------------------------------------------------------------------------
 
 # Cluster groups in the order of their toolbar buttons, as tooltips name them.
-_GROUP_TITLES = {'good': 'good', 'mua': 'MUA', 'noise': 'noise', 'unsorted': 'unsorted'}
+_GROUP_TITLES = {
+    'good': 'good',
+    'mua': 'multi-unit activity',
+    'noise': 'noise',
+    'unsorted': 'unsorted',
+}
 _GROUP_ICONS = {'good': 'f00c', 'mua': 'f0c0', 'noise': 'f05e', 'unsorted': 'f12d'}
 # Tooltips of the move actions, by the clusters they move.
 _MOVED_CLUSTERS = {
-    'best': 'Move the Cluster View selection to',
-    'similar': 'Move the Similarity View selection to',
-    'all': 'Move every selected cluster to',
+    'best': 'Mark the clusters selected in the Cluster View as',
+    'similar': 'Mark the clusters selected in the Similarity View as',
+    'all': 'Mark every cluster selected in either view as',
 }
 # Cluster View filters that `cycle_group_filter` steps through, in order, as (button text,
 # filter expression, status bar text, button icon). An unclassified cluster has no group, or
@@ -838,7 +843,7 @@ class ActionCreator:
     def _create_edit_actions(self):
         w = 'edit'
         self.add(w, 'undo', set_busy=True, icon='f0e2', tooltip='Undo the last change')
-        self.add(w, 'redo', set_busy=True, icon='f01e', tooltip='Redo the last undone change')
+        self.add(w, 'redo', set_busy=True, icon='f01e', tooltip='Redo the last change you undid')
         self.edit_actions.separator()
 
         # Clustering.
@@ -851,7 +856,8 @@ class ActionCreator:
                 checkable=True,
                 icon='f06e',
                 docstring='Show the selected clusters as if they were merged, until pressed again',
-                tooltip='Show the selected clusters as if they were merged; press again to leave',
+                tooltip='Show how the selected clusters would look merged, without merging them.\n'
+                'Press again to stop',
             )
             # Holding the key down must not toggle the preview at every repeat.
             self.edit_actions.get('preview_merge').setAutoRepeat(False)
@@ -860,19 +866,20 @@ class ActionCreator:
             'split',
             set_busy=True,
             icon='f0c4',
-            tooltip='Split the spikes selected in a view into a new cluster',
+            tooltip='Move the spikes selected in a view, for example with a lasso, '
+            'to a new cluster',
         )
         self.add(
             w,
             'split_good',
             set_busy=True,
-            tooltip='Split the selected spikes into a new cluster labeled good (single unit)',
+            tooltip='Move the spikes selected in a view to a new cluster marked as good',
         )
         self.add(
             w,
             'split_noise',
             set_busy=True,
-            tooltip='Split the selected spikes into a new cluster labeled noise',
+            tooltip='Move the spikes selected in a view to a new cluster marked as noise',
         )
         self.edit_actions.separator()
 
@@ -896,8 +903,8 @@ class ActionCreator:
                 self.supervisor.show_noise_rules,
                 name='noise_rules',
                 icon='f1de',
-                tooltip='Mark clusters as noise by amplitude or spike count, or remove '
-                'artifact spikes',
+                tooltip='Mark clusters as noise by amplitude or spike count, or move '
+                'artifact spikes to noise',
             )
             # Not a curation action either: the preview changes nothing.
             self.edit_actions.add(
@@ -908,15 +915,15 @@ class ActionCreator:
                 docstring='Draw the spikes that do not fit the mean waveform of the selected '
                 'clusters in orange in every view, with sliders for the thresholds, until '
                 'pressed again',
-                tooltip='Draw the spikes that do not fit the mean waveform of the selected '
-                'clusters in orange, and adjust the thresholds; press again to leave',
+                tooltip='Show in orange the spikes that do not fit their cluster, for the '
+                'selected clusters.\nPress again to stop',
             )
             self.edit_actions.get('preview_outliers').setAutoRepeat(False)
         self.add(
             w,
             'move_outliers_to_noise',
             set_busy=True,
-            tooltip='Move the spikes of the outlier preview to a new noise cluster',
+            tooltip='Move the orange spikes of the outlier preview to a new noise cluster',
         )
         # The dialog replaces these in the menu; they remain as commands to type.
         edit_menu = self.edit_actions.gui.get_menu(self.edit_actions.menu)
@@ -937,7 +944,7 @@ class ActionCreator:
             prompt=True,
             n_args=2,
             icon='f02b',
-            tooltip='Set a label on the selected clusters',
+            tooltip='Add a label to the selected clusters: type its name, then its value',
         )
         self.edit_actions.separator()
 
@@ -956,13 +963,13 @@ class ActionCreator:
             w,
             'select_first_similar',
             icon='f101',
-            tooltip='Select the next batch of similar clusters',
+            tooltip='Select the next batch of clusters in the Similarity View',
         )
         self.add(
             w,
             'select_previous_similar',
             icon='f100',
-            tooltip='Select the previous batch of similar clusters',
+            tooltip='Select the previous batch of clusters in the Similarity View',
         )
         self.add(
             w,
@@ -973,9 +980,24 @@ class ActionCreator:
             prompt_default=lambda: self.supervisor.n_similar_clusters_to_select,
             docstring='Select the first N eligible clusters shown in the similarity view.',
         )
-        self.add(w, 'unselect_similar', icon='f00d', tooltip='Deselect the similar clusters')
-        self.add(w, 'select_all', icon='f14a', tooltip='Select every cluster shown')
-        self.add(w, 'select_all_good', icon='f560', tooltip='Select every good cluster')
+        self.add(
+            w,
+            'unselect_similar',
+            icon='f00d',
+            tooltip='Deselect the clusters selected in the Similarity View',
+        )
+        self.add(
+            w,
+            'select_all',
+            icon='f14a',
+            tooltip='Select every cluster shown in the Cluster View',
+        )
+        self.add(
+            w,
+            'select_all_good',
+            icon='f560',
+            tooltip='Select every good cluster shown in the Cluster View',
+        )
         for shank in range(1, 10):
             self.add(
                 w,
@@ -985,7 +1007,12 @@ class ActionCreator:
                 submenu='Select shank',
                 docstring=f'Select every cluster on shank {shank} that the cluster view shows.',
             )
-        self.add(w, 'toggle_merge_mode', icon='f542', tooltip='Enter or leave Merge mode')
+        self.add(
+            w,
+            'toggle_merge_mode',
+            icon='f542',
+            tooltip='Gather the clusters to merge in the Merge View.\nPress again to cancel',
+        )
         self.add(
             w,
             'skip_noise_and_mua',
@@ -1005,7 +1032,8 @@ class ActionCreator:
             w,
             'cycle_group_filter',
             icon=_GROUP_FILTERS[0][3],
-            tooltip='Show all units, good units only, or unclassified units only',
+            tooltip='Switch the Cluster View between all units, good units only, and '
+            'unclassified units only',
         )
 
         # Sort by:
@@ -1033,15 +1061,39 @@ class ActionCreator:
             'reset_wizard',
             icon='f015',
             submenu=submenu,
-            tooltip='Go back to the first cluster',
+            tooltip='Select the first cluster in the Cluster View',
         )
         self.select_actions.separator(submenu=submenu)
-        self.add(w, 'next', icon='f061', submenu=submenu, tooltip='Next similar cluster')
-        self.add(w, 'previous', icon='f060', submenu=submenu, tooltip='Previous similar cluster')
+        self.add(
+            w,
+            'next',
+            icon='f061',
+            submenu=submenu,
+            tooltip='Select the next cluster in the Similarity View',
+        )
+        self.add(
+            w,
+            'previous',
+            icon='f060',
+            submenu=submenu,
+            tooltip='Select the previous cluster in the Similarity View',
+        )
         self.select_actions.separator(submenu=submenu)
         # Up and down arrows, like the keys that move through the Cluster View.
-        self.add(w, 'next_best', icon='f0ab', submenu=submenu, tooltip='Next cluster')
-        self.add(w, 'previous_best', icon='f0aa', submenu=submenu, tooltip='Previous cluster')
+        self.add(
+            w,
+            'next_best',
+            icon='f0ab',
+            submenu=submenu,
+            tooltip='Select the next cluster in the Cluster View',
+        )
+        self.add(
+            w,
+            'previous_best',
+            icon='f0aa',
+            submenu=submenu,
+            tooltip='Select the previous cluster in the Cluster View',
+        )
 
         proposition_submenu = 'Merge propositions'
         self.add(w, 'next_merge_proposition', submenu=proposition_submenu)
@@ -1612,6 +1664,7 @@ class Supervisor:
         cancel_button = self.merge_view.dock.add_button(
             name='cancel_merge_mode',
             text='Cancel Merge Mode',
+            tooltip='Leave Merge mode without merging, and restore the earlier selection',
             callback=lambda checked: self.toggle_merge_mode(),
         )
         # The button keeps its full width when there is room. In a narrower column it shrinks

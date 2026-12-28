@@ -173,17 +173,17 @@ class UnitMatchView(QWidget):
         self.info.setTextInteractionFlags(Qt.TextSelectableByMouse)
         self.choose_button = QPushButton('Choose session…', self)
         self.choose_button.setToolTip(
-            'Choose the params.py of another session of the same probe, and match its units '
-            'with the units of this session.'
+            'Choose the params.py file of another session recorded with the same probe,\n'
+            'and match its units with those of this session.'
         )
         self.choose_button.clicked.connect(lambda checked=False: self.choose_session())
         self.again_button = QPushButton('Match again', self)
         self.again_button.setToolTip(
-            'Match again with the same session, from the current clusters and parameters.'
+            'Repeat the matching with the same session, using the current clusters and settings.'
         )
         self.again_button.clicked.connect(lambda checked=False: self.match_again())
         self.export_button = QPushButton('Export TSV…', self)
-        self.export_button.setToolTip('Write the match table to a tab-separated file.')
+        self.export_button.setToolTip('Save the table of matches as a tab-separated (TSV) file.')
         self.export_button.clicked.connect(lambda checked=False: self.export_tsv())
         buttons = QHBoxLayout()
         for button in (self.choose_button, self.again_button, self.export_button):

@@ -63,6 +63,7 @@ from .qt import (
     QVBoxLayout,
     QWidget,
     _block,
+    _wrap_tooltip,
 )
 
 logger = logging.getLogger(__name__)
@@ -2051,6 +2052,7 @@ class KeyValueWidget(QWidget):
 
         if suffix and hasattr(widget, 'setSuffix'):
             widget.setSuffix(suffix)
+        tooltip = _wrap_tooltip(tooltip)
         if tooltip:
             widget.setToolTip(tooltip)
         widget.setMaximumWidth(400)
