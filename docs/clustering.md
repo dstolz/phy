@@ -293,6 +293,10 @@ row applies that rule alone. **Apply checked rules** applies all the rules whose
 cluster that matches at least one of them is moved. The dialog stays open while you work in the
 main window, and your values and choices are remembered between sessions.
 
+**Edit > Apply noise rules** (`Ctrl+Shift+N`) does the same as **Apply checked rules** without
+opening the dialog, with the values and choices last made there. The status bar shows how many
+clusters were moved.
+
 A cluster exactly at the value is not moved. All clusters are considered, including those hidden
 by the Cluster View filter and those already `good` or `mua`. The amplitude rules need the
 `Amplitude` column (`cluster_Amplitude.tsv`) and do not move clusters without a value. The spike

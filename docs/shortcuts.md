@@ -14,6 +14,7 @@ Clustering
 
 Keyboard shortcuts
 - accept_suggestion                        alt+a
+- apply_noise_rules                        ctrl+shift+n
 - clear_filter                             esc
 - cycle_group_filter                       f
 - first                                    home

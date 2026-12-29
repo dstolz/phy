@@ -775,6 +775,7 @@ class ActionCreator:
         'move_all_to_good': 'ctrl+alt+g',
         'move_all_to_unsorted': 'ctrl+alt+u',
         'noise_rules': 'shift+n',
+        'apply_noise_rules': 'ctrl+shift+n',
         # Toggles the outlier preview: see `OutlierPreview`.
         'preview_outliers': 'shift+o',
         'move_outliers_to_noise': 'ctrl+shift+o',
@@ -942,7 +943,18 @@ class ActionCreator:
                 tooltip='Mark clusters as noise by amplitude or spike count, or move '
                 'artifact spikes to noise',
             )
-            # Not a curation action either: the preview changes nothing.
+            # The button `Apply checked rules` of the dialog, without the dialog.
+            self.add(
+                w,
+                'apply_noise_rules',
+                set_busy=True,
+                docstring='Move every cluster that matches at least one rule checked in the Noise '
+                'rules dialog to the noise group, without opening the dialog.',
+                tooltip='Mark every cluster that matches at least one checked noise rule as noise',
+            )
+            # Holding the key down must not apply the rules at every repeat.
+            self.edit_actions.get('apply_noise_rules').setAutoRepeat(False)
+            # Not a curation action: the preview changes nothing.
             self.edit_actions.add(
                 self.supervisor.outlier_preview.toggle,
                 name='preview_outliers',
