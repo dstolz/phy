@@ -513,6 +513,7 @@ class FeatureView(
         self._draw_seeds()
         if self._seeds:
             self.update_status()
+        self._send_seed_groups()
         self._update_hovered_spike_visual()
         self.canvas.update()
 

@@ -15989,6 +15989,13 @@ them, loaded with `spike_waveforms` in batches of `split_preview_batch_size`. A 
 previews the spikes it detects, such as the outlier preview, can have more of them drawn with
 its attribute `max_preview_waveforms`.
 
+The groups that the k-means seeds of the Feature View make are drawn in their colors: every
+displayed waveform in the color of its group, and the waveforms of more spikes of the groups that
+have fewer waveforms than the view shows for a cluster, so that a small group is seen as well as
+the others. The waveforms of the groups are mixed, so that none hides the others where they have
+the same shape. The status bar gives the number of waveforms of every group. The groups come with
+the event `split_groups_changed`, see `SeededSplitMixin`.
+
 With `toggle_show_primary_channel` checked in the view menu, the primary channel of every
 displayed cluster, as given by `best_channel`, is marked with a `*` in the cluster's color
 above the channel label. A label that is the primary channel of one cluster only takes
@@ -16560,7 +16567,8 @@ Toggle the overlap of the waveforms.
 
 **`WaveformView.update_status(self)`**
 
-
+Show the status of the view, with the colors of the groups of the seeds of the Feature
+View.
 
 ---
 
