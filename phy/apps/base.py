@@ -4045,6 +4045,8 @@ class BaseController:
             channel_labels=self._get_channel_labels(),
             # Only the controllers with waveforms know the amplitudes of the spikes.
             channel_amplitudes=getattr(self, '_get_channel_spike_amplitudes', None),
+            # Only the controllers with templates estimate the positions of the clusters.
+            cluster_position=getattr(self, 'get_cluster_position', None),
         )
 
     # Histogram views

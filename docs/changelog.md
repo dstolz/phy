@@ -102,6 +102,13 @@ behavior they verify rather than listed separately.
   on that channel, averaged over the spikes that the Waveform View samples. The largest dot is the
   largest amplitude among the selected clusters. Without waveforms, all dots have the same size.
   The dots of three or more clusters on a channel no longer hide each other.
+- **Circles of the Probe View**: `alt+wheel`, or the buttons **Increase**, **Decrease** and
+  **Reset marker size**, scale the circles of the selected clusters. **Toggle show unit positions**
+  shows a single circle per cluster, at its estimated position on the probe (the position of the
+  Unit Map View), instead of one on each of its channels; clusters at nearly the same position are
+  put side by side. The circles now have a solid outline, a translucent fill and a thin dark edge,
+  so that circles that overlap, of different clusters or of one cluster on neighbouring channels,
+  can be told apart. Both settings are remembered. See [Probe view](visualization.md#probe-view).
 - **Refresh waveform sample** (`Shift+R`, and a button in the title bar of the Waveform View) shows
   the waveforms, or their mean, of other spikes of the selected clusters, on the same axes, to see
   how consistent they are. The samples have few or no spikes in common and follow the same

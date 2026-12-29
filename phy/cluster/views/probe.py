@@ -10,10 +10,10 @@ from collections import defaultdict
 import numpy as np
 from phylib.utils.geometry import get_non_overlapping_boxes
 
-from phy.plot.visuals import ScatterVisual, TextVisual
+from phy.plot.visuals import OutlinedScatterVisual, ScatterVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
-from .base import ManualClusteringView
+from .base import ManualClusteringView, MarkerSizeMixin
 
 logger = logging.getLogger(__name__)
 
@@ -34,12 +34,42 @@ def _get_pos_data_bounds(positions):
     return positions, data_bounds
 
 
-class ProbeView(ManualClusteringView):
+def _separate_close_points(positions, step, tolerance):
+    """Put points that nearly coincide side by side, a step apart along x, without changing y.
+
+    Points closer than `step` along x and than `tolerance` along y, directly or through other
+    points, form a group, which stays centered on its mean x. In a group, the points keep their
+    order along x, and the points with the same x the order in which they are given. The other
+    points do not move.
+
+    """
+    positions = np.array(positions, dtype=np.float64).reshape((-1, 2))
+    n = len(positions)
+    close = np.all(np.abs(positions[:, np.newaxis] - positions) < (step, tolerance), axis=2)
+    group = np.arange(n)
+    for i, j in zip(*np.nonzero(np.triu(close, 1))):
+        group[group == group[j]] = group[i]
+    x = positions[:, 0].copy()
+    for g in np.unique(group):
+        members = np.flatnonzero(group == g)
+        if len(members) < 2:
+            continue
+        members = members[np.argsort(x[members], kind='stable')]
+        offsets = step * (np.arange(len(members)) - 0.5 * (len(members) - 1))
+        positions[members, 0] = x[members].mean() + offsets
+    return positions
+
+
+class ProbeView(MarkerSizeMixin, ManualClusteringView):
     """This view displays the positions of all channels on the probe, highlighting channels
     where the selected clusters belong.
 
     The size of a cluster's marker on a channel shows the amplitude of its spikes on that channel,
-    relative to the largest amplitude among the selected clusters.
+    relative to the largest amplitude among the selected clusters. The markers have a solid
+    outline and a translucent fill, so that those that overlap can be told apart.
+
+    The view can also show a single marker per cluster, at the estimated position of the cluster
+    on the probe (`toggle_show_unit_positions()`).
 
     Constructor
     -----------
@@ -56,6 +86,10 @@ class ProbeView(ManualClusteringView):
         Maps `cluster_id` to a tuple `(channel_ids, amplitudes)` with the amplitude of the
         cluster's spikes on some channels, or to None if it is unknown. By default, all markers
         have the same size.
+    cluster_position : function
+        Maps `cluster_id` to the estimated position `(x, y)` of the cluster, in the units of
+        `positions`, or to None or NaN if it is unknown. Without this function, the view does
+        not offer to show the clusters at their estimated positions.
 
     """
 
@@ -78,7 +112,28 @@ class ProbeView(ManualClusteringView):
     # Alpha value of the dead channels.
     dead_channel_alpha = 0.25
 
+    # Minimum size of the marker of a cluster at its estimated position: there is only one.
+    min_unit_marker_size = 8
+
+    # Scale of the cluster markers, set by the user.
+    _marker_size = 1.0
+    _default_marker_size = 1.0
+    _marker_size_min = 0.2
+    _marker_size_max = 10.0
+
+    # Distance along x between the markers of clusters on the same channel, or at nearly the same
+    # estimated position, as a fraction of the width of the probe.
+    marker_step = 0.025
+    # Clusters whose estimated depths differ by less than this fraction of the height of the
+    # probe are put side by side if they are also less than `marker_step` apart.
+    position_tolerance = 0.01
+
     do_show_labels = False
+    show_unit_positions = False
+
+    default_shortcuts = {
+        'change_marker_size': 'alt+wheel',
+    }
 
     def __init__(
         self,
@@ -87,10 +142,11 @@ class ProbeView(ManualClusteringView):
         channel_labels=None,
         dead_channels=None,
         channel_amplitudes=None,
+        cluster_position=None,
         **kwargs,
     ):
         super().__init__(**kwargs)
-        self.state_attrs += ('do_show_labels',)
+        self.state_attrs += ('do_show_labels', 'show_unit_positions')
 
         # Normalize positions.
         assert positions.ndim == 2
@@ -98,11 +154,17 @@ class ProbeView(ManualClusteringView):
         # `get_non_overlapping_boxes()` can fail to converge on float32 inputs for larger
         # probes; keep float64 through the layout computation.
         positions = positions.astype(np.float64)
+        self.channel_positions = positions
         self.positions, self.data_bounds = _get_pos_data_bounds(positions)
 
         self.n_channels = positions.shape[0]
         self.best_channels = best_channels
         self.channel_amplitudes = channel_amplitudes
+        self.cluster_position = cluster_position
+        # Sizes of the cluster markers, in the order they are drawn, before the user's scale.
+        self._cluster_sizes = np.zeros(0)
+        # Displayed clusters without an estimated position.
+        self._unplaced_cluster_ids = []
 
         self.channel_labels = channel_labels or [str(ch) for ch in range(self.n_channels)]
         self.dead_channels = dead_channels if dead_channels is not None else ()
@@ -124,7 +186,7 @@ class ProbeView(ManualClusteringView):
         )
 
         # Cluster visual.
-        self.cluster_visual = ScatterVisual()
+        self.cluster_visual = OutlinedScatterVisual()
         self.canvas.add_visual(self.cluster_visual)
 
         # Text visual
@@ -175,7 +237,7 @@ class ProbeView(ManualClusteringView):
             for i, clu_idx in enumerate(clusters_per_channel[channel_id]):
                 n = len(clusters_per_channel[channel_id])
                 # Translation.
-                t = 0.025 * w * (i - 0.5 * (n - 1))
+                t = self.marker_step * w * (i - 0.5 * (n - 1))
                 alpha = 1.0 if channel_id not in self.dead_channels else self.dead_channel_alpha
                 clu_pos.append((x + t, y))
                 cluster_id = cluster_ids[clu_idx]
@@ -184,8 +246,9 @@ class ProbeView(ManualClusteringView):
                 clu_colors.append(self._highlight_color(cluster_id, color))
         return np.array(clu_pos), np.array(clu_colors)
 
-    def _get_clu_sizes(self, cluster_ids):
-        """Get the marker sizes, in the order of `_get_clu_positions()`."""
+    def _get_clu_amplitudes(self, cluster_ids):
+        """Return the spike amplitudes of the clusters, `{cluster_id: {channel_id: amplitude}}`,
+        without the clusters whose amplitudes are unknown, and the largest one."""
         # While some of the selected clusters are previewed, keep the scale of the selection, so
         # that the markers do not change size.
         scale_ids = dict.fromkeys((*cluster_ids, *(self._preview_restore or ())))
@@ -197,12 +260,21 @@ class ProbeView(ManualClusteringView):
                     int(ch): float(amp) for ch, amp in zip(*out) if np.isfinite(amp)
                 }
         largest = max((amp for amps in amplitudes.values() for amp in amps.values()), default=0)
+        return amplitudes, largest
+
+    def _amplitude_marker_size(self, amplitude, largest, smallest_size):
+        """Return the marker size of an amplitude, given the largest amplitude."""
+        return max(smallest_size, amplitude / largest * self.max_amplitude_marker_size)
+
+    def _get_clu_sizes(self, cluster_ids):
+        """Get the marker sizes, in the order of `_get_clu_positions()`."""
+        amplitudes, largest = self._get_clu_amplitudes(cluster_ids)
 
         def size(cluster_id, channel_id):
             if cluster_id not in amplitudes or largest <= 0:
                 return self.selected_marker_size
-            relative = amplitudes[cluster_id].get(channel_id, 0) / largest
-            return max(self.min_amplitude_marker_size, relative * self.max_amplitude_marker_size)
+            amplitude = amplitudes[cluster_id].get(channel_id, 0)
+            return self._amplitude_marker_size(amplitude, largest, self.min_amplitude_marker_size)
 
         clusters_per_channel = self._get_clusters_per_channel(cluster_ids)
         return np.array(
@@ -214,19 +286,101 @@ class ProbeView(ManualClusteringView):
             dtype=np.float32,
         )
 
+    # Estimated positions
+    # -------------------------------------------------------------------------
+
+    @property
+    def _is_showing_unit_positions(self):
+        return bool(self.show_unit_positions and self.cluster_position is not None)
+
+    def _to_display(self, positions):
+        """Map positions in the units of the channel positions to those of the plot, where x and y
+        are scaled separately."""
+        source, target = self.channel_positions, self.positions
+        extent = np.ptp(source, axis=0)
+        # Without extent, all channels have the same coordinate: only a translation is needed.
+        scale = np.where(extent > 0, np.ptp(target, axis=0) / np.where(extent > 0, extent, 1), 1)
+        return target.min(axis=0) + (np.asarray(positions) - source.min(axis=0)) * scale
+
+    def _get_unit_markers(self, cluster_ids):
+        """Return the positions, colors, and sizes of the markers of the clusters at their
+        estimated positions, and the clusters whose position is unknown."""
+        amplitudes, largest = self._get_clu_amplitudes(cluster_ids)
+        pos, colors, sizes, unplaced = [], [], [], []
+        for clu_idx, cluster_id in enumerate(cluster_ids):
+            position = self.cluster_position(cluster_id)
+            if position is None or not np.all(np.isfinite(position)):
+                unplaced.append(cluster_id)
+                continue
+            pos.append(position)
+            color = selected_cluster_color(self.cluster_color_index(cluster_id, clu_idx))
+            colors.append(self._highlight_color(cluster_id, color))
+            # The amplitude of the largest marker that the cluster has on the channels.
+            peak = max(amplitudes.get(cluster_id, {}).values(), default=None)
+            size = self.selected_marker_size
+            if peak is not None and largest > 0:
+                size = self._amplitude_marker_size(peak, largest, self.min_unit_marker_size)
+            sizes.append(size)
+        xmin, ymin, xmax, ymax = self.data_bounds
+        pos = _separate_close_points(
+            self._to_display(np.reshape(pos, (-1, 2))),
+            self.marker_step * (xmax - xmin),
+            self.position_tolerance * (ymax - ymin),
+        )
+        return pos, np.array(colors), np.array(sizes, dtype=np.float32), unplaced
+
+    # Plotting
+    # -------------------------------------------------------------------------
+
     def on_select(self, cluster_ids=(), **kwargs):
         """Update the view with the selected clusters."""
         self.cluster_ids = cluster_ids
         if not cluster_ids:
             return
-        pos, colors = self._get_clu_positions(cluster_ids)
-        sizes = self._get_clu_sizes(cluster_ids)
+        self._unplaced_cluster_ids = []
+        if self._is_showing_unit_positions:
+            pos, colors, sizes, self._unplaced_cluster_ids = self._get_unit_markers(cluster_ids)
+        else:
+            pos, colors = self._get_clu_positions(cluster_ids)
+            sizes = self._get_clu_sizes(cluster_ids)
         # Draw the largest markers first, so that they do not hide smaller ones they overlap.
         order = np.argsort(-sizes, kind='stable')
-        self.cluster_visual.set_data(
-            pos=pos[order], color=colors[order], size=sizes[order], data_bounds=self.data_bounds
-        )
+        self._cluster_sizes = sizes[order]
+        if len(order):
+            self.cluster_visual.set_data(
+                pos=pos[order],
+                color=colors[order],
+                size=self._cluster_sizes * self.marker_size,
+                data_bounds=self.data_bounds,
+            )
+            self.cluster_visual.show()
+        else:
+            self.cluster_visual.hide()
         self.canvas.update()
+
+    @property
+    def marker_size(self):
+        """Scale of the markers of the clusters, 1 by default. The markers of the channels shrink
+        with them, but do not grow, as they would cover each other."""
+        return self._marker_size
+
+    @marker_size.setter
+    def marker_size(self, val):
+        assert val > 0
+        self._marker_size = val
+        self.probe_visual.set_marker_size(self.unselected_marker_size * min(val, 1.0))
+        if len(self._cluster_sizes):
+            self.cluster_visual.set_marker_size(self._cluster_sizes * val)
+        self.canvas.update()
+
+    @property
+    def status(self):
+        if not self._is_showing_unit_positions:
+            return ''
+        status = 'estimated cluster positions'
+        if self._unplaced_cluster_ids:
+            status += f' (unknown for {", ".join(map(str, self._unplaced_cluster_ids))})'
+        return status
 
     def _update_cluster_highlight(self):
         if self.cluster_ids:
@@ -242,6 +396,14 @@ class ProbeView(ManualClusteringView):
             icon='f02b',
             tooltip='Show the channel labels',
         )
+        if self.cluster_position is not None:
+            self.actions.add(
+                self.toggle_show_unit_positions,
+                checkable=True,
+                checked=self.show_unit_positions,
+                icon='f3c5',
+                tooltip='Show one circle per cluster, at its estimated position',
+            )
 
         if not self.do_show_labels:
             self.text_visual.hide()
@@ -252,3 +414,11 @@ class ProbeView(ManualClusteringView):
         self.do_show_labels = checked
         self.text_visual._hidden = not checked
         self.canvas.update()
+
+    def toggle_show_unit_positions(self, checked):
+        """Show one circle per selected cluster, at its estimated position on the probe, instead
+        of one on each of its channels."""
+        logger.debug('Set show unit positions to %s.', checked)
+        self.show_unit_positions = checked
+        self.on_select(cluster_ids=self.cluster_ids)
+        self.update_status()

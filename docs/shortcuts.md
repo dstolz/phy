@@ -225,6 +225,9 @@ Snippets
 ProbeView
 ---------
 
+Keyboard shortcuts
+- change_marker_size                       alt+wheel
+
 RasterView
 ----------
 
