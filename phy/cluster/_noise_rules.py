@@ -163,6 +163,13 @@ _METHOD_TOOLTIP = (
     'sorter. Faster, and needs no raw data.\n'
     'Each method keeps its own threshold.'
 )
+_REPEAT_TOOLTIP = (
+    'Look for outliers again among the spikes that are left, until there are none.\n'
+    'Each pass compares the spikes with the mean waveform without the outliers already found, '
+    'which can reveal more of them. All the outliers found are orange, and move to noise '
+    'together.\n'
+    'Stops before more than half of the spikes of a cluster would be moved.'
+)
 _SLIDER_TOOLTIP = 'Drag the slider, or scroll the mouse wheel over it.'
 
 # Points of the mean waveform that give the amplitude of a spike: those at this fraction of
@@ -877,6 +884,133 @@ class ClusterScores:
         return self.spike_ids[taken]
 
 
+class RepeatedScores:
+    """The spikes that a `TrimRule` takes from one cluster when it is applied again and again to
+    the spikes that it leaves, until it takes none.
+
+    The spikes taken in a pass no longer count in the mean waveform and in the spread of the
+    cluster, so that the next pass can find spikes that they were hiding. The passes give the
+    same spikes as moving the outliers to noise by hand until none is left. A pass that would
+    bring the spikes taken to more than half of the cluster is left out and ends the passes:
+    the rule then takes the cluster apart rather than cleaning it.
+
+    It has the methods of `ClusterScores`. The passes start again when they get another rule.
+
+    Parameters
+    ----------
+
+    first : ClusterScores
+        The values of all the spikes of the cluster, for the first pass. They are kept when the
+        rule changes, unlike those of the next passes.
+    new_scores : function
+        Maps an array of spike ids to the `ClusterScores` of these spikes.
+
+    """
+
+    def __init__(self, first, new_scores):
+        self.first = first
+        self.cluster_id = first.cluster_id
+        self.n_total = first.n_total
+        self.too_few = first.too_few
+        self._new_scores = new_scores
+        self._rule = None
+
+    def _follow(self, rule):
+        """Start the passes again if the rule is not the one that they used."""
+        if rule == self._rule:
+            return
+        self._rule = rule
+        # The spikes taken by every pass that took some.
+        self._passes = []
+        # The values of the current pass, None after the last one, and why the passes stopped
+        # although the rule may take more spikes.
+        self._current = self.first
+        self._stopped = None
+        if not self.first.pending(rule):
+            self._end_pass()
+
+    def _end_pass(self):
+        """Keep the spikes that the current pass takes, and prepare the next pass."""
+        scores, rule = self._current, self._rule
+        self._current = None
+        if self._passes:
+            # Such as waveforms that could not be loaded this time.
+            reasons = [r for r in scores.reasons(rule) if r not in self.first.reasons(rule)]
+            if reasons:
+                self._stopped = reasons[0]
+                return
+        found = scores.taken(rule)
+        if not len(found):
+            return
+        n_taken = sum(map(len, self._passes)) + len(found)
+        too_many = 2 * n_taken > self.n_total
+        # The first pass is what the rule takes without repeating it: it is always kept.
+        if not too_many or not self._passes:
+            self._passes.append(found)
+        if too_many:
+            self._stopped = 'more than half of the spikes would be moved'
+            return
+        left = scores.spike_ids[~np.isin(scores.spike_ids, found)]
+        if len(left) < MIN_TRIM_SPIKES:
+            self._stopped = f'fewer than {MIN_TRIM_SPIKES} spikes are left'
+            return
+        self._current = self._new_scores(left)
+
+    def pending(self, rule):
+        """Whether another batch of values, or another pass, is needed."""
+        self._follow(rule)
+        return self._current is not None
+
+    def progress(self, rule):
+        """Return `(n_done, n_total)` for the current pass, as `ClusterScores.progress()`."""
+        self._follow(rule)
+        if self._current is not None:
+            return self._current.progress(rule)
+        _, total = self.first.progress(rule)
+        return total, total
+
+    def reasons(self, rule):
+        """Return why the rule cannot be applied to all the spikes of the cluster, or not until
+        it takes none, if so."""
+        self._follow(rule)
+        reasons = self.first.reasons(rule)
+        if self._stopped:
+            n = len(self._passes)
+            passes = 'pass' if n == 1 else 'passes'
+            reasons = [*reasons, f'stopped after {n} {passes}, {self._stopped}']
+        return reasons
+
+    def fail(self, reason):
+        """Give up computing the values of the current pass."""
+        if self._current is not None:
+            self._current.fail(reason)
+
+    def advance(self, rule):
+        """Compute one more batch of the current pass. Return the number of spikes of the
+        batch."""
+        self._follow(rule)
+        if self._current is None:
+            return 0
+        n = self._current.advance(rule)
+        if not self._current.pending(rule):
+            self._end_pass()
+        return n
+
+    def taken_by_pass(self, rule):
+        """Return the spikes of every pass done so far that took some, or those found so far
+        during the first pass."""
+        self._follow(rule)
+        if self._passes or self._current is None:
+            return list(self._passes)
+        found = self.first.taken(rule)
+        return [found] if len(found) else []
+
+    def taken(self, rule):
+        """Return the spikes that the rule takes in the passes done so far."""
+        passes = self.taken_by_pass(rule)
+        return np.concatenate(passes) if passes else self.first.spike_ids[:0]
+
+
 # -----------------------------------------------------------------------------
 # Dialog
 # -----------------------------------------------------------------------------
@@ -1258,6 +1392,8 @@ class OutlierPreviewPanel(QWidget):
 
     # Emitted with the rule when the user changes a threshold or checks a criterion.
     rule_changed = pyqtSignal(object)
+    # Emitted when the user checks or unchecks the box that repeats the rule.
+    repeat_changed = pyqtSignal(bool)
     # Emitted when the user asks to move the previewed spikes to noise, and to leave.
     apply_requested = pyqtSignal()
     closed = pyqtSignal()
@@ -1296,6 +1432,11 @@ class OutlierPreviewPanel(QWidget):
         method.addWidget(QLabel('Distance measured with the', self))
         method.addWidget(self.method)
         method.addStretch(1)
+        self.repeat = QCheckBox('Repeat until no outlier is left', self)
+        self.repeat.setToolTip(_wrap_tooltip(_REPEAT_TOOLTIP))
+        self.repeat.setFocusPolicy(Qt.NoFocus)
+        self.repeat.toggled.connect(self.repeat_changed)
+        layout.addWidget(self.repeat)
 
         # What the rule finds in the selected clusters.
         self.summary = QLabel(self)
@@ -1363,12 +1504,23 @@ class OutlierPreviewPanel(QWidget):
         self.method.setEnabled(rule.use_distance)
         self._show_target()
 
+    def set_repeat(self, repeat):
+        """Check or uncheck the box that repeats the rule, without telling that the user did."""
+        blocked = self.repeat.blockSignals(True)
+        self.repeat.setChecked(repeat)
+        self.repeat.blockSignals(blocked)
+
     def set_summary(self, text, n_spikes, can_apply=None):
         """Show what the rule finds, and how many spikes the apply button would move."""
         self.summary.setText(text)
         spikes = 'spike' if n_spikes == 1 else 'spikes'
         self.apply.setText(f'Move {n_spikes:,} {spikes} to noise' if n_spikes else 'Move to noise')
         self.apply.setEnabled(bool(n_spikes) if can_apply is None else bool(can_apply))
+        # A window does not follow the height of wrapped text: a long summary would cut the
+        # instructions. It only grows, not to jump while the sliders move.
+        height = self.layout().totalHeightForWidth(self.width())
+        if height > self.height():
+            self.resize(self.width(), height)
 
     def adjust(self, steps, name=None):
         """Move the slider of a criterion, by default the target one, by a number of steps.

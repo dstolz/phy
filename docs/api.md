@@ -12968,8 +12968,10 @@ Assign a cluster group to some clusters.
 Move the spikes shown by the outlier preview, those of the selected clusters that
 the trim rule takes, to one new noise cluster.
 
-The clusters get a new id, as with a split, keep their group and labels, and stay
-selected. The change is one undo step. Nothing happens without the preview.
+When the preview repeats the rule until no outlier is left, the spikes of all the
+passes move together. The clusters get a new id, as with a split, keep their group and
+labels, and stay selected. The change is one undo step. Nothing happens without the
+preview.
 
 ---
 
