@@ -2298,6 +2298,18 @@ class TraceMixin:
         spike_times = self.model.spike_times[spike_ids]
         return spike_times
 
+    def _trace_all_spikes(self, t0, t1):
+        """The spikes of every cluster between two times, which can be hovered and selected in
+        the trace view."""
+        times = self.model.spike_times
+        a, b = np.searchsorted(times, [t0, t1])
+        return Bunch(
+            spike_ids=np.arange(a, b),
+            spike_times=np.asarray(times[a:b]),
+            # The live clustering, not the one on disk.
+            spike_clusters=np.asarray(self.supervisor.clustering.spike_clusters[a:b]),
+        )
+
     def _trace_channel_groups(self):
         """The shank and probe of every channel, when the model has them, to order the channels
         of the trace views shank by shank."""
@@ -2318,6 +2330,8 @@ class TraceMixin:
             n_channels=self.model.n_channels,
             channel_labels=self._get_channel_labels(),
             channel_positions=self.model.channel_positions,
+            all_spikes=self._trace_all_spikes,
+            cluster_channels=self.get_channel_amplitudes,
             **self._trace_channel_groups(),
         )
 
@@ -2361,6 +2375,14 @@ class TraceMixin:
             # The selection can change under a mouse that does not move.
             if hovered_view is not None:
                 _zoom_to_clusters(cluster_ids)
+            # The other views stop highlighting the clicked spike when they plot the selection:
+            # highlight it again as long as its cluster is selected.
+            spike_id = view.clicked_spike_id
+            if spike_id is not None:
+                if self.supervisor.clustering.spike_clusters[spike_id] in cluster_ids:
+                    view.send_clicked_spike()
+                else:
+                    view.clear_clicked_spike()
 
         @connect(event='spike_hovered')
         def on_spike_hovered(sender, spike_id=None):
@@ -2371,6 +2393,7 @@ class TraceMixin:
                 return
             if spike_id is None:
                 view.set_hovered_spike(None)
+                view.send_clicked_spike()
                 return
             # The live clustering, not the one on disk, gives the spike's cluster, and the
             # waveform is drawn on the channels of the spike waveforms of that cluster.
@@ -2390,8 +2413,10 @@ class TraceMixin:
         def on_select_spike(sender, channel_id=None, spike_id=None, cluster_id=None):
             # Update the global selection object.
             self.selection['spike_ids'] = [spike_id]
-            # Select the corresponding cluster, not a unit that a split would make.
-            self.supervisor.select([int(self.supervisor.clustering.spike_clusters[spike_id])])
+            # Select the corresponding cluster, not a unit that a split would make, nor the merged
+            # cluster of a merge preview.
+            cluster_id = int(self.supervisor.clustering.spike_clusters[spike_id])
+            self.supervisor.select(self._existing_clusters([cluster_id]))
 
         @connect
         def on_time_range_selected(sender, interval):
@@ -3071,6 +3096,17 @@ class BaseController:
                 ', '.join(map(str, proposed)),
             )
         return [c for c in cluster_ids if c not in proposed]
+
+    def _existing_clusters(self, cluster_ids):
+        """Replace the merged cluster that a merge preview shows, which cannot be selected, by
+        the clusters that it hides."""
+        preview = self.supervisor.clustering.merge_preview
+        if preview is None:
+            return list(cluster_ids)
+        out = []
+        for c in cluster_ids:
+            out.extend(preview.cluster_ids if c == preview.to else [c])
+        return out
 
     def _get_channel_labels(self, channel_ids=None):
         """Return the labels of a list of channels."""
@@ -4430,13 +4466,13 @@ class BaseController:
         # Bind the `select_more` event to add clusters to the existing selection.
         @connect
         def on_select_more(sender, cluster_ids):
-            cluster_ids = self._without_proposed_units(cluster_ids)
+            cluster_ids = self._without_proposed_units(self._existing_clusters(cluster_ids))
             if cluster_ids:
                 self.supervisor.select(self.supervisor.selected + cluster_ids)
 
         @connect
         def on_request_select(sender, cluster_ids):
-            real = self._without_proposed_units(cluster_ids)
+            real = self._without_proposed_units(self._existing_clusters(cluster_ids))
             if real or not cluster_ids:
                 self.supervisor.select(real)
 

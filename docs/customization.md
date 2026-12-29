@@ -228,7 +228,7 @@ Main `UpdateInfo` attributes include:
 The following events are raised with **Control+click** in specific views:
 
 * `emit('cluster_click', view, cluster_id, button=None)` when a cluster is selected in the raster or template view.
-* `emit('spike_click', trace_view, channel_id=None, spike_id=None, cluster_id=None)`: when a spike is selected in the trace view.
+* `emit('select_spike', trace_view, channel_id=None, spike_id=None, cluster_id=None)`: when a spike is selected in the trace view, with a click or **Control+click**. Drawing a box in the trace view raises `request_select(trace_view, cluster_ids)` instead, or `select_more(trace_view, cluster_ids)` to add clusters to the selection.
 * `emit('channel_click', waveform_view, channel_id=None, key=None, button=None)`: when a channel is selected in the waveform view.
 
 ### GUI

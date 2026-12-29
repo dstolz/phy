@@ -14109,6 +14109,15 @@ Attach the view to the GUI.
 
 ---
 
+#### TraceImageView.clear_clicked_spike
+
+
+**`TraceImageView.clear_clicked_spike(self)`**
+
+Stop highlighting the clicked spike in every view.
+
+---
+
 #### TraceImageView.clear_split_selection
 
 
@@ -14300,12 +14309,48 @@ selected clusters (template view, raster view).
 
 ---
 
+#### TraceImageView.on_key_press
+
+
+**`TraceImageView.on_key_press(self, e)`**
+
+Cancel the selection box with Escape.
+
+---
+
 #### TraceImageView.on_mouse_click
 
 
 **`TraceImageView.on_mouse_click(self, e)`**
 
-Select a cluster by clicking on a spike.
+Select the cluster of a spike by clicking on it, or a channel with `Shift+click`.
+
+---
+
+#### TraceImageView.on_mouse_move
+
+
+**`TraceImageView.on_mouse_move(self, e)`**
+
+Draw the selection box, or highlight the spike under the mouse cursor.
+
+---
+
+#### TraceImageView.on_mouse_press
+
+
+**`TraceImageView.on_mouse_press(self, e)`**
+
+Start drawing a selection box with `Ctrl+left drag`. Any other button cancels it.
+
+---
+
+#### TraceImageView.on_mouse_release
+
+
+**`TraceImageView.on_mouse_release(self, e)`**
+
+Select the clusters with spikes in the selection box.
 
 ---
 
@@ -14383,6 +14428,17 @@ Reset the scaling to the default value.
 
 Save a PNG screenshot of the view into a given directory. By default, the screenshots
 are saved in `~/.phy/screenshots/`.
+
+---
+
+#### TraceImageView.send_clicked_spike
+
+
+**`TraceImageView.send_clicked_spike(self)`**
+
+Highlight the clicked spike, if any, in the other views, once they have handled the
+current event: they stop highlighting spikes when they plot a new selection, or when a
+spike is no longer hovered.
 
 ---
 
@@ -14530,6 +14586,15 @@ interval.
 
 ---
 
+#### TraceImageView.toggle_highlight_waveform_on_hover
+
+
+**`TraceImageView.toggle_highlight_waveform_on_hover(self, checked)`**
+
+Highlight the spike under the mouse cursor, and its waveform in the Waveform View.
+
+---
+
 #### TraceImageView.toggle_highlighted_spikes
 
 
@@ -14620,6 +14685,15 @@ Increase the interval size.
 
 Order of the channels: `shank_depth` (by probe and shank, then by depth, the default),
 `depth`, or `original` (by channel index).
+
+---
+
+#### TraceImageView.clicked_spike_id
+
+
+**`TraceImageView.clicked_spike_id`**
+
+The clicked spike, which stays highlighted in every view, or None.
 
 ---
 
@@ -14768,6 +14842,16 @@ at the current zoom, to center the channels of the clusters hovered in another v
 Waveform, Feature or Cluster Scatter View, while the mouse is over that view (see
 `set_hovered_channels()`). It is off by default.
 
+The spike under the mouse cursor in this view is highlighted, and the other views highlight
+it too (see `HoverSpikeMixin`). Clicking a spike emits `select_spike`: the GUI selects its
+cluster, and the spike stays highlighted in every view until another selection or a click
+beside the spikes. `Ctrl+Shift+click` emits `select_more` instead, to add the cluster to the
+selection. `Ctrl+drag` draws a temporary box and emits `request_select` with the clusters
+that have a spike in it, or `select_more` with `Ctrl+Shift+drag`. A spike is in the box when
+its time is, and its waveform on the best channel of its cluster passes through the box.
+With `all_spikes`, this works for every spike of the interval, including those that the view
+does not color.
+
 **Constructor**
 
 
@@ -14803,6 +14887,15 @@ Waveform, Feature or Cluster Scatter View, while the mouse is over that view (se
 
 * `channel_probes : array-like (optional)`
     The probe index of every channel.
+
+* `all_spikes : function (optional)`
+    Maps two times `t0, t1` to a `Bunch(spike_ids, spike_times, spike_clusters)` with the
+    spikes of every cluster between them, which can be hovered and selected. By default,
+    only the displayed spikes can.
+
+* `cluster_channels : function (optional)`
+    Maps a cluster id to `(channel_ids, amplitudes)`, its best channels and their relative
+    amplitudes. Required with `all_spikes`.
 
 `channel_sort` orders the channels: `shank_depth` (the default) groups them by probe and
 shank and orders each shank by depth, `depth` orders every channel by depth, and `original`
@@ -14847,6 +14940,15 @@ def on_view_attached(gui, view):
 **`TraceView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### TraceView.clear_clicked_spike
+
+
+**`TraceView.clear_clicked_spike(self)`**
+
+Stop highlighting the clicked spike in every view.
 
 ---
 
@@ -15041,12 +15143,48 @@ selected clusters (template view, raster view).
 
 ---
 
+#### TraceView.on_key_press
+
+
+**`TraceView.on_key_press(self, e)`**
+
+Cancel the selection box with Escape.
+
+---
+
 #### TraceView.on_mouse_click
 
 
 **`TraceView.on_mouse_click(self, e)`**
 
-Select a cluster by clicking on a spike.
+Select the cluster of a spike by clicking on it, or a channel with `Shift+click`.
+
+---
+
+#### TraceView.on_mouse_move
+
+
+**`TraceView.on_mouse_move(self, e)`**
+
+Draw the selection box, or highlight the spike under the mouse cursor.
+
+---
+
+#### TraceView.on_mouse_press
+
+
+**`TraceView.on_mouse_press(self, e)`**
+
+Start drawing a selection box with `Ctrl+left drag`. Any other button cancels it.
+
+---
+
+#### TraceView.on_mouse_release
+
+
+**`TraceView.on_mouse_release(self, e)`**
+
+Select the clusters with spikes in the selection box.
 
 ---
 
@@ -15124,6 +15262,17 @@ Reset the scaling to the default value.
 
 Save a PNG screenshot of the view into a given directory. By default, the screenshots
 are saved in `~/.phy/screenshots/`.
+
+---
+
+#### TraceView.send_clicked_spike
+
+
+**`TraceView.send_clicked_spike(self)`**
+
+Highlight the clicked spike, if any, in the other views, once they have handled the
+current event: they stop highlighting spikes when they plot a new selection, or when a
+spike is no longer hovered.
 
 ---
 
@@ -15271,6 +15420,15 @@ interval.
 
 ---
 
+#### TraceView.toggle_highlight_waveform_on_hover
+
+
+**`TraceView.toggle_highlight_waveform_on_hover(self, checked)`**
+
+Highlight the spike under the mouse cursor, and its waveform in the Waveform View.
+
+---
+
 #### TraceView.toggle_highlighted_spikes
 
 
@@ -15361,6 +15519,15 @@ Increase the interval size.
 
 Order of the channels: `shank_depth` (by probe and shank, then by depth, the default),
 `depth`, or `original` (by channel index).
+
+---
+
+#### TraceView.clicked_spike_id
+
+
+**`TraceView.clicked_spike_id`**
+
+The clicked spike, which stays highlighted in every view, or None.
 
 ---
 
