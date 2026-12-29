@@ -2996,17 +2996,39 @@ class Supervisor:
             self._set_merge_mode_ui(True)
         return out
 
-    def _split_spike_ids(self, spike_ids=None):
-        """Return the spikes to split: those given, or those that the views request."""
-        if spike_ids is None:
-            # Concatenate all spike_ids returned by views who respond to request_split.
-            # A view may return None, and no view may respond at all.
-            responses = emit('request_split', self) or ()
-            spike_ids = [ids for ids in responses if ids is not None]
-            spike_ids = np.concatenate(spike_ids or [[]]).astype(np.int64)
-            assert spike_ids.dtype == np.int64
-            assert spike_ids.ndim == 1
-        return spike_ids
+    def _requested_split(self, spike_ids=None, spike_clusters_rel=0):
+        """Return the spikes to split and their relative clusters: those given, or those that the
+        views request.
+
+        A view responds to `request_split` with an array of spike ids, which make one new cluster,
+        or with a Bunch `spike_ids, spike_clusters_rel` to divide them into several new clusters,
+        like the seeds of the Feature View. The relative clusters are 0 unless a view does this.
+
+        """
+        if spike_ids is not None:
+            return spike_ids, spike_clusters_rel
+        # Concatenate all spike_ids returned by views who respond to request_split.
+        # A view may return None, and no view may respond at all.
+        responses = emit('request_split', self) or ()
+        spike_ids, groups, n_groups = [], [], 0
+        for response in responses:
+            if response is None:
+                continue
+            if isinstance(response, dict):
+                rel = np.asarray(response['spike_clusters_rel'], dtype=np.int64)
+                response = response['spike_ids']
+                assert len(rel) == len(response)
+                if len(rel):
+                    # Group 0 is for the spikes of the views without groups.
+                    groups.append(rel - rel.min() + n_groups + 1)
+                    n_groups = int(groups[-1].max())
+            else:
+                groups.append(np.zeros(len(response), dtype=np.int64))
+            spike_ids.append(response)
+        spike_ids = np.concatenate(spike_ids or [[]]).astype(np.int64)
+        assert spike_ids.dtype == np.int64
+        assert spike_ids.ndim == 1
+        return spike_ids, np.concatenate(groups) if n_groups else 0
 
     def split(self, spike_ids=None, spike_clusters_rel=0):
         """Make a new cluster out of the specified spikes."""
@@ -3014,7 +3036,7 @@ class Supervisor:
         if self.selection.state.is_merge_mode:
             logger.warning('Split is unavailable in Merge mode.')
             return
-        spike_ids = self._split_spike_ids(spike_ids)
+        spike_ids, spike_clusters_rel = self._requested_split(spike_ids, spike_clusters_rel)
         if len(spike_ids) == 0:
             logger.warning("""No spikes selected, cannot split.""")
             return
@@ -3042,7 +3064,17 @@ class Supervisor:
 
     def _split_and_label(self, group, spike_ids=None):
         """Split spikes into a new cluster and set its group, as one undo step."""
-        spike_ids = self._split_spike_ids(spike_ids)
+        spike_ids, spike_clusters_rel = self._requested_split(spike_ids)
+        if np.ndim(spike_clusters_rel):
+            # Which of the new clusters should get the group is not known.
+            message = (
+                f'The seeds make several clusters: split them without the `{group}` group, then '
+                'set the group of each one.'
+            )
+            logger.warning(message)
+            if self.gui is not None:
+                self.gui.status_message = message
+            return
         out = self.split(spike_ids)
         if out is None or not len(out.added):
             return out

@@ -16,6 +16,7 @@ from phy.plot.visuals import LineVisual, ScatterVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
 from ._hover import HoverSpikeMixin, HoverViewMixin
+from ._seeds import SeededSplitMixin
 from .base import ManualClusteringView, MarkerSizeMixin, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -69,6 +70,7 @@ class FeatureView(
     HoverSpikeMixin,
     MarkerSizeMixin,
     ScalingMixin,
+    SeededSplitMixin,
     SplitSelectionMixin,
     ManualClusteringView,
 ):
@@ -86,6 +88,10 @@ class FeatureView(
     are drawn in `split_preview_color` in every subplot, and in the other views of the GUI that
     show them (see `SplitSelectionMixin`). The other views find these spikes among the spikes
     they show with `spikes_in_lasso()`, which needs `spike_features` and `spike_attributes`.
+
+    Seeds placed with `Shift+click` divide the spikes of the selected clusters into groups with the
+    k-means algorithm, on all the principal components of the channels that the clusters share, and
+    the split action makes one cluster per group (see `SeededSplitMixin`).
 
     Constructor
     -----------
@@ -137,6 +143,8 @@ class FeatureView(
         'decrease': 'ctrl+-',
         'add_lasso_point': 'ctrl+click',
         'stop_lasso': 'ctrl+right click',
+        'add_seed': 'shift+click',
+        'remove_seed': 'shift+right click',
         'toggle_automatic_channel_selection': 'c',
     }
 
@@ -187,6 +195,9 @@ class FeatureView(
         self.split_preview_visual = ScatterVisual()
         self.split_preview_visual.hide()
         self.canvas.add_visual(self.split_preview_visual)
+
+        # The seeds of a split into several groups, see `SeededSplitMixin`.
+        self._create_seed_visual()
 
         # The spike under the mouse cursor, here or in another view, drawn over everything
         # in every subplot. See `set_hovered_spike()`.
@@ -354,9 +365,8 @@ class FeatureView(
     def _upload_points(self):
         """Send the plotted points to the GPU, the highlighted clusters drawn last."""
         self.visual.reset_batch()
-        for cluster_id, batch in sorted(
-            self._point_batches, key=lambda item: self._highlight_order(item[0])
-        ):
+        batches = self._point_batches if self._seed_groups is None else self._seed_group_batches()
+        for cluster_id, batch in sorted(batches, key=lambda item: self._highlight_order(item[0])):
             color = self._highlight_color(cluster_id, batch['color'])
             self.visual.add_batch_data(**{**batch, 'color': color})
         self.canvas.update_visual(self.visual)
@@ -489,6 +499,10 @@ class FeatureView(
         for clu_idx, bunch in enumerate(bunchs):
             self._plot_points(bunch, clu_idx=clu_idx)
 
+        # The groups around the seeds, with the features on the displayed channels.
+        self._displayed_features = bunchs
+        self._update_seed_groups(new_data=True)
+
         # Upload the data on the GPU.
         self._upload_points()
         self.canvas.update_visual(self.text_visual)
@@ -496,6 +510,9 @@ class FeatureView(
         # The positions of spikes in the subplot of the lasso may have changed.
         self._lasso_cache.clear()
         self._replot_split_preview()
+        self._draw_seeds()
+        if self._seeds:
+            self.update_status()
         self._update_hovered_spike_visual()
         self.canvas.update()
 
@@ -511,6 +528,8 @@ class FeatureView(
             tooltip='Choose the channels automatically for every selection',
         )
         self.actions.add(self.clear_channels, icon='f12d', tooltip='Go back to the best channels')
+        self.actions.separator()
+        self._add_seed_actions()
         self.actions.separator()
         self._add_lasso_gestures()
 
@@ -561,7 +580,8 @@ class FeatureView(
         self.update_status()
 
     def on_mouse_click(self, e):
-        """Select a feature dimension by clicking on a box in the feature view."""
+        """Select a feature dimension by clicking on a box in the feature view, or place a seed."""
+        super().on_mouse_click(e)
         b = e.button
         if 'Alt' in e.modifiers:
             # Get mouse position in NDC.
@@ -825,6 +845,53 @@ class FeatureView(
             visual.hide()
         self.canvas.update()
 
+    # Seeds
+    # -------------------------------------------------------------------------
+
+    def _seed_subplot_points(self, box=None):
+        return [
+            Bunch(
+                box=p.box,
+                pos=self._subplot_pos(p.x, p.y, p.data_bounds),
+                data_bounds=p.data_bounds,
+                spike_ids=p.spike_ids,
+                cluster_id=p.cluster_id,
+            )
+            for p in self._hover_points
+            if p.cluster_id is not None and box in (None, p.box)
+        ]
+
+    def _seed_group_batches(self):
+        """Return the batches of points with the selected clusters divided into the groups around
+        the seeds, the smallest group drawn last."""
+        batches = [item for item in self._point_batches if item[0] is None]
+        labels = {c: self._seed_labels(ids) for c, ids in self._displayed_spikes_by_cluster()}
+        # The spikes without features on the channels of the groups are gray.
+        groups = [(-1, _get_point_color())]
+        for k in np.argsort(-self._seed_groups.counts, kind='stable'):
+            groups.append((k, _get_point_color(self._seeds[k].color_index)))
+        for k, color in groups:
+            for p in self._hover_points:
+                if p.cluster_id is None:
+                    continue
+                shown = (labels[p.cluster_id] == k) & np.isfinite(p.x) & np.isfinite(p.y)
+                if not shown.any():
+                    continue
+                batch = {
+                    'x': p.x[shown],
+                    'y': p.y[shown],
+                    'color': color,
+                    'size': self._marker_size,
+                    'data_bounds': p.data_bounds,
+                    'box_index': p.box,
+                }
+                batches.append((p.cluster_id, batch))
+        return batches
+
+    def _draw_seed_groups(self):
+        if self._point_batches:
+            self._upload_points()
+
     def _spike_axis_data(self, spike_ids, dim):
         """Return the values of any spikes on a dimension of the grid, or None if unknown."""
         if dim in self.attributes:
@@ -873,7 +940,10 @@ class FeatureView(
         return self._in_lasso(pos)
 
     def on_request_split(self, sender=None):
-        """Return the spikes enclosed by the lasso."""
+        """Return the spikes enclosed by the lasso, or the spikes of the selected clusters divided
+        into the groups around the seeds, in a Bunch with `spike_ids` and `spike_clusters_rel`."""
+        if self._seeds:
+            return self._split_with_seeds()
         if self.canvas.lasso.count < 3 or not len(self.cluster_ids):  # pragma: no cover
             return np.array([], dtype=np.int64)
         assert len(self.channel_ids)

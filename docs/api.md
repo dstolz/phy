@@ -1260,9 +1260,12 @@ Set when the button bar is shown.
 #### DockWidget.set_status
 
 
-**`DockWidget.set_status(self, text)`**
+**`DockWidget.set_status(self, text, rich_text=None)`**
 
 Set the status text of the widget.
+
+`rich_text` is the same text with HTML tags, for example to show colors. It is shown instead
+of the text, and cut on the right if it is too long.
 
 ---
 
@@ -9003,6 +9006,10 @@ are drawn in `split_preview_color` in every subplot, and in the other views of t
 show them (see `SplitSelectionMixin`). The other views find these spikes among the spikes
 they show with `spikes_in_lasso()`, which needs `spike_features` and `spike_attributes`.
 
+Seeds placed with `Shift+click` divide the spikes of the selected clusters into groups with the
+k-means algorithm, on all the principal components of the channels that the clusters share, and
+the split action makes one cluster per group (see `SeededSplitMixin`).
+
 **Constructor**
 
 
@@ -9043,6 +9050,15 @@ Make this view's transient split selection the active built-in one.
 
 ---
 
+#### FeatureView.add_seed
+
+
+**`FeatureView.add_seed(self, box, pos)`**
+
+Place a seed in a subplot, at a position between -1 and 1 along both axes.
+
+---
+
 #### FeatureView.attach
 
 
@@ -9061,15 +9077,21 @@ Reset the current channels.
 
 ---
 
+#### FeatureView.clear_seeds
+
+
+**`FeatureView.clear_seeds(self)`**
+
+Remove all the seeds.
+
+---
+
 #### FeatureView.clear_split_selection
 
 
 **`FeatureView.clear_split_selection(self)`**
 
-Clear this view's transient split selection.
-
-Views with another kind of split preview can override this hook, call
-``super()``, and clear their own preview state as well.
+Clear the lasso and the seeds of this view.
 
 ---
 
@@ -9158,7 +9180,7 @@ selected clusters (template view, raster view).
 
 **`FeatureView.on_mouse_click(self, e)`**
 
-Select a feature dimension by clicking on a box in the feature view.
+Select a feature dimension by clicking on a box in the feature view, or place a seed.
 
 ---
 
@@ -9186,7 +9208,8 @@ Change the scaling with the wheel.
 
 **`FeatureView.on_request_split(self, sender=None)`**
 
-Return the spikes enclosed by the lasso.
+Return the spikes enclosed by the lasso, or the spikes of the selected clusters divided
+into the groups around the seeds, in a Bunch with `spike_ids` and `spike_clusters_rel`.
 
 ---
 
@@ -9237,6 +9260,15 @@ cluster. The selection does not change.
 
 A view with a split selection in progress, or with `previews_clusters` set to False, dims
 the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
+#### FeatureView.remove_seed
+
+
+**`FeatureView.remove_seed(self, box, pos)`**
+
+Remove the seed nearest to a position in a subplot.
 
 ---
 
@@ -9374,12 +9406,33 @@ Highlight the spike under the mouse cursor, and its waveform in the Waveform Vie
 
 ---
 
+#### FeatureView.toggle_place_seeds
+
+
+**`FeatureView.toggle_place_seeds(self, checked)`**
+
+Place a k-means seed with every click on the plots, and remove the nearest one with a
+right click. The split action then makes one cluster per seed. Shift+click does the same at
+any time.
+
+---
+
+#### FeatureView.toggle_refine_seeds
+
+
+**`FeatureView.toggle_refine_seeds(self, checked)`**
+
+Adjust the groups with the k-means algorithm, which starts from the seeds, or put every
+spike in the group of the nearest seed.
+
+---
+
 #### FeatureView.update_status
 
 
 **`FeatureView.update_status(self)`**
 
-
+Show the status of the view, with the colors of the groups around the seeds.
 
 ---
 
@@ -9389,6 +9442,15 @@ Highlight the spike under the mouse cursor, and its waveform in the Waveform Vie
 **`FeatureView.marker_size`**
 
 Size of the spike markers, in pixels.
+
+---
+
+#### FeatureView.n_seeds
+
+
+**`FeatureView.n_seeds`**
+
+Number of seeds placed in the view.
 
 ---
 
