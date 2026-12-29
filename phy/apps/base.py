@@ -2332,6 +2332,7 @@ class TraceMixin:
             channel_positions=self.model.channel_positions,
             all_spikes=self._trace_all_spikes,
             cluster_channels=self.get_channel_amplitudes,
+            displayed_cluster=self._displayed_cluster_of_spike,
             **self._trace_channel_groups(),
         )
 
