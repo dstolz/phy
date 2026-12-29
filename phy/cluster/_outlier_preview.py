@@ -15,7 +15,7 @@ from phylib.utils import connect, emit, unconnect
 
 from phy.gui.qt import QKeySequence, QLabel, QTimer
 
-from ._noise_rules import DISTANCE_METHODS, ClusterScores, OutlierPreviewPanel
+from ._noise_rules import DISTANCE_METHODS, ClusterScores, OutlierPreviewPanel, RepeatedScores
 
 logger = logging.getLogger(__name__)
 
@@ -39,8 +39,8 @@ def _method_action_name(method):
     return f'Outlier distance: {DISTANCE_METHODS[method]}'
 
 
-def _count(n, noun):
-    return f'{n:,} {noun}' if n == 1 else f'{n:,} {noun}s'
+def _count(n, noun, plural=None):
+    return f'{n:,} {noun}' if n == 1 else f'{n:,} {plural or noun + "s"}'
 
 
 class _WheelGesture:
@@ -72,6 +72,9 @@ class OutlierPreview:
     The menu of every Waveform View has the two ways of measuring the distance of a spike to
     its cluster, `DISTANCE_METHODS`: on the waveforms, or on the features saved by the sorter.
 
+    With `repeat`, the rule is applied again to the spikes that it leaves, until it takes none
+    (see `RepeatedScores`), and the preview shows the spikes of all the passes.
+
     Nothing changes in the curation until the user moves the spikes to noise with the
     `move_outliers_to_noise` action, or splits them off with the split action (`K`).
     Starting a lasso or split boxes in a view leaves the preview.
@@ -82,16 +85,25 @@ class OutlierPreview:
     publish_interval = 0.25
     # Seconds after which finishing the scores for an action shows a progress dialog.
     progress_delay = 1.0
+    # Seconds without a change of the rule before it is repeated: the passes after the first one
+    # compute the values of the spikes again, and must not slow down the sliders.
+    repeat_delay = 0.3
+    # At most this many passes have their number of outliers in the panel.
+    max_passes_shown = 8
     # Modifiers of the mouse wheel that changes the target threshold in a Waveform View.
     wheel_modifiers = ('Shift',)
 
     def __init__(self, supervisor):
         self.supervisor = supervisor
         self.is_active = False
+        # Whether the rule is applied again to the spikes left until it takes none.
+        self.repeat = False
         self.panel = None
         self._indicator = None
-        # The `ClusterScores` of every selected cluster.
+        # The `ClusterScores` of every selected cluster, and the `RepeatedScores` that start
+        # from them with `repeat`.
         self._jobs = {}
+        self._repeated = {}
         # The spikes that the rule takes, by cluster and all together, sorted.
         self._candidates = {}
         self._ids = _NO_SPIKES
@@ -116,8 +128,14 @@ class OutlierPreview:
         return self._ids
 
     @property
+    def n_passes(self):
+        """The number of passes that found the spikes shown, 0 without `repeat`."""
+        rule = self.supervisor.trim_rule
+        return max((len(job.taken_by_pass(rule)) for job in self._repeated.values()), default=0)
+
+    @property
     def is_scored(self):
-        """Whether every spike of the selected clusters has its scores."""
+        """Whether every spike of the selected clusters has its scores, in all the passes."""
         return not self._pending()
 
     def attach(self, gui):
@@ -242,6 +260,7 @@ class OutlierPreview:
         self._timer.stop()
         self._disconnect()
         self._jobs = {}
+        self._repeated = {}
         self._candidates = {}
         self._ids = _NO_SPIKES
         if self.gui is not None:
@@ -255,6 +274,17 @@ class OutlierPreview:
         of its slider."""
         if self.is_active and self.panel is not None:
             self.panel.adjust(steps)
+
+    def set_repeat(self, repeat):
+        """Choose whether the rule is applied again to the spikes that it leaves, until it takes
+        none."""
+        repeat = bool(repeat)
+        if self.panel is not None:
+            self.panel.set_repeat(repeat)
+        if repeat != self.repeat:
+            self.repeat = repeat
+            logger.info('Outlier preview: repeat until no outlier is left: %s.', repeat)
+            self._restart()
 
     def update(self):
         """Find the spikes that the rule takes, after the rule changed."""
@@ -343,9 +373,15 @@ class OutlierPreview:
             logger.warning('Could not score the spikes of cluster %d: %s', job.cluster_id, e)
             job.fail('the spikes could not be loaded')
 
+    def _scores(self):
+        """The scores that tell which spikes the rule takes, for every selected cluster."""
+        return self._repeated if self.repeat else self._jobs
+
     def _pending(self):
         rule = self.supervisor.trim_rule
-        return [job for job in self._jobs.values() if job.pending(rule)]
+        pending = [job for job in self._scores().values() if job.pending(rule)]
+        # The first pass of every cluster comes first, as without `repeat`.
+        return sorted(pending, key=lambda job: not self._jobs[job.cluster_id].pending(rule))
 
     def _restart(self):
         """Score the spikes of the selected clusters, keeping the scores already there."""
@@ -367,9 +403,19 @@ class OutlierPreview:
                 job = self._new_job(cluster_id, spike_ids)
             jobs[cluster_id] = job
         self._jobs = jobs
+        repeated = {}
+        if self.repeat:
+            for cluster_id, job in jobs.items():
+                old = self._repeated.get(cluster_id)
+                if old is None or old.first is not job:
+                    old = RepeatedScores(job, partial(self._new_job, cluster_id))
+                repeated[cluster_id] = old
+        self._repeated = repeated
         self._update()
         if self._pending():
-            self._timer.start(0)
+            rule = supervisor.trim_rule
+            is_first_pass = any(job.pending(rule) for job in jobs.values())
+            self._timer.start(0 if is_first_pass else int(1000 * self.repeat_delay))
         else:
             self._timer.stop()
 
@@ -401,8 +447,9 @@ class OutlierPreview:
             for job in pending:
                 while job.pending(rule):
                     self._advance(job)
-                    done, total = map(sum, zip(*(j.progress(rule) for j in self._jobs.values())))
-                    text = f'Scoring the spikes of cluster {job.cluster_id}'
+                    scores = self._scores().values()
+                    done, total = map(sum, zip(*(j.progress(rule) for j in scores)))
+                    text = f'Scoring the spikes of cluster {job.cluster_id}{self._pass_text()}'
                     if not progress.update(text, done, total):
                         self._timer.start(0)
                         return False
@@ -433,7 +480,7 @@ class OutlierPreview:
         """Find the spikes that the rule takes among those scored, and show them."""
         rule = self.supervisor.trim_rule
         candidates = {}
-        for cluster_id, job in self._jobs.items():
+        for cluster_id, job in self._scores().items():
             taken = job.taken(rule)
             if len(taken):
                 candidates[cluster_id] = np.sort(taken)
@@ -449,9 +496,36 @@ class OutlierPreview:
             if self.gui is not None:
                 emit('split_preview_changed', self, contains=self.contains)
 
+    def _pass_text(self):
+        """Tell the pass that is computed, when the rule is repeated."""
+        rule = self.supervisor.trim_rule
+        n = self.n_passes
+        is_first_pass = any(job.pending(rule) for job in self._jobs.values())
+        return f', pass {n + 1}' if n and not is_first_pass else ''
+
+    def _passes_summary(self):
+        """Describe the passes, once they are done and if the rule took spikes."""
+        rule = self.supervisor.trim_rule
+        passes = [job.taken_by_pass(rule) for job in self._repeated.values()]
+        n = self.n_passes
+        if not n:
+            return []
+        # The spikes found by the pass of the same rank in every cluster.
+        counts = [sum(len(p[i]) for p in passes if len(p) > i) for i in range(n)]
+        text = f'Found in {_count(n, "pass", "passes")}'
+        if n > 1:
+            shown = [f'{count:,}' for count in counts[: self.max_passes_shown]]
+            if len(shown) < n:
+                shown.append('…')
+            text += f' ({" + ".join(shown)})'
+        parts = [f'{text}.']
+        if not any(job.reasons(rule) for job in self._repeated.values() if not job.too_few):
+            parts.append('None is left after that.')
+        return parts
+
     def summary(self):
         """Describe what the rule takes in the selected clusters."""
-        jobs = list(self._jobs.values())
+        jobs = list(self._scores().values())
         rule = self.supervisor.trim_rule
         if not jobs:
             return 'Select a cluster to preview its outlier spikes.'
@@ -467,10 +541,10 @@ class OutlierPreview:
                 where = f'cluster {scored[0].cluster_id}'
             else:
                 where = f'{len(scored)} clusters'
-            if done < total:
+            if done < total or any(job.pending(rule) for job in scored):
                 parts.append(
-                    f'Scoring the {n_spikes:,} spikes of {where} ({100.0 * done / total:.0f}%): '
-                    f'{_count(n, "outlier")} so far.'
+                    f'Scoring the {n_spikes:,} spikes of {where}{self._pass_text()} '
+                    f'({100.0 * done / total:.0f}%): {_count(n, "outlier")} so far.'
                 )
             else:
                 percent = f' ({100.0 * n / n_spikes:.1f}%)' if n_spikes else ''
@@ -483,6 +557,8 @@ class OutlierPreview:
                         for job in scored
                     )
                     parts.append(f'By cluster: {counts}.')
+                if self.repeat:
+                    parts.extend(self._passes_summary())
         for job in jobs:
             for reason in job.reasons(rule):
                 parts.append(f'Cluster {job.cluster_id}: {reason}.')
@@ -549,7 +625,9 @@ class OutlierPreview:
             apply_key=self._shortcut('move_outliers_to_noise'),
             wheel_gesture='+'.join((*self.wheel_modifiers, 'mouse wheel')),
         )
+        panel.set_repeat(self.repeat)
         panel.rule_changed.connect(supervisor._set_trim_rule)
+        panel.repeat_changed.connect(self.set_repeat)
         panel.apply_requested.connect(supervisor._request_move_outliers)
         panel.closed.connect(self._on_panel_closed)
         # At the top right corner of the GUI, away from the tables on the left.

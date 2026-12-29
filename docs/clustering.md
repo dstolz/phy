@@ -367,6 +367,8 @@ selected clusters before anything changes. While the preview is on:
   wheel over it**, and the orange spikes follow at once. Uncheck a criterion to ignore it.
 * In the Waveform View, `Shift`+mouse wheel changes the threshold shown in bold in the window,
   the last one you changed there.
+* **Repeat until no outlier is left** looks for outliers again among the spikes that are left,
+  until there are none: see [below](#repeating-until-no-outlier-is-left).
 * **Move to noise** (`Ctrl+Shift+O`) moves the orange spikes to a new `noise` cluster, as one undo
   step. The rest of the cluster stays selected. The split action (`K`) splits them off instead,
   without a group.
@@ -378,6 +380,27 @@ The thresholds are those of the Noise rules dialog: changing them in one place c
 other, and they are remembered between sessions. The spikes of large clusters are tested in the
 background, and the window shows the progress. Clusters with fewer than 30 spikes are not tested.
 Starting a lasso or split boxes in a view leaves the preview, as does Merge mode.
+
+#### Repeating until no outlier is left
+
+Large outliers change the mean waveform and the spread of their cluster, and can hide smaller
+ones: after moving the outliers to noise, the preview often finds a few more. Check **Repeat until
+no outlier is left** in the **Outlier preview** window to do all these passes at once. Each pass
+computes the mean waveform and the spread again without the outliers already found, and tests the
+spikes that are left, until a pass finds none.
+
+* The orange spikes are those of all the passes. The window tells how many each pass found, for
+  example `Found in 4 passes (20 + 7 + 3 + 1). None is left after that.`
+* **Move to noise** moves them together to one `noise` cluster, as one undo step. If the passes are
+  not done yet, it finishes them first.
+* After you change a threshold, the spikes of the first pass follow at once, and the other passes
+  start when you stop.
+* With a threshold within the noise of the cluster, every pass finds more spikes. The passes stop
+  before more than half of the spikes of a cluster would be moved, or when fewer than 30 are left,
+  and the window tells it. Use a less strict threshold then.
+
+The box is off by default and is remembered between sessions. It has no effect on the scissors
+button of the Noise rules dialog, which applies the rule once.
 
 ### Removing double-counted spikes and synchronous artifacts
 

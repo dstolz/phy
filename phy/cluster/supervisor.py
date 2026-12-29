@@ -1559,6 +1559,7 @@ class Supervisor:
         gui.state['skip_masked_clusters'] = self.skip_masked_clusters
         gui.state['noise_rules'] = noise_rules_to_state(self.noise_rules)
         gui.state['trim_rule'] = trim_rule_to_state(self.trim_rule)
+        gui.state['repeat_outlier_preview'] = self.outlier_preview.repeat
         self.outlier_preview.exit()
         if self._noise_rules_dialog is not None:
             self._noise_rules_dialog.close()
@@ -2735,6 +2736,7 @@ class Supervisor:
 
         self.noise_rules = noise_rules_from_state(gui.state)
         self.trim_rule = trim_rule_from_state(gui.state)
+        self.outlier_preview.repeat = gui.state.get('repeat_outlier_preview', False) is True
 
         # Make sure the selected field in cluster and similarity views are saved in the local
         # supervisor state, as this information is dataset-dependent.
@@ -3379,8 +3381,10 @@ class Supervisor:
         """Move the spikes shown by the outlier preview, those of the selected clusters that
         the trim rule takes, to one new noise cluster.
 
-        The clusters get a new id, as with a split, keep their group and labels, and stay
-        selected. The change is one undo step. Nothing happens without the preview.
+        When the preview repeats the rule until no outlier is left, the spikes of all the
+        passes move together. The clusters get a new id, as with a split, keep their group and
+        labels, and stay selected. The change is one undo step. Nothing happens without the
+        preview.
 
         """
         self._settle_selection()
@@ -3399,11 +3403,12 @@ class Supervisor:
             spike_ids = preview.spike_ids.copy()
             n_clusters = len(np.unique(self.clustering.spike_clusters[spike_ids]))
             condition = self.trim_rule.condition
+            passes = f' in {preview.n_passes} passes' if preview.n_passes > 1 else ''
             output, noise_id = self._move_spikes_to_noise(spike_ids)
             message = (
                 f'Moved {_count(spike_ids, "spike")} {condition} from '
                 f'{n_clusters} cluster{"s" if n_clusters > 1 else ""} to the new noise '
-                f'cluster {noise_id}.'
+                f'cluster {noise_id}{passes}.'
             )
             logger.info(message)
             self._show_noise_rules_message(message)
