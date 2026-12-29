@@ -127,6 +127,8 @@ class MergePreview:
         if len(cluster_ids) < 2:
             self._set_status('Select at least two clusters to preview their merge.')
             return False
+        # The views are about to show the merged cluster.
+        supervisor.unit_preview.exit(restore_views=False)
         # The summary reads the clusters, which the preview hides. A function computes it later.
         summary = self._summarize(cluster_ids, supervisor.clustering.new_cluster_id())
         to = supervisor.clustering.preview_merge(cluster_ids)

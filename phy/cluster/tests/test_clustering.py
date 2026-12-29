@@ -12,7 +12,7 @@ from phylib.io.array import (
 )
 from phylib.io.mock import artificial_spike_clusters
 from phylib.utils import connect
-from pytest import raises
+from pytest import mark, raises
 
 from ..clustering import (
     Clustering,
@@ -535,3 +535,121 @@ def test_clustering_long():
     clustering.assign(my_spikes, clusters)
     clu = clustering.spike_clusters[my_spikes]
     ae(clu - clu[0], clusters)
+
+
+def test_spikes_in_increasing_order():
+    """The spikes of a cluster are sorted, whatever the order of the spikes to split."""
+    clustering = Clustering(np.tile([0, 1], 10))
+
+    def check():
+        for c in clustering.cluster_ids:
+            ae(clustering.spikes_per_cluster[c], np.flatnonzero(clustering.spike_clusters == c))
+
+    # All the spikes of two clusters, one cluster after the other.
+    spike_ids = np.r_[np.arange(0, 20, 2), np.arange(1, 20, 2)]
+    clustering.split(spike_ids, np.repeat([0, 1, 0, 1], 5))
+    assert list(clustering.cluster_ids) == [2, 3]
+    ae(clustering.spike_clusters, np.repeat([2, 3], 10))
+    check()
+    clustering.undo()
+    check()
+    clustering.redo()
+    check()
+    # A cache with another order is corrected.
+    clustering = Clustering(
+        np.repeat([2, 3], 10), spikes_per_cluster={2: np.arange(10)[::-1], 3: np.arange(10, 20)}
+    )
+    check()
+
+
+def _clusters(clustering):
+    """A copy of the clusters: the assignments, the cluster ids and the spikes of every cluster."""
+    spikes = {c: list(ids) for c, ids in clustering.spikes_per_cluster.items()}
+    return clustering.spike_clusters.copy(), list(clustering.cluster_ids), spikes
+
+
+@mark.parametrize('seed', range(5))
+def test_unit_preview_like_the_split(seed):
+    """The preview proposes the units of the split, and changes nothing else."""
+    rng = np.random.default_rng(seed)
+    clustering = Clustering(rng.integers(0, 6, 500), new_cluster_id=10)
+    # Not all the spikes of the clusters, in any order, and groups numbered with gaps.
+    cluster_ids = [1, 4]
+    spike_ids = rng.permutation(np.flatnonzero(np.isin(clustering.spike_clusters, cluster_ids)))
+    spike_ids = spike_ids[: len(spike_ids) - 10 * seed]
+    rel = rng.choice([1, 2, 4], len(spike_ids))
+    before = _clusters(clustering)
+
+    to = clustering.preview_units(spike_ids, rel)
+    units = clustering.unit_preview
+    assert units.cluster_ids == cluster_ids and units.to == to
+    ae(clustering.spike_clusters, before[0])
+    assert list(clustering.cluster_ids) == before[1] and clustering.new_cluster_id() == 10
+    # The clusters are still there, with the units.
+    preview = _clusters(clustering)[2]
+    assert {c: ids for c, ids in preview.items() if c not in to} == before[2]
+    displayed = clustering.displayed_spike_clusters(np.arange(500))
+    assert clustering.displayed_clusters([0, 1, 4, 5]) == [0, *to, 5]
+    for c, group in zip(to, units.groups):
+        ae(np.flatnonzero(displayed == c), preview[c])
+        inside = spike_ids[rel == group] if group >= 0 else ()
+        assert group < 0 or list(np.sort(inside)) == preview[c]
+
+    up = clustering.split(spike_ids, rel)
+    assert clustering.unit_preview is None
+    assert [int(c) for c in up.added] == to
+    ae(clustering.spike_clusters, displayed)
+    after = _clusters(clustering)[2]
+    assert {c: after[c] for c in to} == {c: preview[c] for c in to}
+
+
+def test_unit_preview_ends():
+    clustering = Clustering(np.repeat([0, 1, 2], 10))
+    clustering.merge([0, 1])
+    before = _clusters(clustering)
+
+    def preview():
+        return clustering.preview_units(np.arange(20, 30), np.repeat([0, 1], 5))
+
+    assert preview() == [4, 5]
+    assert clustering.end_unit_preview() and not clustering.end_unit_preview()
+    assert _clusters(clustering)[1:] == before[1:]
+    ae(clustering.displayed_spike_clusters([0, 20]), [3, 2])
+    assert clustering.displayed_clusters([2]) == [2]
+
+    # Every action works on the clusters, not on the units.
+    for action in (
+        clustering.undo,
+        clustering.redo,
+        lambda: clustering.merge([2, 3]),
+        clustering.undo,
+        lambda: clustering.assign([20], [0]),
+        clustering.reset,
+    ):
+        if 2 in clustering.cluster_ids:
+            preview()
+        action()
+        assert clustering.unit_preview is None
+        assert set(clustering.spikes_per_cluster) == set(clustering.cluster_ids)
+    # A merge preview replaces it, and the other way around.
+    clustering = Clustering(np.repeat([0, 1, 2], 10))
+    preview()
+    assert clustering.preview_merge([0, 1]) == 3
+    assert clustering.unit_preview is None and clustering.displayed_clusters([0, 1, 2]) == [3, 2]
+    assert preview() == [3, 4]
+    assert clustering.merge_preview is None and list(clustering.cluster_ids) == [0, 1, 2]
+    with raises(ValueError):
+        clustering.preview_units([], [])
+
+
+def test_cluster_key():
+    """A cache keeps nothing for the units, as the next preview reuses their ids."""
+    clustering = Clustering(np.repeat([0, 1], 10))
+    keys = []
+    for n in (3, 5):
+        to = clustering.preview_units(np.arange(10), np.arange(10) < n)
+        assert to == [2, 3] and clustering.cluster_key(1) == 1
+        keys.extend(clustering.cluster_key(c) for c in to)
+    assert len(set(keys)) == 4 and not {2, 3}.intersection(keys)
+    clustering.split(np.arange(10), np.arange(10) < 5)
+    assert clustering.cluster_key(2) == 2

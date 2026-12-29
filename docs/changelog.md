@@ -28,11 +28,13 @@ behavior they verify rather than listed separately.
 - **k-means seeds in the Feature View**: `Shift+click` on groups of spikes in any subplot, or press
   **Place k-means seeds** and click, to divide the selected clusters into one group per seed. The
   groups are computed with all the principal components on the channels that the clusters share, and
-  drawn in the color of their seed in every subplot and in the Waveform View, which loads more
-  waveforms of the small groups to show them as well as the others. `K` makes one cluster of each
-  group, as one undo step. **Refine seeds with k-means** can be turned off to put each spike in the
-  group of the nearest seed. A view can now answer the `request_split` event with several groups of
-  spikes. See [Splitting with k-means seeds](visualization.md#splitting-with-k-means-seeds).
+  drawn in the color of their seed in every subplot. The other views preview the split: the
+  waveforms, amplitudes, correlograms, ISIs, firing rates and other views show each proposed unit
+  as a cluster, in the color of its seed, with the id and spikes that it would have. `K` makes
+  these clusters, as one undo step. **Refine seeds with k-means** can be turned off to put each
+  spike in the group of the nearest seed, and **Preview the split in the other views** to compare
+  with the selected clusters. A view can now answer the `request_split` event with several groups
+  of spikes. See [Splitting with k-means seeds](visualization.md#splitting-with-k-means-seeds).
 - **Lab database** (optional extra `labdb`): `phy db-browse` lists the sorted recordings the lab's
   database knows, with their status and unit counts, opens the chosen one, and records each save
   in the database without making the save wait; `phy db-roots` says where the database's storage

@@ -646,16 +646,9 @@ To split clusters into two or more groups at once, place a seed on each group of
    subplot, and the status bar of the view gives the number of displayed spikes next to each color.
    A right click (`Shift+right click` without the button) removes the nearest seed, and
    **Clear k-means seeds** removes them all.
-3. Compare the waveforms of the groups in the Waveform View, which draws them in the same colors.
+3. Look at the proposed units in the other views, which show them in the same colors: see
+   [Preview of the split](#preview-of-the-split).
 4. Press `K` to make one cluster of each group. This is one undo step.
-
-The Waveform View shows as many waveforms of each group as it shows for a cluster
-(`controller.n_spikes_waveforms`), if the Feature View displays that many spikes of the group, so
-that a small group is seen as well as a large one. Its status bar gives their number next to each
-color. The waveforms of the groups are mixed, so that none hides the others: the groups have the
-same shape where their colors are mixed, and differ where one color stands out. Only the individual
-waveforms have the colors of the groups, not the mean waveforms and the templates. The waveforms in
-gray are those of spikes in no group.
 
 The groups are not those of one subplot. They are computed with all the principal components on the
 channels that the selected clusters share (8 at most), so two groups can overlap in a subplot and
@@ -681,6 +674,30 @@ follow at once, so you can compare the two. The choice is remembered across sess
   label each cluster.
 
 The seeds and a lasso replace each other, and the seeds are removed when you select other clusters.
+
+##### Preview of the split
+
+From the second seed, the other views show the units that `K` would make, as if they were clusters:
+the waveforms, amplitudes, correlograms, ISIs, firing rates, missed spikes, traces, probe,
+separability and similarity matrix. Each unit has the color of its seed, and the id and all the
+spikes that its cluster will have. The status bar of the window lists the units with their total
+numbers of spikes, for example `SPLIT PREVIEW: cluster 12 as 40: 2,310 41: 380 spikes`, and the
+status bar of each view that shows them starts with `split preview`.
+
+* **Nothing changes until you press `K`.** The Cluster View, the Similarity View, and the views of
+  all the clusters (Cluster scatter, Raster, Template and similar views) keep the real clusters. A
+  unit cannot be selected, labeled or merged before the split.
+* The views follow when you add or remove a seed, or change **Refine seeds with k-means**. This
+  takes a moment with many spikes.
+* The spikes without features on the shared channels are one more unit, in the next color.
+* **Preview the split in the other views**, in the button bar and the menu of the Feature View,
+  shows the selected clusters again without removing the seeds. Use it to compare before and after.
+* In the Waveform View, individual waveforms drawn on top of each other are mixed, so that no unit
+  hides the others. The units have the same shape where the colors are mixed. The mean waveforms
+  show small differences better. The templates are those of the sorter: units of the same cluster
+  often have the same one, and the view then suggests the mean waveforms.
+* A lasso, an amplitude threshold or a waveform box starts another way to split the selected
+  clusters, and removes the seeds.
 
 The parameter `controller.n_spikes_features=2500`, by default, specifies the maximum number of spikes per cluster to pick for visualization in the feature view. The parameter `controller.n_spikes_features_background=2500`, by default, specifies the maximum number of spikes to pick for the background features. These background spikes are uniformly spaced in time across the entire recording, and across all clusters indistinctively.
 

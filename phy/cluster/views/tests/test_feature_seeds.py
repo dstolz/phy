@@ -6,7 +6,7 @@
 
 import numpy as np
 import pytest
-from phylib.utils import Bunch, emit
+from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.gui.qt import Qt
 from phy.plot import NDC
@@ -405,3 +405,68 @@ def test_seeds_with_missing_features(qtbot, gui):
 def test_seed_gestures_in_shortcut_reference(qtbot, gui, view):
     rows = {row[0]: row for row in _reference_rows(gui, view.name)}
     assert 'Add seed' in rows and 'Remove seed' in rows
+
+
+def test_groups_for_the_other_views(qtbot, gui):
+    """The view sends the groups of the split, for any spikes."""
+    missing = np.zeros((N_SPIKES, N_CHANNELS), dtype=bool)
+    missing[1:20] = True
+    v = _view(missing=missing)
+
+    def spike_features(spike_ids, channel_ids):
+        x = FEATURES[spike_ids][:, channel_ids].copy()
+        x[missing[spike_ids][:, channel_ids]] = np.nan
+        return x
+
+    v.spike_features = spike_features
+    sent = []
+
+    def on_split_groups_changed(sender, groups=None):
+        assert sender is v
+        sent.append(groups)
+
+    connect(on_split_groups_changed)
+    try:
+        _show(qtbot, gui, v, (0, 1))
+        _place(qtbot, v, 0)
+        assert not sent
+        _place(qtbot, v, 1, 2)
+        assert len(sent) == 2
+        two, three = sent
+        assert three.cluster_ids == {0, 1} and three.color_indices == [0, 1, 2]
+        # The groups are those of the split, even if the view displays half of the spikes, and the
+        # earlier ones do not change.
+        split = v.on_request_split()
+        labels = three.get_labels(np.arange(N_SPIKES))
+        np.testing.assert_array_equal(np.flatnonzero(labels >= 0), np.sort(split.spike_ids))
+        np.testing.assert_array_equal(np.flatnonzero(labels < 0), np.arange(1, 20))
+        np.testing.assert_array_equal(labels[split.spike_ids], split.spike_clusters_rel)
+        assert set(two.get_labels(split.spike_ids)) == {0, 1}
+        # The same groups are recognized when the view is plotted again.
+        v.plot()
+        assert sent[-1].key == three.key != two.key
+        # They have the features of the displayed spikes only if the others are not available.
+        v.spike_features = None
+        assert three.get_labels(np.arange(N_SPIKES)) is None
+        assert (three.get_labels(np.arange(20, N_SPIKES, 2)) >= 0).all()
+
+        # The user stops the preview in the other views, then shows it again.
+        n = len(sent)
+        action = v.actions.get('Preview the split in the other views')
+        assert action.isChecked() and 'preview_split' in v.state_attrs
+        action.trigger()
+        assert not v.preview_split and sent[n:] == [None]
+        v.plot()
+        _place(qtbot, v, 3)
+        assert v.n_seeds == 4 and sent[n:] == [None]
+        action.trigger()
+        assert len(sent[-1].color_indices) == 4
+        v.clear_seeds()
+        assert sent[-1] is None
+        n = len(sent)
+        _place(qtbot, v, 0, 1)
+        assert sent[n] is not None
+    finally:
+        v.close()
+        assert sent[-1] is None
+        unconnect(on_split_groups_changed)

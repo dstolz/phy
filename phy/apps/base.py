@@ -552,7 +552,7 @@ class WaveformMixin:
     def _get_hover_spike_waveform(self, spike_id):
         """Return the waveform of a spike on the best channels of its cluster, for the
         Amplitude View popup."""
-        cluster_id = int(self.supervisor.clustering.spike_clusters[spike_id])
+        cluster_id = self._displayed_cluster_of_spike(spike_id)
         channel_ids = self.get_best_channels(cluster_id)
         data = self._get_spike_waveforms([spike_id], channel_ids)
         if data is None:
@@ -735,7 +735,7 @@ class WaveformMixin:
         # Only keep spikes from the spike waveforms selection.
         if self.model.spike_waveforms is not None:
             subset_spikes = self.model.spike_waveforms.spike_ids
-            subset_clusters = self.supervisor.clustering.spike_clusters[subset_spikes]
+            subset_clusters = self.supervisor.clustering.displayed_spike_clusters(subset_spikes)
             eligible_spikes = subset_spikes[subset_clusters == cluster_id]
             pool = _sample_spikes_evenly(eligible_spikes, n_pool)
         # Or keep spikes from a subset of the chunks for performance reasons (decompression will
@@ -783,7 +783,8 @@ class WaveformMixin:
     def _get_waveform_spike_count(self, cluster_id, cluster_ids=None):
         """Return this cluster's fair share of the Waveform View budget."""
         if cluster_ids is None:
-            cluster_ids = list(self.selection.cluster_ids)[: WaveformView.max_n_clusters]
+            cluster_ids = self._displayed_clusters(self.selection.cluster_ids)
+            cluster_ids = cluster_ids[: WaveformView.max_n_clusters]
         cluster_ids = list(cluster_ids)
         if cluster_id not in cluster_ids:
             cluster_ids = [cluster_id]
@@ -938,7 +939,7 @@ class WaveformMixin:
             cluster_id = None
             if spike_id is not None:
                 # The live clustering, not the one on disk, gives the spike's cluster.
-                cluster_id = int(self.supervisor.clustering.spike_clusters[spike_id])
+                cluster_id = self._displayed_cluster_of_spike(spike_id)
             view.set_hovered_spike(spike_id, cluster_id=cluster_id)
 
         @connect(sender=self.supervisor)
@@ -1344,10 +1345,11 @@ class FeatureMixin:
         See `SeparabilityView`."""
         channel_ids = np.asarray(channel_ids, dtype=np.int64)
         wanted = set(channel_ids.tolist())
-        spikes_per_cluster = self.supervisor.clustering.spikes_per_cluster
+        clustering = self.supervisor.clustering
+        spikes_per_cluster = clustering.spikes_per_cluster
         neighbors = [
             (other, spikes_per_cluster[other])
-            for other in self.supervisor.clustering.cluster_ids
+            for other in self._other_clusters(cluster_id, clustering.cluster_ids)
             if other != cluster_id
             and len(spikes_per_cluster.get(other, ()))
             and wanted.intersection(int(c) for c in self.get_best_channels(other))
@@ -2121,6 +2123,7 @@ class TemplateMixin:
 
         """
         pair = (min(cluster_id, other), max(cluster_id, other))
+        cluster_key = self.supervisor.clustering.cluster_key
         max_pairs = self.merge_evidence_max_pairs
 
         def compare():
@@ -2137,7 +2140,7 @@ class TemplateMixin:
             )
 
         # The settings are in the key, in case a plugin or the IPython view changes them.
-        key = (*pair, max_pairs, self.kilosort_ccg_threshold)
+        key = (*map(cluster_key, pair), max_pairs, self.kilosort_ccg_threshold)
         return _get_cached(
             self._merge_evidence_pairs, key, compare, self._merge_evidence_cache_size
         )
@@ -2151,7 +2154,8 @@ class TemplateMixin:
 
         # Gathering the times of a large cluster's spikes takes about 1 ms per 100,000 spikes.
         # Keeping the last two gathers the reference's once per ranking.
-        return _get_cached(self._merge_evidence_spike_times, cluster_id, compute, 2)
+        key = self.supervisor.clustering.cluster_key(cluster_id)
+        return _get_cached(self._merge_evidence_spike_times, key, compute, 2)
 
     def _get_merge_evidence_autocorrelogram(self, cluster_id, spike_times):
         """Return `estimated_autocorrelogram()` of a cluster's spike train, which the
@@ -2163,7 +2167,7 @@ class TemplateMixin:
 
         return _get_cached(
             self._merge_evidence_autocorrelograms,
-            (cluster_id, max_pairs),
+            (self.supervisor.clustering.cluster_key(cluster_id), max_pairs),
             compute,
             self._merge_evidence_autocorrelogram_cache_size,
         )
@@ -2280,6 +2284,7 @@ class TraceMixin:
                 get_best_channels=self.get_channel_amplitudes,
                 show_all_spikes=show_all_spikes,
                 selected=self._displayed_clusters(self.supervisor.selected),
+                get_spike_clusters=self.supervisor.clustering.displayed_spike_clusters,
             )
         )
         return out
@@ -2369,7 +2374,7 @@ class TraceMixin:
                 return
             # The live clustering, not the one on disk, gives the spike's cluster, and the
             # waveform is drawn on the channels of the spike waveforms of that cluster.
-            cluster_id = int(self.supervisor.clustering.spike_clusters[spike_id])
+            cluster_id = self._displayed_cluster_of_spike(spike_id)
             channel_ids, _ = self.get_channel_amplitudes(cluster_id)
             view.set_hovered_spike(
                 spike_id,
@@ -2385,8 +2390,8 @@ class TraceMixin:
         def on_select_spike(sender, channel_id=None, spike_id=None, cluster_id=None):
             # Update the global selection object.
             self.selection['spike_ids'] = [spike_id]
-            # Select the corresponding cluster.
-            self.supervisor.select([cluster_id])
+            # Select the corresponding cluster, not a unit that a split would make.
+            self.supervisor.select([int(self.supervisor.clustering.spike_clusters[spike_id])])
 
         @connect
         def on_time_range_selected(sender, interval):
@@ -2884,6 +2889,7 @@ class BaseController:
         # The numbers that the merge preview shows.
         supervisor.merge_preview.summary_function = MergeSummarizer(self)
         supervisor.merge_preview.enable_threading = self._enable_threading
+        supervisor.unit_preview.enable_threading = self._enable_threading
 
     def _load_unit_classifier(self):
         """Return the unit classifier session of this dataset, or None if the classifier is
@@ -3032,18 +3038,39 @@ class BaseController:
         return f
 
     def _displayed_clusters(self, cluster_ids):
-        """Replace the clusters that a merge preview hides by the merged cluster it shows.
+        """Replace some clusters by those that the views show during a preview: the merged cluster,
+        or the units that the seeds of the Feature View propose.
 
-        During the preview, `supervisor.selected` still lists the selected clusters, but they
-        have no spikes: views must use the merged cluster instead.
+        During the preview, `supervisor.selected` still lists the selected clusters. Those of a
+        merge preview have no spikes.
 
         """
-        preview = self.supervisor.clustering.merge_preview
-        if preview is None:
-            return list(cluster_ids)
-        return list(
-            dict.fromkeys(preview.to if c in preview.cluster_ids else c for c in cluster_ids)
-        )
+        return self.supervisor.clustering.displayed_clusters(cluster_ids)
+
+    def _displayed_cluster_of_spike(self, spike_id):
+        """Return the cluster of a spike in the views, which may be a unit of a preview."""
+        return int(self.supervisor.clustering.displayed_spike_clusters([spike_id])[0])
+
+    def _other_clusters(self, cluster_id, cluster_ids):
+        """Return some clusters to compare a cluster with. For a unit that the seeds of the
+        Feature View propose, they include the other units instead of the clusters that these come
+        from, which have the same spikes."""
+        units = self.supervisor.clustering.unit_preview
+        if units is None or cluster_id not in units.to:
+            return cluster_ids
+        return self._displayed_clusters(cluster_ids)
+
+    def _without_proposed_units(self, cluster_ids):
+        """Remove the units that the seeds of the Feature View propose from some clusters to
+        select, and tell the user that they do not exist yet."""
+        units = self.supervisor.clustering.unit_preview
+        proposed = [c for c in cluster_ids if units is not None and c in units.to]
+        if proposed:
+            logger.warning(
+                'Cluster %s is a preview: split the selected clusters first.',
+                ', '.join(map(str, proposed)),
+            )
+        return [c for c in cluster_ids if c not in proposed]
 
     def _get_channel_labels(self, channel_ids=None):
         """Return the labels of a list of channels."""
@@ -3533,6 +3560,7 @@ class BaseController:
         other_clusters = self.get_clusters_on_channel(channel_id)
         # Remove selected clusters from other_clusters to prevent them from being included
         #  in both the grey dots and grey histogram
+        other_clusters = self._other_clusters(first_cluster, other_clusters)
         other_clusters = [e for e in other_clusters if e not in cluster_ids]
         # Take spikes from the waveform selection if we're loading the raw amplitudes,
         # or by minimizing the number of chunks to load if fetching waveforms directly
@@ -3910,7 +3938,7 @@ class BaseController:
                 np.sort(np.concatenate(selected)) if selected else np.array([], dtype=np.int64)
             )
         st = self.model.spike_times[spike_ids]
-        sc = self.supervisor.clustering.spike_clusters[spike_ids]
+        sc = self.supervisor.clustering.displayed_spike_clusters(spike_ids)
         return correlograms(
             st,
             sc,
@@ -3945,7 +3973,8 @@ class BaseController:
         @connect(sender=view)
         def on_request_correlogram_transfer(sender, row_cluster_id, column_cluster_id):
             # The row determines the target for both diagonal and off-diagonal cells.
-            self.supervisor.transfer_cluster(row_cluster_id)
+            if self._without_proposed_units([row_cluster_id]):
+                self.supervisor.transfer_cluster(row_cluster_id)
 
         @connect(sender=view)
         def on_view_attached(view_, gui):
@@ -4399,11 +4428,15 @@ class BaseController:
         # Bind the `select_more` event to add clusters to the existing selection.
         @connect
         def on_select_more(sender, cluster_ids):
-            self.supervisor.select(self.supervisor.selected + cluster_ids)
+            cluster_ids = self._without_proposed_units(cluster_ids)
+            if cluster_ids:
+                self.supervisor.select(self.supervisor.selected + cluster_ids)
 
         @connect
         def on_request_select(sender, cluster_ids):
-            self.supervisor.select(cluster_ids)
+            real = self._without_proposed_units(cluster_ids)
+            if real or not cluster_ids:
+                self.supervisor.select(real)
 
         # Prompt save.
         @connect(sender=gui)

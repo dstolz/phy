@@ -9,7 +9,6 @@ import inspect
 import logging
 from collections import defaultdict
 from dataclasses import dataclass
-from html import escape
 from timeit import default_timer
 
 import numpy as np
@@ -35,7 +34,6 @@ from phy.plot.visuals import (  # noqa
 from phy.utils.color import selected_cluster_color
 
 from ._hover import HoverViewMixin, _HoverEventFilter
-from ._seeds import groups_legend
 from .base import ManualClusteringView, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -443,12 +441,9 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     previews the spikes it detects, such as the outlier preview, can have more of them drawn with
     its attribute `max_preview_waveforms`.
 
-    The groups that the k-means seeds of the Feature View make are drawn in their colors: every
-    displayed waveform in the color of its group, and the waveforms of more spikes of the groups that
-    have fewer waveforms than the view shows for a cluster, so that a small group is seen as well as
-    the others. The waveforms of the groups are mixed, so that none hides the others where they have
-    the same shape. The status bar gives the number of waveforms of every group. The groups come with
-    the event `split_groups_changed`, see `SeededSplitMixin`.
+    While the view shows the units that the k-means seeds of the Feature View propose (see
+    `UnitPreview`), it draws the individual waveforms of the overlapping units mixed, so that none
+    hides the others where they have the same shape.
 
     With `toggle_show_primary_channel` checked in the view menu, the primary channel of every
     displayed cluster, as given by `best_channel`, is marked with a `*` in the cluster's color
@@ -571,9 +566,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     # The same limit holds for the waveforms of the split preview of another view, unless the
     # source of the preview has its own limit, `max_preview_waveforms`.
     split_preview_max_spikes = 1000
-    # Color of the waveforms that are in no group of the k-means seeds of the Feature View: those of
-    # the spikes without features on the channels of the groups.
-    no_split_group_color = (0.5, 0.5, 0.5, 1.0)
     # Seconds after the last change of the boxes before every spike of the cluster is tested.
     split_preview_delay = 0.25
     # Most memory used to keep the tested waveforms, so that moving the boxes on the same
@@ -691,11 +683,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self._preview_wave_timer = QTimer()
         self._preview_wave_timer.setSingleShot(True)
         self._preview_wave_timer.timeout.connect(self._preview_waves_step)
-        # The groups of the seeds of the Feature View, or None, and the groups of the displayed
-        # waveforms, by cluster and spikes, see `_on_split_groups_changed()`.
-        self._split_groups = None
-        self._split_group_labels = {}
-        self._split_groups_key = None
         # `(trace set index, trace index)` of the waveform under the mouse cursor.
         self._hovered_trace = None
         # The spike of the waveform under the mouse cursor sent to the other views.
@@ -768,10 +755,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.split_preview_waveform_visual = UniformPlotVisual()
         self.split_preview_waveform_visual.hide()
         self.canvas.add_visual(self.split_preview_waveform_visual)
-        # The same for the groups of the seeds of the Feature View, which have several colors.
-        self.split_group_waveform_visual = PlotVisual()
-        self.split_group_waveform_visual.hide()
-        self.canvas.add_visual(self.split_group_waveform_visual)
 
         # The waveform under the mouse cursor, over all the others.
         self.hover_visual = PlotAggVisual(line_width=2.0)
@@ -896,16 +879,12 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
 
         """
         masks = [self._trace_preview_mask(bunch) for bunch in self._displayed_bunchs]
-        groups = self._shown_split_groups()
-        group_labels = [self._split_group_labels_of(bunch) for bunch in self._displayed_bunchs]
         preview_color = (
             self.split_preview_color
             if self.split_boxes or self._split_preview is not None
             else self._highlighted_spike_color
         )
-        for bunch, mask, labels in zip(self._displayed_bunchs, masks, group_labels):
-            # `_draw_split_group_waveforms()` draws the waveforms in the colors of the groups.
-            bunch.split_groups = labels
+        for bunch, mask in zip(self._displayed_bunchs, masks):
             cluster_id = None
             if self._highlighted_cluster_ids and bunch.index < len(self.cluster_ids or ()):
                 cluster_id = self.cluster_ids[bunch.index]
@@ -929,8 +908,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             self._highlighted_cluster_ids,
             tuple(preview_color),
             tuple(None if mask is None else np.packbits(mask).tobytes() for mask in masks),
-            None if groups is None else np.asarray(groups.colors).tobytes(),
-            tuple(None if labels is None else labels.tobytes() for labels in group_labels),
         )
         changed = key != self._preview_key
         self._preview_key = key
@@ -994,9 +971,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if the source of the preview has this attribute, evenly spread.
 
         """
-        groups = self._shown_split_groups()
-        if groups is not None:
-            return self._split_group_targets(groups)
         preview = self._split_preview
         if (
             preview is None
@@ -1086,21 +1060,12 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             if not n_missing or n_loaded >= 2 * n_drawn:
                 self._draw_preview_waveforms()
                 self.canvas.update()
-                if self._split_groups is not None:
-                    self.update_status()
             self._preview_wave_timer.start(0)
             return
 
     def _draw_preview_waveforms(self):
         """Draw the loaded waveforms of the split preview of another view that are not
         displayed, in `split_preview_color` like the displayed ones, or hide them."""
-        groups = self._shown_split_groups()
-        if groups is not None:
-            self.split_preview_waveform_visual.hide()
-            self._draw_split_group_waveforms(groups)
-            return
-        self.split_group_waveform_visual.hide()
-        self._split_groups_key = None
         visual = self.split_preview_waveform_visual
         bunchs = {bunch.index: bunch for bunch in self._displayed_bunchs}
         to_draw = []
@@ -1156,236 +1121,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         # The data is uploaded: do not keep it twice.
         visual.reset_batch()
 
-    # Groups of the seeds of the Feature View
-    # -------------------------------------------------------------------------
-
-    def _on_split_groups_changed(self, sender, groups=None):
-        """Draw the waveforms in the colors of the groups that the seeds of the Feature View make,
-        or in the colors of their clusters again."""
-        if getattr(sender, 'gui', None) is not self.gui:
-            return
-        if groups is None and self._split_groups is None:
-            return
-        self._split_groups = groups
-        self._split_group_labels = {}
-        if not self._displayed_bunchs:
-            return
-        self._update_preview_waveforms(redraw=False)
-        if self._update_highlight_colors():
-            self._render_bunchs()
-        else:
-            self._draw_preview_waveforms()
-            self.canvas.update()
-            self.update_status()
-
-    def _shown_split_groups(self):
-        """Return the groups of the seeds of the Feature View if this view draws them, or None.
-        They are drawn on the individual waveforms only."""
-        if (
-            self._split_groups is None
-            or self.waveforms_type != 'waveforms'
-            or self.split_boxes
-            or self._split_preview is not None
-        ):
-            return None
-        return self._split_groups
-
-    def _split_group_labels_of(self, bunch):
-        """Return the groups of the displayed waveforms of a cluster, -1 for those in no group, or
-        None if they are not known."""
-        groups = self._shown_split_groups()
-        spike_ids = bunch.get('spike_ids', None)
-        if (
-            groups is None
-            or spike_ids is None
-            or bunch.data is None
-            or not len(bunch.data)
-            or len(spike_ids) != len(bunch.data)
-            or bunch.index >= len(self._displayed_cluster_ids)
-        ):
-            return None
-        cluster_id = self._displayed_cluster_ids[bunch.index]
-        if cluster_id not in groups.displayed:
-            return None
-        # The features of these spikes are loaded once for the same groups.
-        key = (cluster_id, np.asarray(spike_ids).tobytes())
-        if key not in self._split_group_labels:
-            self._split_group_labels[key] = groups.get_labels(spike_ids)
-        return self._split_group_labels[key]
-
-    @staticmethod
-    def _displayed_split_groups(groups, cluster_id, spike_ids):
-        """Return the groups of spikes that the Feature View displays."""
-        displayed, labels = groups.displayed[cluster_id]
-        return labels[np.searchsorted(displayed, spike_ids)]
-
-    def _split_group_colors(self, groups, cluster_id, alpha):
-        """Return the color of every group, and in the last row that of the waveforms in no
-        group."""
-        colors = [*groups.colors, self.no_split_group_color]
-        return np.array([self._highlight_color(cluster_id, (*c[:3], alpha)) for c in colors])
-
-    def _split_group_targets(self, groups):
-        """Return the spikes whose waveforms are drawn besides the displayed ones, like
-        `_preview_waveform_targets()`, so that every group has as many waveforms as the view shows
-        for a cluster, if the Feature View displays enough spikes of the group."""
-        if self._spike_waveforms is None:
-            return []
-        n_groups = len(groups.colors)
-        n_shown, n_max = np.zeros(n_groups, dtype=np.int64), 0
-        bunchs, spikes = [], []
-        for bunch in self._displayed_bunchs:
-            shown = self._split_group_labels_of(bunch)
-            if shown is None:
-                continue
-            n_shown += np.bincount(shown[shown >= 0], minlength=n_groups)
-            n_max = max(n_max, len(shown))
-            spike_ids, labels = groups.displayed[self._displayed_cluster_ids[bunch.index]]
-            keep = (labels >= 0) & ~np.isin(spike_ids, bunch.spike_ids)
-            spikes.append(np.c_[np.full(keep.sum(), len(bunchs)), spike_ids[keep], labels[keep]])
-            bunchs.append(bunch)
-        if not bunchs:
-            return []
-        spikes = np.concatenate(spikes)
-        # The choice does not depend on the groups, so that most of the waveforms stay the same, and
-        # are not loaded again, when a seed is added or removed.
-        spikes = spikes[np.argsort(_shuffling_key(spikes[:, 1]), kind='stable')]
-        chosen = np.concatenate(
-            [
-                np.flatnonzero(spikes[:, 2] == k)[: max(0, n_max - n_shown[k])]
-                for k in range(n_groups)
-            ]
-        )
-        out = []
-        for i, bunch in enumerate(bunchs):
-            spike_ids = np.sort(spikes[chosen][spikes[chosen, 0] == i, 1])
-            if not len(spike_ids):
-                continue
-            channel_ids = tuple(int(c) for c in bunch.channel_ids)
-            cluster_id = self._displayed_cluster_ids[bunch.index]
-            out.append(
-                Bunch(
-                    index=bunch.index,
-                    key=(cluster_id, channel_ids, self._capture_key()),
-                    channel_ids=channel_ids,
-                    spike_ids=spike_ids,
-                )
-            )
-        return out
-
-    def _draw_split_group_waveforms(self, groups):
-        """Draw the displayed waveforms and the loaded ones of `_split_group_targets()` in the
-        colors of the groups. The waveforms of all the groups are mixed: a group drawn over the
-        others would hide them where they have the same shape."""
-        visual = self.split_group_waveform_visual
-        waves = []
-        for bunch in self._displayed_bunchs:
-            if bunch.split_groups is not None:
-                waves.append((bunch, bunch.channel_ids, bunch.spike_ids, bunch.data))
-        n_displayed = len(waves)
-        bunchs = {bunch.index: bunch for bunch in self._displayed_bunchs}
-        for target in self._preview_targets:
-            cache = self._preview_wave_cache.get(target.key, {})
-            spike_ids = np.array([s for s in target.spike_ids if int(s) in cache], dtype=np.int64)
-            if target.index in bunchs and len(spike_ids):
-                data = np.stack([cache[int(s)] for s in spike_ids])
-                waves.append((bunchs[target.index], target.channel_ids, spike_ids, data))
-        self._preview_waves = tuple(
-            Bunch(index=bunch.index, spike_ids=spike_ids, data=data)
-            for bunch, _, spike_ids, data in waves[n_displayed:]
-        )
-        if not waves or self.data_bounds is None:
-            self._split_groups_key = None
-            visual.hide()
-            return
-        visual.show()
-        # The colors and the groups of the displayed waveforms are in `_preview_key`.
-        key = (
-            self._preview_key,
-            tuple(self.channel_ids),
-            tuple(self.data_bounds),
-            self.overlap,
-            tuple((wave.index, wave.spike_ids.tobytes()) for wave in self._preview_waves),
-        )
-        drawn_bunchs, drawn_key = self._split_groups_key or (None, None)
-        if drawn_bunchs is self._displayed_bunchs and drawn_key == key:
-            return
-        self._split_groups_key = (self._displayed_bunchs, key)
-
-        _, y0, _, y1 = self.data_bounds
-        x, y, box_index, color, order = [], [], [], [], []
-        for bunch, channel_ids, spike_ids, data in waves:
-            cluster_id = self._displayed_cluster_ids[bunch.index]
-            if data is bunch.data:
-                labels = bunch.split_groups
-            else:
-                labels = self._displayed_split_groups(groups, cluster_id, spike_ids)
-            n_spikes, n_samples, n_channels = data.shape
-            t = get_linear_x(1, n_samples).ravel()
-            t = _overlap_transform(t, offset=bunch.offset, n=bunch.n_clu, overlap=self.overlap)
-            x.extend([t] * (n_spikes * n_channels))
-            # Normalized here: the visual would repeat the bounds for every point.
-            traces = np.transpose(data, (0, 2, 1)).reshape((-1, n_samples))
-            y.extend(2 * (traces - y0) / (y1 - y0) - 1)
-            box_index.append(
-                np.tile(_index_of(np.asarray(channel_ids), self.channel_ids), n_spikes)
-            )
-            colors = self._split_group_colors(
-                groups, cluster_id if self._highlighted_cluster_ids else None, bunch.base_color[3]
-            )
-            color.append(np.repeat(colors[labels], n_channels, axis=0))
-            # The waveforms in no group are behind the others.
-            rank = np.where(labels < 0, -1, _shuffling_key(spike_ids))
-            order.append(np.repeat(rank, n_channels))
-        order = np.argsort(np.concatenate(order), kind='stable')
-        x, y = [x[i] for i in order], [y[i] for i in order]
-        visual.reset_batch()
-        visual.add_batch_data(
-            x=x,
-            y=y,
-            color=np.concatenate(color)[order],
-            box_index=np.repeat(np.concatenate(box_index)[order], [len(t) for t in x]),
-        )
-        self.canvas.free_visual_data(visual)
-        self.canvas.update_visual(visual)
-        # The data is uploaded: do not keep it twice.
-        visual.reset_batch()
-
-    def _split_groups_status(self, rich=False):
-        """Describe the groups in the status bar: how many waveforms have the color of every group,
-        with these colors if `rich` is True."""
-        if self._split_groups is None or not self._displayed_bunchs:
-            return ''
-        if self.waveforms_type != 'waveforms':
-            return 'show the individual waveforms to see the seed groups'
-        groups = self._shown_split_groups()
-        labels = [self._split_group_labels_of(bunch) for bunch in self._displayed_bunchs]
-        labels = [group for group in labels if group is not None]
-        if not labels:
-            return ''
-        for wave in self._preview_waves:
-            cluster_id = self._displayed_cluster_ids[wave.index]
-            labels.append(self._displayed_split_groups(groups, cluster_id, wave.spike_ids))
-        labels = np.concatenate(labels)
-        counts = np.bincount(labels[labels >= 0], minlength=len(groups.colors))
-        status = f'seed groups: {groups_legend(groups.colors, counts, rich=rich)} waveforms'
-        n_missing = np.count_nonzero(labels < 0)
-        if n_missing:
-            status += f', {n_missing:,} without features'
-        return status
-
-    def update_status(self):
-        """Show the status of the view, with the colors of the groups of the seeds of the Feature
-        View."""
-        text = self._split_groups_status()
-        if not text or not hasattr(self, 'dock'):
-            return super().update_status()
-        rest = f'{self.status} {self.ex_status}'.strip()
-        self.dock.set_status(
-            f'{text} · {rest}',
-            rich_text=f'{self._split_groups_status(rich=True)} · {escape(rest)}',
-        )
-
     def _refresh_split_boxes(self):
         """Redraw the boxes, and recolor the waveforms only if the passing set changed."""
         self._schedule_capture()
@@ -1407,19 +1142,19 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.error_band_visual.reset_batch()
         self.line_visual.reset_batch()
         self.tick_visual.reset_batch()
+        mixed = self._mixes_waveforms()
         for bunch in bunchs:
-            self._plot_cluster(bunch)
+            self._plot_cluster(bunch, with_traces=not mixed)
         # Waveforms are drawn in the order they are added: the highlighted ones of all clusters
         # come last, in front of the others.
         for bunch in bunchs:
-            if bunch.get('foreground', None) is not None and bunch.split_groups is None:
+            if bunch.get('foreground', None) is not None:
                 self._plot_traces(bunch, bunch.foreground)
+        if mixed:
+            self._plot_mixed_traces(bunchs)
         self.canvas.update_visual(self.tick_visual)
         self.canvas.update_visual(self.line_visual)
-        # The groups of the seeds of the Feature View are drawn by another visual.
-        has_traces = bool(self._current_visual._acc.items)
-        if has_traces:
-            self.canvas.update_visual(self._current_visual)
+        self.canvas.update_visual(self._current_visual)
         if self.error_band_visual._acc.items:
             self.canvas.update_visual(self.error_band_visual)
             self.error_band_visual.show()
@@ -1435,8 +1170,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         elif self._current_visual == self.waveform_agg_visual:
             self.waveform_agg_visual.show()
             self.waveform_visual.hide()
-        if not has_traces:
-            self._current_visual.hide()
 
         self._update_split_box_visuals()
         self._update_capture_visuals()
@@ -1517,14 +1250,55 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             data_bounds=self.data_bounds,
         )
 
-    def _plot_cluster(self, bunch):
+    def _mixes_waveforms(self):
+        """Whether to mix the waveforms of the clusters. The units proposed for a cluster can have
+        nearly the same shape: the one drawn last would hide the others."""
+        return (
+            self.unit_preview is not None
+            and self.waveforms_type == 'waveforms'
+            and self.overlap
+            and all(
+                bunch.data is not None
+                and bunch.get('foreground', None) is None
+                and len(bunch.get('spike_ids', ())) == len(bunch.data)
+                for bunch in self._displayed_bunchs
+            )
+        )
+
+    def _plot_mixed_traces(self, bunchs):
+        """Add the individual waveforms of all the bunches in an order that does not depend on
+        their cluster."""
+        _, y0, _, y1 = self.data_bounds
+        x, y, box_index, color, order = [], [], [], [], []
+        for bunch in bunchs:
+            n_spikes, n_samples, n_channels = bunch.data.shape
+            t = get_linear_x(1, n_samples).ravel()
+            t = _overlap_transform(t, offset=bunch.offset, n=bunch.n_clu, overlap=self.overlap)
+            x.extend([t] * (n_spikes * n_channels))
+            # Normalized here: the visual would repeat the bounds for every point.
+            traces = np.transpose(bunch.data, (0, 2, 1)).reshape((-1, n_samples))
+            y.extend(2 * (traces - y0) / (y1 - y0) - 1)
+            channels = _index_of(np.asarray(bunch.channel_ids), self.channel_ids)
+            box_index.append(np.tile(channels, n_spikes))
+            color.append(np.tile(bunch.color, (n_spikes * n_channels, 1)))
+            order.append(np.repeat(_shuffling_key(bunch.spike_ids), n_channels))
+        order = np.argsort(np.concatenate(order), kind='stable')
+        x, y = [x[i] for i in order], [y[i] for i in order]
+        self.waveform_visual.add_batch_data(
+            x=x,
+            y=y,
+            color=np.concatenate(color)[order],
+            box_index=np.repeat(np.concatenate(box_index)[order], [len(t) for t in x]),
+        )
+
+    def _plot_cluster(self, bunch, with_traces=True):
         """Add the waveforms of a bunch, without those drawn later in front of the others, and
         its error bands and axes."""
         wave = bunch.data
         if wave is None or not wave.size:
             return
         foreground = bunch.get('foreground', None)
-        if bunch.get('split_groups', None) is None:
+        if with_traces:
             self._plot_traces(bunch, ~foreground if foreground is not None else None)
         channel_ids_loc = bunch.channel_ids
         n_channels = len(channel_ids_loc)
@@ -1891,12 +1665,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             # just below, so there is nothing to redraw here. Compare with the boxes' own
             # cluster: a hidden view updates `cluster_ids` without calling this method.
             self._reset_split_boxes()
-        if self._split_groups is not None and (
-            frozenset(cluster_ids or ()) != self._split_groups.cluster_ids
-        ):
-            # A hidden Feature View does not know yet that its seeds are for other clusters.
-            self._split_groups = None
-        self._split_group_labels = {}
         self._clear_hover()
         self._displayed_bunchs = ()
         super().on_select(cluster_ids=cluster_ids, **kwargs)
@@ -2001,9 +1769,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self._add_split_box_gestures()
 
         connect(self.on_request_split)
-        connect(self._on_split_groups_changed, event='split_groups_changed')
-        # The seeds may have been placed before this view was added.
-        emit('request_split_groups', self)
         connect(self._on_layout_updated, event='layout_updated', sender=self.canvas.boxed)
         connect(self._on_layout_updated, event='zoom', sender=self.canvas.panzoom)
         connect(self._on_canvas_resize, event='resize', sender=self.canvas)
@@ -2019,7 +1784,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             self._hovered_trace = None
             self._send_hovered_trace()
             unconnect(self.on_request_split)
-            unconnect(self._on_split_groups_changed)
             unconnect(self._on_layout_updated)
             unconnect(self._on_canvas_resize)
             unconnect(on_close_view)
@@ -2054,6 +1818,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     @property
     def status(self):
         parts = [self.waveforms_type]
+        if self.unit_preview is not None and self.waveforms_type == 'templates':
+            parts.append('show the mean waveforms to compare units that have the same template')
         if self._displayed_bunchs and any(
             b.get('error_bands', None) for b in self._displayed_bunchs
         ):
@@ -2600,6 +2366,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         `split_box_modifier` key)."""
         if e.button != 'Left' or self._split_box_modifier_name() not in e.modifiers:
             return
+        if self.waveforms_type == 'waveforms':
+            self._leave_unit_preview()
         if not self._can_edit_split_boxes():
             return
         ndc = self._window_to_ndc(e.pos)
@@ -2701,8 +2469,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
 
     def _hoverable_traces(self):
         """Return the sets of individual waveforms that can be under the mouse cursor, in the
-        order in which they are drawn: the displayed clusters, then the other waveforms of the
-        groups of the seeds of the Feature View, or the captured spikes."""
+        order in which they are drawn: the displayed clusters, then the captured spikes."""
         if self.waveforms_type != 'waveforms':
             return []
         out = []
@@ -2719,20 +2486,6 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
                     n_clu=bunch.n_clu,
                 )
             )
-        if self._shown_split_groups() is not None:
-            bunchs = {bunch.index: bunch for bunch in self._displayed_bunchs}
-            for wave in self._preview_waves:
-                bunch = bunchs[wave.index]
-                out.append(
-                    Bunch(
-                        data=wave.data,
-                        channel_ids=bunch.channel_ids,
-                        spike_ids=wave.spike_ids,
-                        cluster_id=self.cluster_ids[bunch.index],
-                        offset=bunch.offset,
-                        n_clu=bunch.n_clu,
-                    )
-                )
         c = self._shown_capture()
         if c is not None and out:
             out.append(
