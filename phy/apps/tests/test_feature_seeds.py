@@ -2,12 +2,12 @@
 
 import numpy as np
 
-from phy.cluster.views import FeatureView, WaveformView
+from phy.cluster.views import FeatureView
 from phy.plot import NDC
 from phy.plot.tests import mouse_click
 
 from ...cluster.views.tests import _subplot_point_to_window
-from .test_base import MyControllerF, MyControllerFull, MyModel, _mock_controller
+from .test_base import MyControllerF, MyModel, _mock_controller
 
 _CLUSTER = 0
 
@@ -76,43 +76,6 @@ def test_split_with_seeds(qtbot, tempdir):
         np.testing.assert_array_equal(supervisor.clustering.spike_clusters, before)
         assert supervisor.selected == [_CLUSTER]
         assert not view.n_seeds
-    finally:
-        gui.close()
-        controller.close()
-
-
-def test_seed_groups_in_the_waveform_view(qtbot, tempdir):
-    """The waveforms have the colors of the clusters that the split makes."""
-    controller = _mock_controller(tempdir, MyControllerFull)
-    supervisor = controller.supervisor
-    unit = _two_units(controller.model, p=0.2)
-    controller.n_spikes_waveforms = 20
-
-    gui = controller.create_gui(do_prompt_save=False)
-    try:
-        with qtbot.waitExposed(gui):
-            gui.show()
-        feature_view = gui.list_views(FeatureView)[0]
-        view = gui.list_views(WaveformView)[0]
-        supervisor.select([_CLUSTER])
-        supervisor.block()
-        qtbot.waitUntil(lambda: feature_view.cluster_ids == view.cluster_ids == [_CLUSTER])
-        _place_seeds(qtbot, feature_view)
-        # The status bar of the view tells what to do to see the groups.
-        assert view.waveforms_type == 'templates'
-        assert 'show the individual waveforms' in view.dock.status
-        view.waveforms_type = 'waveforms'
-        view.plot()
-        qtbot.waitUntil(lambda: view.dock.status.startswith('seed groups: 20 + 20 waveforms'))
-        (bunch,) = view._displayed_bunchs
-        np.testing.assert_array_equal(bunch.split_groups, unit[bunch.spike_ids])
-        assert not view.split_group_waveform_visual._hidden
-
-        supervisor.actions.split()
-        supervisor.block()
-        qtbot.waitUntil(lambda: len(view.cluster_ids) == 2)
-        assert view.split_group_waveform_visual._hidden
-        assert 'seed groups' not in view.dock.status
     finally:
         gui.close()
         controller.close()

@@ -488,6 +488,7 @@ class AmplitudeView(
             emit('select_time', self, time)
 
     def _can_set_split_threshold(self):
+        self._leave_unit_preview()
         eligible = len(self.cluster_ids) == 1
         if eligible and self._split_is_eligible is not None:
             eligible = bool(self._split_is_eligible())

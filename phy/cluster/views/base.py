@@ -9,12 +9,14 @@ import gc
 import logging
 from collections.abc import Mapping
 from functools import partial
+from html import escape
 from types import MappingProxyType
 
 import numpy as np
 from phylib.utils import Bunch, connect, emit, unconnect
 from phylib.utils.geometry import range_transform
 
+from phy.cluster._unit_preview import units_legend
 from phy.cluster._utils import RotatingProperty
 from phy.gui import Actions
 from phy.gui.qt import AsyncCaller, Worker, screenshot, screenshot_default_path, thread_pool
@@ -94,6 +96,10 @@ class ManualClusteringView:
     previews_clusters = True
     # The clusters to show again at the end of a preview.
     _preview_restore = None
+    # Whether the view shows the units that the seeds of the Feature View propose, instead of the
+    # selected clusters, and these units while it does, or None (see `UnitPreview`).
+    shows_unit_preview = True
+    unit_preview = None
 
     def __init__(self, shortcuts=None, **kwargs):
         self._lock = None
@@ -537,8 +543,20 @@ class ManualClusteringView:
         return ''
 
     def update_status(self):
-        if hasattr(self, 'dock'):
-            self.dock.set_status(f'{self.status} {self.ex_status}')
+        """Show the status of the view, after the proposed units if it shows a unit preview."""
+        if not hasattr(self, 'dock'):
+            return
+        status = f'{self.status} {self.ex_status}'
+        units = self.unit_preview
+        if units is None:
+            self.dock.set_status(status)
+            return
+        status = status.strip()
+        text, rich_text = (units_legend(units, rich=r, with_counts=False) for r in (False, True))
+        self.dock.set_status(
+            f'split preview: {text}; {status}',
+            rich_text=f'split preview: {rich_text} &nbsp; {escape(status)}',
+        )
 
     # -------------------------------------------------------------------------
     # Misc public methods
@@ -618,6 +636,9 @@ class BaseGlobalView:
 
     # For every cluster (sorted by increasing cluster id), its index in all_cluster_ids.
     cluster_idxs = ()
+
+    # The units that the seeds of the Feature View propose are not among all the clusters.
+    shows_unit_preview = False
 
     def _iter_clusters(self):
         """Iterate through all clusters in their natural order (increasing cluster id).
@@ -1091,6 +1112,13 @@ class SplitSelectionMixin:
         ``super()``, and clear their own preview state as well.
         """
         self.canvas.lasso.clear()
+
+    def _leave_unit_preview(self):
+        """Show the selected cluster again if the view shows the units proposed for it, to start a
+        split selection that needs one cluster. This clears the seeds of the Feature View, like
+        any other split selection."""
+        if self.unit_preview is not None and len(self.unit_preview.cluster_ids) == 1:
+            self.activate_split_selection()
 
     def activate_split_selection(self):
         """Make this view's transient split selection the active built-in one."""
