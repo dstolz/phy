@@ -149,6 +149,10 @@ behavior they verify rather than listed separately.
   **Apply checked rules** applies the checked ones as one undo step. The choices are remembered
   between sessions. Clusters already good or mua are moved too; clusters without an `Amplitude`
   value are not. The commands `:na 10`, `:nh 50` and `:ns 60` apply one rule without the dialog.
+- **Only clusters not predicted good**, a box in the **Noise rules** dialog, leaves out the clusters
+  that the unit classifier predicts to be `good` (`pred` column) when rules are applied. It is off
+  by default. See
+  [Marking clusters as noise by rules](clustering.md#marking-clusters-as-noise-by-rules).
 - The **Noise rules** dialog can also remove artifact spikes from clusters without classifying
   the clusters: the spikes more than 20 SD (by default) away from the mean waveform of their
   cluster move to one new `noise` cluster, and the trimmed clusters keep their group and labels.

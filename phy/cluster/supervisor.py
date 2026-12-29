@@ -1300,6 +1300,12 @@ class Supervisor:
         cluster, an array `(n_spikes, n_channels, n_pcs)` with NaN where a spike has no
         features, or to None. The trim rule and the outlier preview use them when the distance
         of a spike to its cluster is measured with the PCA.
+    label_suggestions : function
+        Maps a cluster id to the `(group, confidence)` that the unit classifier suggests, or to
+        None when it has no suggestion, or none yet.
+    has_label_suggestion_result : function
+        Maps a cluster id to whether the unit classifier is done with it, with or without a
+        suggestion. By default, it is done with every cluster.
 
     Events
     ------
@@ -1341,6 +1347,7 @@ class Supervisor:
         label_suggestions=None,
         spike_waveforms=None,
         spike_features=None,
+        has_label_suggestion_result=None,
     ):
         super().__init__()
         # Function (cluster_id, spike_ids) => array (n_spikes, n_samples, n_channels) or None.
@@ -1350,6 +1357,8 @@ class Supervisor:
         self.spike_features = spike_features
         # Function cluster_id => (group, confidence) or None: the unit classifier.
         self.label_suggestions = label_suggestions
+        # Function cluster_id => whether the unit classifier is done with the cluster.
+        self.has_label_suggestion_result = has_label_suggestion_result
         self.context = context
         self.similarity = similarity  # function cluster => [(cl, sim), ...]
         self.actions = None  # will be set when attaching the GUI
@@ -1376,6 +1385,7 @@ class Supervisor:
         self.skip_masked_clusters = self._validate_skip_masked_clusters(skip_masked_clusters)
         # The choices made in the noise rules dialog, and the dialog once it has been opened.
         self.noise_rules = DEFAULT_NOISE_RULES
+        self.noise_rules_skip_predicted_good = False
         self.trim_rule = TrimRule()
         self._noise_rules_dialog = None
 
@@ -1558,6 +1568,7 @@ class Supervisor:
         gui.state['n_similar_clusters_to_select'] = self.n_similar_clusters_to_select
         gui.state['skip_masked_clusters'] = self.skip_masked_clusters
         gui.state['noise_rules'] = noise_rules_to_state(self.noise_rules)
+        gui.state['noise_rules_skip_predicted_good'] = self.noise_rules_skip_predicted_good
         gui.state['trim_rule'] = trim_rule_to_state(self.trim_rule)
         gui.state['repeat_outlier_preview'] = self.outlier_preview.repeat
         self.outlier_preview.exit()
@@ -2735,6 +2746,9 @@ class Supervisor:
             )
 
         self.noise_rules = noise_rules_from_state(gui.state)
+        self.noise_rules_skip_predicted_good = (
+            gui.state.get('noise_rules_skip_predicted_good', False) is True
+        )
         self.trim_rule = trim_rule_from_state(gui.state)
         self.outlier_preview.repeat = gui.state.get('repeat_outlier_preview', False) is True
 
@@ -3165,8 +3179,11 @@ class Supervisor:
                 trim_rule=self.trim_rule,
                 can_trim=self.spike_waveforms is not None or self.spike_features is not None,
                 parent=self.gui,
+                skip_predicted_good=self.noise_rules_skip_predicted_good,
+                has_predictions=self.label_suggestions is not None,
             )
             dialog.rules_changed.connect(self._set_noise_rules)
+            dialog.skip_predicted_good_changed.connect(self._set_skip_predicted_good)
             dialog.apply_requested.connect(self._request_noise_rules)
             dialog.trim_rule_changed.connect(self._set_trim_rule)
             dialog.trim_requested.connect(self._request_trim)
@@ -3179,6 +3196,9 @@ class Supervisor:
 
     def _set_noise_rules(self, rules):
         self.noise_rules = rules
+
+    def _set_skip_predicted_good(self, skip):
+        self.noise_rules_skip_predicted_good = skip
 
     def _set_trim_rule(self, rule):
         """Take the trim rule from the dialog or from the panel of the outlier preview, and
@@ -3215,7 +3235,7 @@ class Supervisor:
         if self._noise_rules_dialog is not None:
             self._noise_rules_dialog.message.setText(message)
 
-    def apply_noise_rules(self, rules=None, callback=None):
+    def apply_noise_rules(self, rules=None, callback=None, skip_predicted_good=None):
         """Move every cluster that matches at least one rule to the noise group.
 
         The rules are those checked in the noise rules dialog by default. All clusters are
@@ -3223,13 +3243,26 @@ class Supervisor:
         or mua. A rule on a column that the dataset does not have is skipped, and a cluster
         without a value does not match. The change is one undo step.
 
+        With `skip_predicted_good`, the clusters that the unit classifier predicts to be good
+        are left out, and nothing changes while a cluster that matches still waits for its
+        prediction. By default, this is the choice made in the dialog, which has no effect on a
+        dataset without predictions.
+
         """
         self._settle_selection()
         output = None
         if rules is None:
             rules = [rule for rule in self.noise_rules if rule.enabled]
+        if skip_predicted_good is None:
+            skip_predicted_good = (
+                self.noise_rules_skip_predicted_good and self.label_suggestions is not None
+            )
         if self.selection.state.is_merge_mode:
             logger.warning('Cluster metadata changes are unavailable in Merge mode.')
+        elif skip_predicted_good and self.label_suggestions is None:
+            message = 'The unit classifier has no prediction for this dataset: nothing changed.'
+            logger.warning(message)
+            self._show_noise_rules_message(message)
         else:
             checks = []
             missing = []
@@ -3243,21 +3276,35 @@ class Supervisor:
                     missing.append(rule.column)
             messages = []
             if checks:
-                cluster_ids = []
-                previous = []
-                for cluster_id in map(int, self.clustering.cluster_ids):
-                    group = self.cluster_meta.get('group', cluster_id)
-                    if group != 'noise' and any(
-                        rule.matches(get_value(cluster_id)) for rule, get_value in checks
-                    ):
-                        cluster_ids.append(cluster_id)
-                        previous.append(group)
+                cluster_ids = [
+                    cluster_id
+                    for cluster_id in map(int, self.clustering.cluster_ids)
+                    if self.cluster_meta.get('group', cluster_id) != 'noise'
+                    and any(rule.matches(get_value(cluster_id)) for rule, get_value in checks)
+                ]
                 conditions = ' or '.join(rule.condition for rule, _ in checks)
-                messages.append(
-                    f'Moved {len(cluster_ids)} clusters with {conditions} to noise '
-                    f'({previous.count("good")} were good, {previous.count("mua")} mua).'
-                )
-                logger.info(messages[0])
+                n_skipped = n_waiting = 0
+                if skip_predicted_good:
+                    predicted_good, waiting = self._predicted_good(cluster_ids)
+                    n_skipped, n_waiting = len(predicted_good), len(waiting)
+                    cluster_ids = [c for c in cluster_ids if c not in predicted_good]
+                if n_waiting:
+                    # One of these clusters may be predicted good.
+                    cluster_ids = []
+                    messages.append(
+                        f'Nothing changed: {n_waiting} of the clusters with {conditions} have '
+                        'no prediction yet. Try again when the `pred` column is filled in, or '
+                        'uncheck "Only clusters not predicted good".'
+                    )
+                else:
+                    previous = [self.cluster_meta.get('group', c) for c in cluster_ids]
+                    messages.append(
+                        f'Moved {len(cluster_ids)} clusters with {conditions} to noise '
+                        f'({previous.count("good")} were good, {previous.count("mua")} mua).'
+                    )
+                    if skip_predicted_good:
+                        messages.append(f'Left out {n_skipped} predicted good.')
+                logger.info(' '.join(messages))
                 if cluster_ids:
                     self.label('group', 'noise', cluster_ids=cluster_ids)
                     output = UpdateInfo(description='metadata_group', metadata_changed=cluster_ids)
@@ -3269,8 +3316,24 @@ class Supervisor:
             callback(output)
         return output
 
+    def _predicted_good(self, cluster_ids):
+        """Return the clusters that the unit classifier predicts to be good, and those that it
+        is not done with."""
+        good, waiting = set(), set()
+        for cluster_id in cluster_ids:
+            # This also asks for the prediction if it is not computed yet.
+            suggestion = self.get_label_suggestion(cluster_id)
+            if suggestion is not None:
+                if suggestion[0] == 'good':
+                    good.add(cluster_id)
+            elif self.has_label_suggestion_result is not None:
+                if not self.has_label_suggestion_result(cluster_id):
+                    waiting.add(cluster_id)
+        return good, waiting
+
     def _apply_default_noise_rule(self, name, threshold, callback):
-        """Apply a rule in its default direction, without changing the dialog's choices."""
+        """Apply a rule in its default direction to all clusters, whatever the choices of the
+        dialog, and without changing them."""
         try:
             rule = default_noise_rule(name, threshold=threshold)
         except ValueError as e:
@@ -3279,7 +3342,7 @@ class Supervisor:
             if callback is not None:
                 callback(None)
             return
-        return self.apply_noise_rules((rule,), callback=callback)
+        return self.apply_noise_rules((rule,), callback=callback, skip_predicted_good=False)
 
     def reject_low_amplitude(self, threshold=10, callback=None):
         """Move every cluster with an `Amplitude` below `threshold` to the noise group."""

@@ -2837,11 +2837,12 @@ class BaseController:
 
         # The unit classifier adds its columns before the supervisor reads the metrics.
         self.unit_classifier = self._load_unit_classifier()
-        label_suggestions = None
+        label_suggestions = has_label_suggestion_result = None
         if self.unit_classifier is not None:
             self.cluster_metrics[SUGGESTION_COLUMN] = self.unit_classifier.suggested_group
             self.cluster_metrics[CONFIDENCE_COLUMN] = self.unit_classifier.confidence
             label_suggestions = self.unit_classifier.suggestion
+            has_label_suggestion_result = self.unit_classifier.has_result
 
         # Sorter metrics are cluster metrics, not labels that new clusters would copy.
         cluster_labels = {
@@ -2862,6 +2863,7 @@ class BaseController:
             context=self.context,
             merge_propositions=merge_propositions,
             label_suggestions=label_suggestions,
+            has_label_suggestion_result=has_label_suggestion_result,
             spike_waveforms=getattr(self, '_get_cluster_spike_waveforms', None),
             spike_features=getattr(self, '_get_cluster_spike_features', None),
         )

@@ -12835,6 +12835,14 @@ Component that brings manual clustering facilities to a GUI:
     features, or to None. The trim rule and the outlier preview use them when the distance
     of a spike to its cluster is measured with the PCA.
 
+* `label_suggestions : function`
+    Maps a cluster id to the `(group, confidence)` that the unit classifier suggests, or to
+    None when it has no suggestion, or none yet.
+
+* `has_label_suggestion_result : function`
+    Maps a cluster id to whether the unit classifier is done with it, with or without a
+    suggestion. By default, it is done with every cluster.
+
 **Events**
 
 When this component is attached to a GUI, the following events are emitted:
@@ -12892,7 +12900,7 @@ Transfer candidate IDs into the Merge workspace.
 #### Supervisor.apply_noise_rules
 
 
-**`Supervisor.apply_noise_rules(self, rules=None, callback=None)`**
+**`Supervisor.apply_noise_rules(self, rules=None, callback=None, skip_predicted_good=None)`**
 
 Move every cluster that matches at least one rule to the noise group.
 
@@ -12900,6 +12908,11 @@ The rules are those checked in the noise rules dialog by default. All clusters a
 considered, including those that are hidden by the Cluster View filter or already good
 or mua. A rule on a column that the dataset does not have is skipped, and a cluster
 without a value does not match. The change is one undo step.
+
+With `skip_predicted_good`, the clusters that the unit classifier predicts to be good
+are left out, and nothing changes while a cluster that matches still waits for its
+prediction. By default, this is the choice made in the dialog, which has no effect on a
+dataset without predictions.
 
 ---
 

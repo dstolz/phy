@@ -297,8 +297,17 @@ by the Cluster View filter and those already `good` or `mua`. The amplitude rule
 `Amplitude` column (`cluster_Amplitude.tsv`) and do not move clusters without a value. The spike
 count is the current one, after any split or merge.
 
+Check **Only clusters not predicted good** to leave out the clusters whose `pred` column is `good`,
+the group suggested by the [unit classifier](#first-pass-group-suggestions). It applies to
+**Apply checked rules** and to the button of each rule, and is remembered between sessions.
+Clusters predicted `mua` or `noise`, and those for which the classifier has no suggestion, are still
+moved. If a cluster beyond a value is still waiting for its prediction, nothing changes and the
+dialog says so: try again once the column is filled in. The box is disabled when the classifier is
+not used for the dataset; the rules then apply to all clusters.
+
 The commands `:na 10` (amplitude below), `:nh 50` (amplitude above) and `:ns 60` (spike count
-below) apply one rule without opening the dialog or changing its values. A single undo restores
+below) apply one rule to all clusters, including those predicted good, without opening the dialog or
+changing its values. A single undo restores
 every group changed by a button or a command.
 
 ### Removing artifact spikes from clusters
