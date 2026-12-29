@@ -1635,8 +1635,15 @@ class Supervisor:
             'scroll': view.table_view.verticalScrollBar().value(),
         }
 
+    @property
+    def _active_layout(self):
+        """Index of the active view layout, or None if the GUI has no layouts."""
+        layouts = getattr(self.gui, 'layouts', None)
+        return layouts.active if layouts else None
+
     def _workflow_context(self):
         return {
+            'layout': self._active_layout,
             'cluster': self._table_workflow_state(self.cluster_view),
             'similarity': self._table_workflow_state(self.similarity_view),
         }
@@ -1652,6 +1659,14 @@ class Supervisor:
             view.set_sort_keys(sort)
         view.filter(state.get('filter', ''))
         view.table_view.verticalScrollBar().setValue(state.get('scroll', 0))
+
+    def _with_layout_filter(self, context):
+        """Return a context without its Cluster View filter if it comes from another view layout:
+        the active layout has its own filter."""
+        if not context or context.get('layout') == self._active_layout:
+            return context
+        cluster = {**(context.get('cluster') or {}), 'filter': self.cluster_view._filter_text}
+        return {**context, 'cluster': cluster}
 
     def _restore_workflow_context(self, context):
         if not context:
@@ -2286,7 +2301,7 @@ class Supervisor:
         # again from the restored Cluster role so the pre-merge Similarity rows are
         # present before their selection and table context are restored.
         self._apply_selection_change(change, refresh_similarity=True, sync_presentation=False)
-        self._restore_workflow_context(context)
+        self._restore_workflow_context(self._with_layout_filter(context))
         if close_view:
             self._hide_merge_view()
 
@@ -2306,13 +2321,17 @@ class Supervisor:
                 if self._is_merge_history_context(workflow_context)
                 else selection.merge.entry_snapshot.workflow_context
             )
-            self._restore_workflow_context(context)
+            self._restore_workflow_context(self._with_layout_filter(context))
             self._show_merge_view(selection)
         else:
             self._set_merge_mode_ui(False)
             self._hide_merge_view()
             if isinstance(workflow_context, dict) and workflow_context.get('mode') == 'post_merge':
-                self._restore_workflow_context(workflow_context.get('tables'))
+                context = workflow_context.get('tables') or {}
+                if (context.get('cluster') or {}).get('filter'):
+                    # Without a filter, the merged cluster is visible in any layout.
+                    context = self._with_layout_filter(context)
+                self._restore_workflow_context(context)
                 if selection.cluster_ids:
                     self._reveal_cluster_result(selection.cluster_ids[-1])
         self._refresh_propositions()
@@ -2869,6 +2888,8 @@ class Supervisor:
         self.select_actions = self.action_creator.select_actions
         self.view_actions = gui.view_actions
         self._update_proposition_actions()
+        if getattr(gui, 'layouts', None):
+            self._add_layout_filter(gui.layouts)
         emit('attach_gui', self)
 
         # Call supervisor.save() when the save/ctrl+s action is triggered in the GUI.
@@ -2920,6 +2941,19 @@ class Supervisor:
             selected = gui.state.get('ClusterView', {}).get('selected', [])
             if selected:  # pragma: no cover
                 self.cluster_view.select(selected)
+
+    def _add_layout_filter(self, layouts):
+        """Let every view layout remember which units the Cluster View shows: its filter, which the
+        group filter button names."""
+        view = self.cluster_view
+
+        def set_filter(text):
+            text = text if isinstance(text, str) else ''
+            # This also applies in Merge mode, which only prevents changes within a layout.
+            if text != view._filter_text:
+                view.filter(text)
+
+        layouts.add_setting('cluster_filter', lambda: view._filter_text, set_filter, default='')
 
     @property
     def selected_clusters(self):

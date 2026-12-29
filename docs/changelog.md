@@ -99,11 +99,13 @@ behavior they verify rather than listed separately.
   autocorrelograms. The result is a separate match table with a runner-up score for each match
   and a control within each session; no cluster id or group is changed. See
   [matching units between sessions](unit_matching.md).
-- **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
+- **View layouts**: four arrangements of the views, to switch between with the numbered toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
-  and look at the raw traces. Each layout remembers how you last arranged it. Right-click its
-  button to rename it, replace it with the current arrangement, or reset it. See
+  and look at the raw traces. Each layout remembers how you last arranged it and which units the
+  Cluster View shows in it (all, good only, unclassified only, or your own filter), and phy
+  always opens with layout 1. Right-click the button of a layout to rename it, replace it with the
+  current arrangement, or reset it. See
   [View layouts](gui.md#view-layouts).
 - The Probe View sizes the dots of the selected clusters by spike amplitude: the diameter of a
   cluster's dot on a channel is proportional to the maximum absolute voltage of each of its spikes

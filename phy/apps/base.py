@@ -3903,7 +3903,13 @@ class BaseController:
             view.hover_waveform = self._get_hover_cluster_waveform
 
         def _update():
-            view.set_cluster_ids(self.supervisor.clustering.cluster_ids)
+            # The cluster view can already have a filter, for example that of the view layout.
+            # NOTE: `supervisor.shown_cluster_ids` would run the event loop here, and the cluster
+            # view would become ready before the GUI is created.
+            shown = self.supervisor.cluster_view.get_ids()
+            view.set_cluster_ids(
+                np.sort(shown) if len(shown) else self.supervisor.clustering.cluster_ids
+            )
             view.plot()
 
         @connect(sender=self.supervisor.cluster_view)

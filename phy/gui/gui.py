@@ -931,7 +931,7 @@ class GUI(QMainWindow):
         self.view_creator = view_creator or {}
         # View count: take the requested one, or the GUI state one.
         self._requested_view_count = (
-            view_count if view_count is not None else self.state.get('view_count', {})
+            view_count if view_count is not None else self._get_startup_state()[0]
         )
         # If there is still no view count, use a default one.
         self._requested_view_count = self._requested_view_count or dict.fromkeys(
@@ -958,8 +958,13 @@ class GUI(QMainWindow):
         @connect(sender=self)
         def on_show(sender):
             logger.debug('Load the geometry state.')
-            gs = self.state.get('geometry_state', None)
-            self.restore_geometry_state(gs)
+            self.restore_geometry_state(self._get_startup_state()[1])
+
+    def _get_startup_state(self):
+        """Return the view count and the geometry state to start with, from the GUI state."""
+        if self.layouts:
+            return self.layouts.startup_state()
+        return self.state.get('view_count', None), self.state.get('geometry_state', None)
 
     def _set_name(self, name, subtitle):
         """Set the GUI name."""
@@ -1087,7 +1092,7 @@ class GUI(QMainWindow):
             self.state['view_count'] = self.view_count
             if self.layouts:
                 self.layouts.save_active()
-                # The next session starts with the views of the active layout only.
+                # Leave out the views that only the other layouts show.
                 self.state['view_count'] = {
                     view_name: len(names)
                     for view_name, names in self.layouts.startup_views().items()

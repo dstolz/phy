@@ -2388,7 +2388,10 @@ another. Switching hides the views that the other layout does not show, and crea
 that do not exist yet.
 
 The active layout follows what the user does with the docks: its arrangement is recorded when
-leaving it and when closing the GUI, in `gui.state['layouts']`.
+leaving it and when closing the GUI, in `gui.state['layouts']`. The GUI always starts with the
+first layout.
+
+A layout can also remember settings of other components, see `add_setting()`.
 
 Events raised:
 
@@ -2405,6 +2408,33 @@ Events raised:
     name, or a tuple `(direction, (weight, arrangement), ...)` that splits the space from left
     to right (`'h'`) or from top to bottom (`'v'`). Views that are not available are left out.
     An arrangement of None is the one of the default GUI state.
+
+---
+
+#### ViewLayouts.add_setting
+
+
+**`ViewLayouts.add_setting(self, name, getter, setter, default=None)`**
+
+Let every layout remember its own value of a setting.
+
+The value is recorded and restored with the arrangement of the layout. The value of the
+active layout is applied immediately.
+
+**Parameters**
+
+
+* `name : str`
+    Name of the setting in the saved layouts.
+
+* `getter : function`
+    Return the current value, which must be serializable in JSON.
+
+* `setter : function`
+    Apply a value. It comes from the saved GUI state, so it can be invalid.
+
+* `default : object`
+    Value of the layouts that have none yet, or that are reset.
 
 ---
 
@@ -2504,6 +2534,17 @@ Record that a view cannot be created in this GUI.
 **`ViewLayouts.shown_views(self)`**
 
 Return the names of the views of the active layout.
+
+---
+
+#### ViewLayouts.startup_state
+
+
+**`ViewLayouts.startup_state(self)`**
+
+Return the view count and the geometry state that the GUI starts with.
+
+The window gets its last geometry, with the docks of the first layout.
 
 ---
 
