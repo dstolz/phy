@@ -12,6 +12,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from functools import partial
 from numbers import Integral
+from types import MappingProxyType
 
 import numpy as np
 from phylib.utils import Bunch, connect, emit, unconnect
@@ -56,6 +57,7 @@ from ._outlier_preview import OutlierPreview
 from ._proposition_view import MergePropositionsView
 from ._propositions import PropositionStatus
 from ._selection import CurationSelectionController, SelectionChange
+from ._unit_preview import UnitPreview
 from ._utils import UpdateInfo, create_cluster_meta
 from .clustering import Clustering
 from .views.waveform import _SplitProgress
@@ -1414,6 +1416,8 @@ class Supervisor:
         self.merge_preview = MergePreview(self)
         # Shows the spikes that the trim rule would take out of the selected clusters.
         self.outlier_preview = OutlierPreview(self)
+        # Shows the units that the seeds of the Feature View would make.
+        self.unit_preview = UnitPreview(self)
 
         # Cache the spikes_per_cluster array.
         self._save_spikes_per_cluster()
@@ -1515,7 +1519,10 @@ class Supervisor:
         """Cache on the disk the dictionary with the spikes belonging to each cluster."""
         if not self.context:
             return
-        self.context.save('spikes_per_cluster', self.clustering.spikes_per_cluster, kind='pickle')
+        # Without the units of a unit preview, which are not clusters yet.
+        spikes_per_cluster = self.clustering.spikes_per_cluster
+        spikes_per_cluster = {c: spikes_per_cluster[c] for c in self.clustering.cluster_ids}
+        self.context.save('spikes_per_cluster', spikes_per_cluster, kind='pickle')
 
     def _log_action(self, sender, up):
         """Log the clustering action (merge, split)."""
@@ -1915,7 +1922,7 @@ class Supervisor:
         # a merge event, where the views should not be updated after the first cluster_view.select
         # event, but instead after the second similarity_view.select event.
         if kwargs.pop('update_views', True):
-            self.merge_preview.exit(restore_views=False)
+            self._end_previews()
             emit('select', self, self.selected, **kwargs)
         if cluster_ids:
             self.cluster_view.scroll_to(cluster_ids[-1])
@@ -1946,7 +1953,7 @@ class Supervisor:
         self._update_selection_colors()
         self._project_merge_view()
         self.task_logger.log(self.similarity_view, 'select', similar, output=obj)
-        self.merge_preview.exit(restore_views=False)
+        self._end_previews()
         emit('select', self, self.selected, **kwargs)
         if similar:
             self.similarity_view.scroll_to(similar[-1])
@@ -2168,7 +2175,7 @@ class Supervisor:
             output=similar_payload,
         )
         if publish and change.render_changed:
-            self.merge_preview.exit(restore_views=False)
+            self._end_previews()
             emit('select', self, list(state.presentation_order))
         if callback:
             self.cluster_view._schedule_callback(callback, state)
@@ -2374,6 +2381,11 @@ class Supervisor:
             self.transfer_to_similarity((cluster_id,))
         elif sender is self.similarity_view:
             self.transfer_to_primary((cluster_id,))
+
+    def _end_previews(self):
+        """End the previews of a merge or a split before the views show a new selection."""
+        self.merge_preview.exit(restore_views=False)
+        self.unit_preview.exit(restore_views=False)
 
     def _settle_selection(self):
         """Deliver table selections before capturing action targets or history."""
@@ -2840,6 +2852,7 @@ class Supervisor:
             self.action_creator.fill_table_menu(self.merge_propositions_view, _PROPOSITIONS_MENU)
         self.merge_preview.attach(gui)
         self.outlier_preview.attach(gui)
+        self.unit_preview.attach(gui)
         self.actions = self.action_creator.edit_actions  # clustering actions
         self.select_actions = self.action_creator.select_actions
         self.view_actions = gui.view_actions
@@ -2923,7 +2936,11 @@ class Supervisor:
         preview_colors = self.merge_preview.color_indices
         if preview_colors is not None and self.clustering.merge_preview is not None:
             return preview_colors
-        return self.selection.state.color_indices
+        color_indices = self.selection.state.color_indices
+        if self.unit_preview.color_indices is not None:
+            # Some views show the proposed units, and the others the selected clusters.
+            return MappingProxyType({**color_indices, **self.unit_preview.color_indices})
+        return color_indices
 
     def n_spikes(self, cluster_id):
         """Number of spikes in a given cluster."""

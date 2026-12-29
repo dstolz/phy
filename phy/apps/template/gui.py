@@ -191,9 +191,15 @@ class TemplateController(
         if stored is None:
             return None
 
+        clustering = self.supervisor.clustering
         rows_by_cluster = getattr(self, '_stored_waveform_rows_by_cluster', None)
-        if rows_by_cluster is None or cluster_id not in rows_by_cluster:
-            subset_clusters = self.supervisor.clustering.spike_clusters[stored.spike_ids]
+        # The next preview or action may give the id of a preview to other spikes.
+        is_preview = cluster_id >= clustering.new_cluster_id()
+        if is_preview:
+            subset_clusters = clustering.displayed_spike_clusters(stored.spike_ids)
+            rows_by_cluster = {cluster_id: np.flatnonzero(subset_clusters == cluster_id)}
+        elif rows_by_cluster is None or cluster_id not in rows_by_cluster:
+            subset_clusters = clustering.spike_clusters[stored.spike_ids]
             order = np.argsort(subset_clusters, kind='stable')
             cluster_ids, starts = np.unique(subset_clusters[order], return_index=True)
             rows_by_cluster = {

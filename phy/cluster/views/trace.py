@@ -300,23 +300,28 @@ def _iter_spike_waveforms(
     get_best_channels=None,
     show_all_spikes=False,
     selected=None,
+    get_spike_clusters=None,
 ):
     """Iterate through the spike waveforms belonging in the current trace view.
 
     `selected` are the clusters shown as selected, by default those of the supervisor.
+    `get_spike_clusters` gives the clusters of an array of spikes, by default those of the model.
 
     """
     m = model
     selected = supervisor.selected if selected is None else selected
     sr = m.sample_rate
     a, b = m.spike_times.searchsorted(interval)
+    spike_clusters = m.spike_clusters[a:b]
+    if get_spike_clusters is not None:
+        spike_clusters = get_spike_clusters(np.arange(a, b))
     s0, s1 = int(round(interval[0] * sr)), int(round(interval[1] * sr))
     ns = n_samples_waveforms
     k = ns // 2
     for show_selected in (False, True):
         for i in range(a, b):
             t = m.spike_times[i]
-            c = m.spike_clusters[i]
+            c = spike_clusters[i - a]
             is_selected = c in selected
             # Show non selected spikes first, then selected spikes so that they appear on top.
             if is_selected is not show_selected:

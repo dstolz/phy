@@ -6709,7 +6709,7 @@ Show the waveform of the data point under the mouse cursor in a popup.
 
 **`AmplitudeView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -7215,7 +7215,7 @@ Update the cluster colors after the cluster selection changes.
 
 **`CellTypeScatterView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -7864,7 +7864,7 @@ Update the cluster colors after the cluster selection changes.
 
 **`ClusterScatterView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -8521,12 +8521,53 @@ is logically much simpler, and faster to execute.
 
 ---
 
+#### Clustering.cluster_key
+
+
+**`Clustering.cluster_key(self, cluster_id)`**
+
+Return a key that always designates the same spikes, for a cache: the id of a cluster,
+or the id and the number of the preview for a unit of `preview_units()`, as the next
+preview or split may give its id to other spikes.
+
+---
+
+#### Clustering.displayed_clusters
+
+
+**`Clustering.displayed_clusters(self, cluster_ids)`**
+
+Return the clusters that the views show for some clusters: a preview replaces them by
+the cluster that merging them would make, or by the units that splitting them would
+make.
+
+---
+
+#### Clustering.displayed_spike_clusters
+
+
+**`Clustering.displayed_spike_clusters(self, spike_ids)`**
+
+Return the clusters of some spikes as the views show them: the units of
+`preview_units()`, if any, instead of the clusters that they come from.
+
+---
+
 #### Clustering.end_merge_preview
 
 
 **`Clustering.end_merge_preview(self)`**
 
 Restore the clusters of the merge preview, if any. Return whether there was one.
+
+---
+
+#### Clustering.end_unit_preview
+
+
+**`Clustering.end_unit_preview(self)`**
+
+Forget the units of `preview_units()`, if any. Return whether there were some.
 
 ---
 
@@ -8583,6 +8624,25 @@ happens: the preview records no undo step, emits no `cluster` event and does not
 use up the new id. Every action, `undo()`, `redo()` and `reset()` end it first.
 
 Return the id of the merged cluster.
+
+---
+
+#### Clustering.preview_units
+
+
+**`Clustering.preview_units(self, spike_ids, spike_clusters_rel)`**
+
+Propose the units that `split(spike_ids, spike_clusters_rel)` would make, until
+`end_unit_preview()`.
+
+The units get the ids that the split would give them. They are added to
+`spikes_per_cluster`, and `displayed_spike_clusters()` returns them, so that the views can
+show them like any cluster. Nothing else changes: `spike_clusters` and `cluster_ids` are
+still those of the curation, the clusters that would be split are still there, and no
+`cluster` event is emitted. Every action, `undo()`, `redo()`, `reset()` and
+`preview_merge()` end the preview first.
+
+Return the ids of the units.
 
 ---
 
@@ -8724,7 +8784,18 @@ Array of all spike ids.
 
 **`Clustering.spikes_per_cluster`**
 
-A dictionary {cluster_id: spike_ids}.
+A dictionary {cluster_id: spike_ids}. It also has the units of `preview_units()`.
+
+---
+
+#### Clustering.unit_preview
+
+
+**`Clustering.unit_preview`**
+
+The units that `preview_units()` proposes, or None: a `Bunch` with `cluster_ids`, the
+clusters that they come from, `to`, their ids, and `groups`, the group of each unit in
+`spike_clusters_rel`, or -1 for the unit of the spikes left in a cluster.
 
 ---
 
@@ -8988,7 +9059,7 @@ Change the normalization of the correlograms.
 
 **`CorrelogramView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -9439,6 +9510,16 @@ any time.
 
 ---
 
+#### FeatureView.toggle_preview_split
+
+
+**`FeatureView.toggle_preview_split(self, checked)`**
+
+Show the clusters that the seeds would make in the other views, or the selected clusters,
+to compare them.
+
+---
+
 #### FeatureView.toggle_refine_seeds
 
 
@@ -9731,7 +9812,7 @@ When on, the view is automatically updated when the cluster selection changes.
 
 **`FiringRateView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -10006,7 +10087,7 @@ When on, the view is automatically updated when the cluster selection changes.
 
 **`HistogramView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -10274,7 +10355,7 @@ When on, the view is automatically updated when the cluster selection changes.
 
 **`ISIView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -10485,7 +10566,7 @@ When on, the view is automatically updated when the cluster selection changes.
 
 **`ManualClusteringView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -10773,7 +10854,7 @@ When on, the view is automatically updated when the cluster selection changes.
 
 **`MissedSpikesView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -11021,7 +11102,7 @@ Toggle the display of the channel ids.
 
 **`ProbeView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -11343,7 +11424,7 @@ Update the cluster colors after the cluster selection changes.
 
 **`RasterView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -11635,7 +11716,7 @@ When on, the view is automatically updated when the cluster selection changes.
 
 **`ScatterView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -11967,7 +12048,7 @@ the cluster in every bin.
 
 **`SeparabilityView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -12232,7 +12313,7 @@ Order the matrices by similarity, or else by selection order.
 
 **`SimilarityMatrixView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -13858,7 +13939,7 @@ Update the cluster colors after the cluster selection changes.
 
 **`TemplateView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -14519,7 +14600,7 @@ Update the cluster colors after the cluster selection changes.
 
 **`TraceImageView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -15353,7 +15434,7 @@ Update the cluster colors after the cluster selection changes.
 
 **`TraceView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -15998,7 +16079,7 @@ Circle the selected clusters. The markers keep the colors of the color scheme.
 
 **`UnitMapView.update_status(self)`**
 
-
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 
@@ -16169,12 +16250,9 @@ them, loaded with `spike_waveforms` in batches of `split_preview_batch_size`. A 
 previews the spikes it detects, such as the outlier preview, can have more of them drawn with
 its attribute `max_preview_waveforms`.
 
-The groups that the k-means seeds of the Feature View make are drawn in their colors: every
-displayed waveform in the color of its group, and the waveforms of more spikes of the groups that
-have fewer waveforms than the view shows for a cluster, so that a small group is seen as well as
-the others. The waveforms of the groups are mixed, so that none hides the others where they have
-the same shape. The status bar gives the number of waveforms of every group. The groups come with
-the event `split_groups_changed`, see `SeededSplitMixin`.
+While the view shows the units that the k-means seeds of the Feature View propose (see
+`UnitPreview`), it draws the individual waveforms of the overlapping units mixed, so that none
+hides the others where they have the same shape.
 
 With `toggle_show_primary_channel` checked in the view menu, the primary channel of every
 displayed cluster, as given by `best_channel`, is marked with a `*` in the cluster's color
@@ -16747,8 +16825,7 @@ Toggle the overlap of the waveforms.
 
 **`WaveformView.update_status(self)`**
 
-Show the status of the view, with the colors of the groups of the seeds of the Feature
-View.
+Show the status of the view, after the proposed units if it shows a unit preview.
 
 ---
 

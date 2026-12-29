@@ -136,3 +136,25 @@ def test_trace_view_uses_the_live_clusters(qtbot, controller):
     spikes = trace.all_spikes(0, controller.model.duration)
     assert merged in spikes.spike_clusters
     assert not np.isin(spikes.spike_clusters, [5, 6]).any()
+
+
+def test_trace_view_selection_during_a_split_preview(qtbot, controller):
+    """The units that a split would make do not exist: their cluster is selected instead."""
+    trace, _, _ = _views(controller)
+    supervisor = controller.supervisor
+    clustering = supervisor.clustering
+    trace.go_to(controller.model.spike_times[len(controller.model.spike_times) // 2])
+    box = np.array([[-1.0, -1.0], [1.0, 1.0]])
+    _, expected = trace._spikes_in_box(box)
+    cluster_id = expected[0]
+    _select(qtbot, controller, [cluster_id])
+    spike_ids = clustering.spikes_per_cluster[cluster_id]
+    assert len(spike_ids) >= 2
+    units = clustering.preview_units(spike_ids, np.arange(len(spike_ids)) % 2)
+    assert clustering.displayed_spike_clusters(spike_ids[:1])[0] in units
+    assert trace._spikes_in_box(box)[1] == expected
+
+    w, height = trace.canvas.get_size()
+    mouse_drag(qtbot, trace.canvas, (0, 0), (w, height), modifiers=('Control',))
+    supervisor.block()
+    qtbot.waitUntil(lambda: sorted(supervisor.selected) == expected)

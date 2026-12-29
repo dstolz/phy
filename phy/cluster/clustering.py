@@ -149,7 +149,13 @@ class Clustering:
         self._n_spikes = len(self._spike_clusters)
         self._spike_ids = np.arange(self._n_spikes).astype(np.int64)
         # We can pass the precomputed spikes_per_cluster dictionary for
-        # performance reasons.
+        # performance reasons. Its spikes must be in increasing order, which a cache saved after
+        # a split of several clusters in an earlier version may not respect.
+        if spikes_per_cluster:
+            spikes_per_cluster = {
+                c: ids if np.all(np.diff(ids) >= 0) else np.sort(ids)
+                for c, ids in spikes_per_cluster.items()
+            }
         self._update_cluster_ids(to_add=spikes_per_cluster)
         self._new_cluster_id_0 = int(new_cluster_id or self._spike_clusters.max() + 1)
         self._new_cluster_id = self._new_cluster_id_0
@@ -160,6 +166,9 @@ class Clustering:
 
     # The temporary merge shown by `preview_merge()`, or None.
     _merge_preview = None
+    # The units proposed with `preview_units()`, or None, and how many times it was called.
+    _unit_preview = None
+    _n_unit_previews = 0
 
     def reset(self):
         """Reset the clustering to the original clustering.
@@ -167,7 +176,7 @@ class Clustering:
         All changes are lost.
 
         """
-        self.end_merge_preview()
+        self._end_previews()
         self._undo_stack.clear()
         self._spike_clusters = self._spike_clusters_base
         self._new_cluster_id = self._new_cluster_id_0
@@ -179,7 +188,9 @@ class Clustering:
 
     @property
     def spikes_per_cluster(self):
-        """A dictionary {cluster_id: spike_ids}."""
+        """A dictionary {cluster_id: spike_ids}. It also has the units of `preview_units()`."""
+        if self._unit_preview is not None:
+            return self._unit_preview.spikes_per_cluster
         return self._spikes_per_cluster
 
     @property
@@ -241,7 +252,7 @@ class Clustering:
         Return the id of the merged cluster.
 
         """
-        self.end_merge_preview()
+        self._end_previews()
         cluster_ids = sorted({int(c) for c in cluster_ids})
         if len(cluster_ids) < 2:
             raise ValueError('A merge preview needs at least two clusters.')
@@ -272,6 +283,108 @@ class Clustering:
         self._spikes_per_cluster.pop(preview.to, None)
         self._cluster_ids = preview.cluster_ids
         return True
+
+    # Unit preview
+    # --------------------------------------------------------------------------
+
+    @property
+    def unit_preview(self):
+        """The units that `preview_units()` proposes, or None: a `Bunch` with `cluster_ids`, the
+        clusters that they come from, `to`, their ids, and `groups`, the group of each unit in
+        `spike_clusters_rel`, or -1 for the unit of the spikes left in a cluster."""
+        preview = self._unit_preview
+        if preview is None:
+            return None
+        return Bunch({name: list(preview[name]) for name in ('cluster_ids', 'to', 'groups')})
+
+    def preview_units(self, spike_ids, spike_clusters_rel):
+        """Propose the units that `split(spike_ids, spike_clusters_rel)` would make, until
+        `end_unit_preview()`.
+
+        The units get the ids that the split would give them. They are added to
+        `spikes_per_cluster`, and `displayed_spike_clusters()` returns them, so that the views can
+        show them like any cluster. Nothing else changes: `spike_clusters` and `cluster_ids` are
+        still those of the curation, the clusters that would be split are still there, and no
+        `cluster` event is emitted. Every action, `undo()`, `redo()`, `reset()` and
+        `preview_merge()` end the preview first.
+
+        Return the ids of the units.
+
+        """
+        self._end_previews()
+        spike_ids = _as_array(spike_ids).astype(np.int64)
+        rel = _as_array(spike_clusters_rel).astype(np.int64)
+        if not len(spike_ids) or len(spike_ids) != len(rel):
+            raise ValueError('A unit preview needs a group for every spike.')
+        order = np.argsort(spike_ids, kind='stable')
+        spike_ids, rel = spike_ids[order], rel[order]
+        # Work on the spikes of the split clusters only, not on every spike.
+        cluster_ids = [int(c) for c in _unique(self._spike_clusters[spike_ids])]
+        all_ids = np.sort(np.concatenate([self._spikes_per_cluster[c] for c in cluster_ids]))
+        changed, units = _extend_assignment(
+            np.searchsorted(all_ids, spike_ids),
+            self._spike_clusters[all_ids],
+            rel,
+            self.new_cluster_id(),
+        )
+        order = np.argsort(changed, kind='stable')
+        changed, units = all_ids[changed[order]], units[order]
+        spikes = _spikes_per_cluster(units, changed)
+        to = sorted(int(c) for c in spikes)
+        # `_extend_assignment()` numbers the groups first, then the spikes left in each cluster.
+        n_groups = int(rel.max() - rel.min()) + 1
+        first = self.new_cluster_id()
+        self._n_unit_previews += 1
+        self._unit_preview = Bunch(
+            cluster_ids=cluster_ids,
+            to=to,
+            groups=[int(c - first + rel.min()) if c - first < n_groups else -1 for c in to],
+            spike_ids=changed,
+            units=units,
+            spikes_per_cluster={**self._spikes_per_cluster, **spikes},
+        )
+        return list(to)
+
+    def end_unit_preview(self):
+        """Forget the units of `preview_units()`, if any. Return whether there were some."""
+        preview, self._unit_preview = self._unit_preview, None
+        return preview is not None
+
+    def displayed_spike_clusters(self, spike_ids):
+        """Return the clusters of some spikes as the views show them: the units of
+        `preview_units()`, if any, instead of the clusters that they come from."""
+        spike_ids = _as_array(spike_ids).astype(np.int64)
+        out = np.array(self._spike_clusters[spike_ids])
+        preview = self._unit_preview
+        if preview is not None and len(spike_ids):
+            index = np.searchsorted(preview.spike_ids, spike_ids)
+            index = np.minimum(index, len(preview.spike_ids) - 1)
+            found = preview.spike_ids[index] == spike_ids
+            out[found] = preview.units[index[found]]
+        return out
+
+    def displayed_clusters(self, cluster_ids):
+        """Return the clusters that the views show for some clusters: a preview replaces them by
+        the cluster that merging them would make, or by the units that splitting them would
+        make."""
+        shown = {}
+        if self._merge_preview is not None:
+            shown = {c: [self._merge_preview.to] for c in self._merge_preview.spikes}
+        elif self._unit_preview is not None:
+            shown = dict.fromkeys(self._unit_preview.cluster_ids, self._unit_preview.to)
+        return list(dict.fromkeys(d for c in cluster_ids for d in shown.get(c, (c,))))
+
+    def cluster_key(self, cluster_id):
+        """Return a key that always designates the same spikes, for a cache: the id of a cluster,
+        or the id and the number of the preview for a unit of `preview_units()`, as the next
+        preview or split may give its id to other spikes."""
+        if self._unit_preview is not None and cluster_id in self._unit_preview.to:
+            return (cluster_id, self._n_unit_previews)
+        return cluster_id
+
+    def _end_previews(self):
+        self.end_merge_preview()
+        self.end_unit_preview()
 
     # Actions
     # --------------------------------------------------------------------------
@@ -342,8 +455,10 @@ class Clustering:
 
         # We make the assignments.
         self._spike_clusters[spike_ids] = new_spike_clusters
-        # OPTIM: we update spikes_per_cluster manually.
-        new_spc = _spikes_per_cluster(new_spike_clusters, spike_ids)
+        # OPTIM: we update spikes_per_cluster manually. The spikes of a cluster are in increasing
+        # order, whatever the order of the requested spikes: their times are, too.
+        order = np.argsort(spike_ids, kind='stable')
+        new_spc = _spikes_per_cluster(new_spike_clusters[order], spike_ids[order])
         self._update_cluster_ids(to_remove=old_clusters, to_add=new_spc)
         up.all_cluster_ids = list(self.cluster_ids)
         return up
@@ -393,7 +508,7 @@ class Clustering:
         if not _is_array_like(cluster_ids):
             raise ValueError('The first argument should be a list or an array.')
 
-        self.end_merge_preview()
+        self._end_previews()
         cluster_ids = sorted(cluster_ids)
         if not set(cluster_ids) <= set(self.cluster_ids):
             raise ValueError('Some clusters do not exist.')
@@ -474,7 +589,7 @@ class Clustering:
         """
 
         assert not isinstance(spike_ids, slice)
-        self.end_merge_preview()
+        self._end_previews()
 
         # Ensure `spike_clusters_rel` is an array-like.
         if not hasattr(spike_clusters_rel, '__len__'):
@@ -545,7 +660,7 @@ class Clustering:
         up : UpdateInfo instance of the changes done by this operation.
 
         """
-        self.end_merge_preview()
+        self._end_previews()
         _, _, undo_state = self._undo_stack.back()
 
         # Retrieve the initial spike_cluster structure.
@@ -578,7 +693,7 @@ class Clustering:
         up : UpdateInfo instance of the changes done by this operation.
 
         """
-        self.end_merge_preview()
+        self._end_previews()
         # Go forward in the stack, and retrieve the new assignment.
         item = self._undo_stack.forward()
         if item is None:
