@@ -17,6 +17,7 @@ from ..visuals import (
     ImageVisual,
     LineAggGeomVisual,
     LineVisual,
+    OutlinedScatterVisual,
     PatchVisual,
     PlotAggVisual,
     PlotVisual,
@@ -124,6 +125,20 @@ def test_patch_2(qtbot, canvas_pz):
 
 def test_uniform_scatter_empty(qtbot, canvas):
     _test_visual(qtbot, canvas, UniformScatterVisual(), x=np.zeros(0), y=np.zeros(0))
+
+
+def test_outlined_scatter(qtbot, canvas_pz):
+    n = 10
+    _test_visual(
+        qtbot,
+        canvas_pz,
+        OutlinedScatterVisual(),
+        x=0.2 * np.random.randn(n),
+        y=0.2 * np.random.randn(n),
+        color=np.random.uniform(0.5, 1, (n, 4)),
+        size=np.linspace(2, 80, n),
+        data_bounds='auto',
+    )
 
 
 def test_uniform_scatter_markers(qtbot, canvas_pz):

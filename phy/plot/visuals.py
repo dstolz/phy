@@ -25,7 +25,14 @@ from phy.gui.qt import is_high_dpi
 from .base import BaseVisual
 from .gloo import gl
 from .transform import NDC
-from .utils import _get_array, _get_index, _get_pos, _get_texture, _tesselate_histogram
+from .utils import (
+    _get_array,
+    _get_index,
+    _get_pos,
+    _get_texture,
+    _load_shader,
+    _tesselate_histogram,
+)
 
 # ------------------------------------------------------------------------------
 # Utils
@@ -256,6 +263,39 @@ class ScatterVisual(BaseVisual):
         size = _get_array(marker_size, (self.n_vertices, 1))
         assert np.all(size > 0)
         self.program['a_size'] = size.astype(np.float32)
+
+
+class OutlinedScatterVisual(ScatterVisual):
+    """Scatter visual for markers that may overlap: each marker has a solid outline, a translucent
+    fill, and a thin dark edge that separates it from the markers under it.
+
+    The outline of a marker stays visible through the fill of the markers drawn over it, and the
+    dark edge separates markers of the same color. The parameters are those of `ScatterVisual`:
+    the size of a marker includes its outline, but not its edge.
+
+    """
+
+    # Width of the outline, in pixels. Markers smaller than two outlines are filled.
+    outline_width = 2.0
+    # Opacity of the inside of the markers, and of the black shade behind it that keeps the color
+    # of the marker recognizable over bright markers.
+    fill_alpha = 0.35
+    shade_alpha = 0.5
+    # Width in pixels and opacity of the dark edge around the outline. The markers have a margin
+    # of 2.5 pixels in the scatter shader: a wider edge would be cut.
+    edge_width = 1.0
+    edge_alpha = 0.8
+
+    def set_shader(self, name):
+        """Use the vertex shader of the scatter visual with another fragment shader."""
+        super().set_shader(name)
+        self.fragment_shader = _load_shader('scatter_outlined.frag')
+
+    def set_data(self, *args, **kwargs):
+        """Update the visual data."""
+        for name in ('outline_width', 'fill_alpha', 'shade_alpha', 'edge_width', 'edge_alpha'):
+            self.program[f'u_{name}'] = getattr(self, name)
+        return super().set_data(*args, **kwargs)
 
 
 class UniformScatterVisual(BaseVisual):

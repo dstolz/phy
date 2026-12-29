@@ -10920,7 +10920,11 @@ This view displays the positions of all channels on the probe, highlighting chan
 where the selected clusters belong.
 
 The size of a cluster's marker on a channel shows the amplitude of its spikes on that channel,
-relative to the largest amplitude among the selected clusters.
+relative to the largest amplitude among the selected clusters. The markers have a solid
+outline and a translucent fill, so that those that overlap can be told apart.
+
+The view can also show a single marker per cluster, at the estimated position of the cluster
+on the probe (`toggle_show_unit_positions()`).
 
 **Constructor**
 
@@ -10941,6 +10945,11 @@ relative to the largest amplitude among the selected clusters.
     Maps `cluster_id` to a tuple `(channel_ids, amplitudes)` with the amplitude of the
     cluster's spikes on some channels, or to None if it is unknown. By default, all markers
     have the same size.
+
+* `cluster_position : function`
+    Maps `cluster_id` to the estimated position `(x, y)` of the cluster, in the units of
+    `positions`, or to None or NaN if it is unknown. Without this function, the view does
+    not offer to show the clusters at their estimated positions.
 
 ---
 
@@ -10971,6 +10980,15 @@ Return the stable selected-color slot for a cluster.
 
 ---
 
+#### ProbeView.decrease_marker_size
+
+
+**`ProbeView.decrease_marker_size(self)`**
+
+Decrease the scaling parameter.
+
+---
+
 #### ProbeView.get_clusters_data
 
 
@@ -10979,6 +10997,15 @@ Return the stable selected-color slot for a cluster.
 Return a list of Bunch instances, with attributes pos and spike_ids.
 
 To override.
+
+---
+
+#### ProbeView.increase_marker_size
+
+
+**`ProbeView.increase_marker_size(self)`**
+
+Increase the scaling parameter.
 
 ---
 
@@ -10994,6 +11021,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### ProbeView.on_mouse_wheel
+
+
+**`ProbeView.on_mouse_wheel(self, e)`**
+
+Change the scaling with the wheel.
 
 ---
 
@@ -11034,6 +11070,15 @@ cluster. The selection does not change.
 
 A view with a split selection in progress, or with `previews_clusters` set to False, dims
 the other clusters instead, as redrawing it would lose what the user is doing.
+
+---
+
+#### ProbeView.reset_marker_size
+
+
+**`ProbeView.reset_marker_size(self)`**
+
+Reset the scaling to the default value.
 
 ---
 
@@ -11097,12 +11142,32 @@ Toggle the display of the channel ids.
 
 ---
 
+#### ProbeView.toggle_show_unit_positions
+
+
+**`ProbeView.toggle_show_unit_positions(self, checked)`**
+
+Show one circle per selected cluster, at its estimated position on the probe, instead
+of one on each of its channels.
+
+---
+
 #### ProbeView.update_status
 
 
 **`ProbeView.update_status(self)`**
 
 Show the status of the view, after the proposed units if it shows a unit preview.
+
+---
+
+#### ProbeView.marker_size
+
+
+**`ProbeView.marker_size`**
+
+Scale of the markers of the clusters, 1 by default. The markers of the channels shrink
+with them, but do not grow, as they would cover each other.
 
 ---
 
@@ -11121,7 +11186,7 @@ GUI is closed. To be overridden.
 
 **`ProbeView.status`**
 
-To be overridden.
+
 
 ---
 
@@ -17899,7 +17964,7 @@ follows the spikes it holds.
 **`TemplateController.get_cluster_position(self, cluster_id)`**
 
 Return the estimated position `(x, y)` of a cluster on the probe, in the units of
-the channel positions, or NaN if the cluster has no template.
+the channel positions, or NaN if the cluster has no template or does not exist.
 
 This is the center of mass of the cluster's channels, weighted by the peak-to-peak
 amplitude of its waveform on each: `sum(a_i * p_i) / sum(a_i)`, over the channels

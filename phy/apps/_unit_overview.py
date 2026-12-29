@@ -69,14 +69,33 @@ class UnitOverviewMixin:
     # Cluster values
     # -------------------------------------------------------------------------
 
-    def _unit_overview_cache(self, name):
-        """Return a dictionary `{cluster_id: value}` kept for the session. A cluster id always
-        stands for the same spikes, so its values never change."""
+    def _unit_overview_value(self, name, cluster_id, compute):
+        """Return `compute(cluster_id)`, computed once per cluster and kept for the session.
+
+        The id of a cluster always stands for the same spikes, so its values never change. The
+        exceptions are not kept: the merged cluster of a merge preview, whose id goes to the
+        next cluster created, maybe with other spikes, and the clusters without spikes, which
+        a preview hides or which an undo may bring back.
+
+        """
         caches = self.__dict__.setdefault('_unit_overview_caches', {})
-        return caches.setdefault(name, {})
+        cache = caches.setdefault(name, {})
+        cluster_id = int(cluster_id)
+        if cluster_id in cache:
+            return cache[cluster_id]
+        value = compute(cluster_id)
+        clustering = self.supervisor.clustering
+        if self._cluster_exists(cluster_id) and cluster_id < clustering.new_cluster_id():
+            cache[cluster_id] = value
+        return value
+
+    def _cluster_exists(self, cluster_id):
+        return cluster_id in self.supervisor.clustering.spikes_per_cluster
 
     def _get_cluster_template_waveform(self, cluster_id):
         """Return the waveform of a cluster estimated from its templates, or None."""
+        if not self._cluster_exists(cluster_id):
+            return None
         try:
             return self._get_similarity_waveform(cluster_id)
         except Exception as e:  # pragma: no cover
@@ -85,7 +104,7 @@ class UnitOverviewMixin:
 
     def get_cluster_position(self, cluster_id):
         """Return the estimated position `(x, y)` of a cluster on the probe, in the units of
-        the channel positions, or NaN if the cluster has no template.
+        the channel positions, or NaN if the cluster has no template or does not exist.
 
         This is the center of mass of the cluster's channels, weighted by the peak-to-peak
         amplitude of its waveform on each: `sum(a_i * p_i) / sum(a_i)`, over the channels
@@ -95,33 +114,31 @@ class UnitOverviewMixin:
         template's peak channel, in the same channel group.
 
         """
-        cache = self._unit_overview_cache('position')
-        cluster_id = int(cluster_id)
-        if cluster_id not in cache:
-            position = np.full(2, np.nan)
+
+        def compute(cluster_id):
             waveform = self._get_cluster_template_waveform(cluster_id)
-            if waveform is not None:
-                position = template_unit_position(
-                    waveform.data,
-                    np.asarray(self.model.channel_positions)[waveform.channel_ids],
-                    min_fraction=self.unit_position_min_amplitude,
-                )
-            cache[cluster_id] = position
-        return cache[cluster_id]
+            if waveform is None:
+                return np.full(2, np.nan)
+            return template_unit_position(
+                waveform.data,
+                np.asarray(self.model.channel_positions)[waveform.channel_ids],
+                min_fraction=self.unit_position_min_amplitude,
+            )
+
+        return self._unit_overview_value('position', cluster_id, compute)
 
     def get_waveform_shape(self, cluster_id):
         """Return the waveform-shape metrics of a cluster, `{name: value}`, measured on its
         template's peak channel as for the unit classifier. NaN without a template."""
-        cache = self._unit_overview_cache('shape')
-        cluster_id = int(cluster_id)
-        if cluster_id not in cache:
+
+        def compute(cluster_id):
             waveform = self._get_cluster_template_waveform(cluster_id)
             template = None if waveform is None else waveform.data
             if template is None:
-                cache[cluster_id] = dict.fromkeys(WAVEFORM_SHAPE_METRICS, np.nan)
-            else:
-                cache[cluster_id] = waveform_shape_metrics(template, self.model.sample_rate)
-        return cache[cluster_id]
+                return dict.fromkeys(WAVEFORM_SHAPE_METRICS, np.nan)
+            return waveform_shape_metrics(template, self.model.sample_rate)
+
+        return self._unit_overview_value('shape', cluster_id, compute)
 
     def _get_scatter_extra_metrics(self):
         """Return the cluster values that the scatter views compute when an axis needs them."""

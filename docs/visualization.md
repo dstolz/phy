@@ -151,6 +151,7 @@ Interactivity in all graphical views:
     * Waveform, template, trace views: change the y scaling
 * **Increase or decrease marker scaling**: alt+wheel (only in some views).
     * Scatter plots: change the marker size
+    * Probe view: change the size of the circles of the clusters
 
 **Help > Show shortcuts and commands** (`H`) lists the mouse gestures of the
 splitting views next to the keyboard shortcuts: the lasso (Feature, Amplitude
@@ -1005,6 +1006,46 @@ Snippets
 
 ```
 
+
+### Probe view
+
+This view shows the recording sites (gray discs), with a circle in the color of the cluster on each
+channel of the selected clusters, up to 20 clusters. x and y are scaled separately to fill the view.
+
+* **Size.** The diameter of a circle is proportional to the amplitude of the cluster's spikes on the
+  channel: the maximum absolute voltage of each spike, averaged over the spikes that the Waveform
+  View samples. The largest circle is the largest amplitude among the selected clusters, and very
+  small ones keep a minimum size. Without waveforms, all circles have the same size.
+* **Scale.** `alt+wheel`, or **Increase marker size** and **Decrease marker size** in the view menu,
+  scale the circles of the clusters. **Reset marker size** goes back to the default. The gray discs
+  shrink with the circles, but do not grow, since they would cover each other.
+* **Overlapping circles.** The circles of several clusters on one channel are side by side. A circle
+  has a solid outline and a translucent fill, and small circles are drawn over large ones, so that
+  you can see every circle where they overlap. Zoom in, or make the circles smaller, to separate
+  them further.
+* **Estimated positions.** **Toggle show unit positions** shows a single circle per cluster, at its
+  estimated position on the probe, instead of one on each of its channels. The position is the one of
+  the [Unit map view](#unit-map-view), with the same limits: the center of mass of the channels,
+  weighted by the amplitude of the cluster's templates. The diameter shows the cluster's largest
+  amplitude across channels. Clusters at nearly the same position are put side by side, at their
+  own depth, so their distance along x is then not the estimated one. The status bar lists the
+  clusters without a position, which are not drawn. This option is available in the Template GUI.
+* **Toggle show labels** shows the channel labels.
+
+The scale and the options are remembered.
+
+#### Keyboard shortcuts
+
+```text
+Keyboard shortcuts for ProbeView
+
+---------
+
+Keyboard shortcuts
+- change_marker_size                       alt+wheel
+
+
+```
 
 ### Amplitude view
 
