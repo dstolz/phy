@@ -376,9 +376,9 @@ behavior they verify rather than listed separately.
 - The Trace View emphasizes the spike under the mouse cursor in the Feature View
   or the Waveform View: its waveform is drawn in white over the raw traces, in
   front of a light band across every channel, and the status bar names the
-  spike. When the spike is outside the displayed interval, the Trace View goes
-  to it after the mouse rests on it for 0.3 s; **Toggle go to hovered spike** in
-  the Trace View's menu turns this off.
+  spike. When the waveform is off screen, whatever the pan and zoom of the time
+  axis, the Trace View centers on it after the mouse rests on the spike for
+  0.3 s; **Toggle go to hovered spike** in the Trace View's menu turns this off.
 - **Toggle spike blocks** in the Trace View's menu, off by default, marks the
   spikes with a block in a dark shade of the color of their cluster behind the
   traces, instead of coloring their waveforms, so the raw traces stay visible.

@@ -385,10 +385,10 @@ class TraceView(
     `set_hovered_spike()` emphasizes a spike hovered in another view, such as a point of the
     Feature View or a waveform of the Waveform View: its waveform is drawn over the traces in
     `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-    channel at its time, and the status bar names the spike. When the spike is outside the
-    displayed interval, the view goes to it once it has stayed hovered for
-    `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
-    when the GUI sets `hover_linked`, switches this off.
+    channel at its time, and the status bar names the spike. When its waveform is not entirely
+    on screen along the time axis, at the current pan and zoom, the view centers on it once it
+    has stayed hovered for `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in
+    the view menu, shown when the GUI sets `hover_linked`, switches this off.
 
     With `toggle_zoom_to_hovered_channels` checked in the view menu, the view pans vertically,
     at the current zoom, to center the channels of the clusters hovered in another view, the
@@ -495,8 +495,8 @@ class TraceView(
     # Duration in seconds of the hovered spike's waveform, set by the GUI to the duration of
     # the spike waveforms drawn over the traces.
     hovered_waveform_duration = 1e-3
-    # Whether to go to a hovered spike outside the displayed interval, and after how many
-    # seconds of hovering it.
+    # Whether to go to a hovered spike that is off screen, and after how many seconds of
+    # hovering it.
     go_to_hovered_spike = True
     go_to_hovered_spike_delay = 0.3
     # Whether to center the channels of the clusters hovered in another view, see
@@ -598,6 +598,8 @@ class TraceView(
         self._hover_zoom_timer = None
         # The spike waveforms drawn over the traces.
         self._displayed_waveforms = []
+        # Width in pixels of the left margin with the group labels, over the traces.
+        self._group_margin_width = 0.0
 
         # The spikes that can be hovered and selected.
         self.all_spikes = all_spikes
@@ -983,6 +985,13 @@ class TraceView(
         u = n - first_box - n_boxes if self.origin == 'top' else first_box
         return bottom + (u - 0.5) * step, bottom + (u + n_boxes - 0.5) * step
 
+    @staticmethod
+    def _text_width(visual, labels):
+        """Return the width in pixels of the longest of some labels drawn by a text visual."""
+        # Glyphs are half the size of their texture cell in the shader.
+        char_width = visual._tex.shape[1] / 16 * visual.font_size / 24
+        return max((len(str(label)) for label in labels), default=0) * char_width
+
     def _update_group_visuals(self):
         """Draw the background, left margin, bars and labels of the groups of channels."""
         band = getattr(self, 'group_band_visual', None)
@@ -994,6 +1003,7 @@ class TraceView(
         if not groups:
             for visual in (band, margin, text):
                 visual.hide()
+            self._group_margin_width = 0.0
             self.text_visual.program['u_label_offset'] = 0.0
             return
 
@@ -1006,9 +1016,7 @@ class TraceView(
         pos = [p for y0, y1 in extents[1::2] for p in _rectangle(-1.0, 1.0, y0, y1)]
         band.set_data(pos=np.array(pos), color=self.group_band_color)
 
-        # Widths in pixels: glyphs are half the size of their texture cell in the shader.
-        char_width = text._tex.shape[1] / 16 * text.font_size / 24
-        label_width = max(len(label) for label, _, _ in labels) * char_width
+        label_width = self._text_width(text, [label for label, _, _ in labels])
         bar_x = 3 + label_width + 3
         margin_width = bar_x + self.group_bar_width + 2
 
@@ -1030,7 +1038,8 @@ class TraceView(
             pos=np.array([(0.0, sum(self._group_extent(first, n)) / 2) for _, first, n in labels]),
             anchor=[+1.0, 0],
         )
-        self.text_visual.program['u_label_offset'] = float(margin_width)
+        self._group_margin_width = float(margin_width)
+        self.text_visual.program['u_label_offset'] = self._group_margin_width
         for visual in (band, margin, text):
             visual.show()
 
@@ -1726,10 +1735,11 @@ class TraceView(
         The spike occurs at `spike_time`, in seconds. Its waveform on the channels
         `channel_ids`, taken from the displayed traces, is drawn over them in
         `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-        channel, and the status bar names the spike and its cluster `cluster_id`. When the
-        spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
-        centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
-        Nothing happens while the view is hidden.
+        channel, and the status bar names the spike and its cluster `cluster_id`. When its
+        waveform is not entirely on screen along the time axis, because the spike is outside
+        the loaded interval or because of the pan and zoom, and `go_to_hovered_spike` is on,
+        the view centers on it, at the same zoom, once it has stayed hovered for
+        `go_to_hovered_spike_delay` seconds. Nothing happens while the view is hidden.
 
         """
         hovered = None
@@ -1760,7 +1770,7 @@ class TraceView(
         if (
             hovered is None
             or not self.go_to_hovered_spike
-            or self._in_interval(hovered.spike_time)
+            or self._is_on_screen(hovered.spike_time)
         ):
             return
         if self.go_to_hovered_spike_delay <= 0:
@@ -1773,8 +1783,7 @@ class TraceView(
         self._go_to_hovered_timer.start(int(1000 * self.go_to_hovered_spike_delay))
 
     def toggle_go_to_hovered_spike(self, checked):
-        """Go to the spike hovered in another view when it is outside the displayed
-        interval."""
+        """Go to the spike hovered in another view when it is off screen."""
         self.go_to_hovered_spike = bool(checked)
         if not checked:
             self._cancel_go_to_hovered_spike()
@@ -1782,22 +1791,69 @@ class TraceView(
     def _in_interval(self, time):
         return self._interval is not None and self._interval[0] <= time < self._interval[1]
 
+    def _uncovered_left(self):
+        """Return the left edge of the traces that are not behind the margin with the group
+        labels nor the channel labels, whose background is opaque, from -1 (left edge of the
+        view) to 1 (right edge)."""
+        covered = self._group_margin_width
+        if self.do_show_labels:
+            covered += self._text_width(self.text_visual, self.channel_labels)
+        left = -1 + 2 * covered / max(self.canvas.get_size()[0], 1)
+        # In a view so narrow that the labels take it all, behind the margin is better.
+        return left if left < 0.8 else -1.0
+
+    def _visible_times(self):
+        """Return the times at the left and right of the view: the part of the interval on
+        screen at the current pan and zoom, right of the labels."""
+        x0, _, x1, _ = self.canvas.panzoom.get_range()
+        x0 += (self._uncovered_left() + 1) / self.canvas.panzoom.zoom[0]
+        a, b = self._interval
+        return tuple(a + 0.5 * (np.clip(x, -1, 1) + 1) * (b - a) for x in (x0, x1))
+
+    def _is_on_screen(self, spike_time):
+        """Whether the waveform of a spike is entirely on screen along the time axis, or the
+        middle of it when the view is zoomed in on less than twice its duration."""
+        if self._interval is None:
+            return False
+        t0, t1 = self._visible_times()
+        half = min(0.5 * self.hovered_waveform_duration, 0.25 * (t1 - t0))
+        # The waveform is cut at the start and end of the recording.
+        first, last = max(spike_time - half, 0), min(spike_time + half, self.duration)
+        # Times are rounded to samples.
+        eps = 1e-3 * self.dt
+        return t0 - eps <= first and last <= t1 + eps
+
+    def _center_on_screen(self, time):
+        """Center the view on a time, at the current zoom, loading the traces around it, or as
+        near to the center as possible at the start and end of the recording. In a narrow view,
+        the center is the one of the part right of the labels."""
+        left = self._uncovered_left()
+        offset = (0.5 * (left + 1) if left > -0.5 else 0.0) / self.canvas.panzoom.zoom[0]
+        half = self.half_duration
+        center = time - offset * half
+        if self._restrict_interval((center - half, center + half)) != self._interval:
+            self.go_to(center)
+        # The view may show another part of the interval than its middle.
+        a, b = self._interval
+        panzoom = self.canvas.panzoom
+        panzoom.pan = (offset + 1 - 2 * (time - a) / (b - a), panzoom.pan[1])
+
     def _cancel_go_to_hovered_spike(self):
         if self._go_to_hovered_timer is not None:
             self._go_to_hovered_timer.stop()
 
     def _go_to_hovered_spike(self):
-        """Center the view on the hovered spike, if it is still hovered and outside."""
+        """Center the view on the hovered spike, if it is still hovered and off screen."""
         h = self._hovered_spike
         if (
             h is None
             or self._closed
             or not self.go_to_hovered_spike
             or not getattr(self, '_dock_visible', True)
-            or self._in_interval(h.spike_time)
+            or self._is_on_screen(h.spike_time)
         ):
             return
-        self.go_to(h.spike_time)
+        self._center_on_screen(h.spike_time)
 
     def _highlighted_spike(self):
         """Return the spike to highlight: the one under the mouse cursor in this view, else the

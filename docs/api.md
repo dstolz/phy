@@ -14480,10 +14480,11 @@ waveform of the Waveform View, or stop with `spike_id=None`.
 The spike occurs at `spike_time`, in seconds. Its waveform on the channels
 `channel_ids`, taken from the displayed traces, is drawn over them in
 `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-channel, and the status bar names the spike and its cluster `cluster_id`. When the
-spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
-centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
-Nothing happens while the view is hidden.
+channel, and the status bar names the spike and its cluster `cluster_id`. When its
+waveform is not entirely on screen along the time axis, because the spike is outside
+the loaded interval or because of the pan and zoom, and `go_to_hovered_spike` is on,
+the view centers on it, at the same zoom, once it has stayed hovered for
+`go_to_hovered_spike_delay` seconds. Nothing happens while the view is hidden.
 
 ---
 
@@ -14581,8 +14582,7 @@ Allow background lookahead for this view until the GUI is closed.
 
 **`TraceImageView.toggle_go_to_hovered_spike(self, checked)`**
 
-Go to the spike hovered in another view when it is outside the displayed
-interval.
+Go to the spike hovered in another view when it is off screen.
 
 ---
 
@@ -14832,10 +14832,10 @@ of each of these spikes.
 `set_hovered_spike()` emphasizes a spike hovered in another view, such as a point of the
 Feature View or a waveform of the Waveform View: its waveform is drawn over the traces in
 `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-channel at its time, and the status bar names the spike. When the spike is outside the
-displayed interval, the view goes to it once it has stayed hovered for
-`go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
-when the GUI sets `hover_linked`, switches this off.
+channel at its time, and the status bar names the spike. When its waveform is not entirely
+on screen along the time axis, at the current pan and zoom, the view centers on it once it
+has stayed hovered for `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in
+the view menu, shown when the GUI sets `hover_linked`, switches this off.
 
 With `toggle_zoom_to_hovered_channels` checked in the view menu, the view pans vertically,
 at the current zoom, to center the channels of the clusters hovered in another view, the
@@ -15319,10 +15319,11 @@ waveform of the Waveform View, or stop with `spike_id=None`.
 The spike occurs at `spike_time`, in seconds. Its waveform on the channels
 `channel_ids`, taken from the displayed traces, is drawn over them in
 `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-channel, and the status bar names the spike and its cluster `cluster_id`. When the
-spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
-centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
-Nothing happens while the view is hidden.
+channel, and the status bar names the spike and its cluster `cluster_id`. When its
+waveform is not entirely on screen along the time axis, because the spike is outside
+the loaded interval or because of the pan and zoom, and `go_to_hovered_spike` is on,
+the view centers on it, at the same zoom, once it has stayed hovered for
+`go_to_hovered_spike_delay` seconds. Nothing happens while the view is hidden.
 
 ---
 
@@ -15420,8 +15421,7 @@ Allow background lookahead for this view until the GUI is closed.
 
 **`TraceView.toggle_go_to_hovered_spike(self, checked)`**
 
-Go to the spike hovered in another view when it is outside the displayed
-interval.
+Go to the spike hovered in another view when it is off screen.
 
 ---
 

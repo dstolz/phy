@@ -932,10 +932,11 @@ checked there), is emphasized in the raw traces: its waveform is drawn in white
 on the best channels of its cluster, in front of a light band across every
 channel at its time, and the status bar names the spike and its cluster. This
 works for any spike, including spikes of clusters that are not selected. When
-the spike is outside the displayed interval, the Trace View centers on it once
-the mouse has rested on it for a moment. **Toggle go to hovered spike** in the
-Trace View's menu turns this off, so that only spikes inside the interval are
-emphasized; the choice is remembered across sessions.
+the waveform is not entirely on screen, because the spike is outside the
+displayed interval or because the time axis is zoomed in or panned, the Trace
+View centers on it, at the same zoom, once the mouse has rested on the spike for
+a moment. **Toggle go to hovered spike** in the Trace View's menu turns this off,
+so that the view does not move; the choice is remembered across sessions.
 
 Check **Toggle zoom to hovered channels** in the Trace View's menu to center the
 channels of a cluster while the mouse is over the Waveform View or the Feature
