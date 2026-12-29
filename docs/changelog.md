@@ -25,6 +25,12 @@ behavior they verify rather than listed separately.
   one view. The view menus of the cluster tables, empty until now, have the actions about each
   table. Plugins give their view actions an icon and a tooltip with `Actions.add()` and
   `Actions.add_view_submenu()`. See [Button bars](gui.md#button-bars).
+- **Select clusters in the Trace View**: hovering a spike highlights it, and its waveform in the
+  Waveform View and point in the Feature View; clicking it selects its cluster and keeps the spike
+  highlighted. `Ctrl+drag` draws a temporary box that selects every cluster with a spike in it.
+  `Ctrl+Shift+click` and `Ctrl+Shift+drag` add to the selection. This works for the spikes of every
+  cluster, whether or not they are colored. **Toggle highlight waveform on hover** in the view menu
+  turns the hover off. See [Trace view](visualization.md#trace-view).
 - **k-means seeds in the Feature View**: `Shift+click` on groups of spikes in any subplot, or press
   **Place k-means seeds** and click, to divide the selected clusters into one group per seed. The
   groups are computed with all the principal components on the channels that the clusters share, and

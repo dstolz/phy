@@ -9,7 +9,7 @@ import logging
 from functools import partial
 
 import numpy as np
-from phylib.utils import Bunch, emit
+from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.gui.qt import QTimer
 from phy.plot.interact import Stacked
@@ -29,6 +29,7 @@ from phy.utils.color import (
     selected_cluster_color,
 )
 
+from ._hover import HoverSpikeMixin
 from .base import BaseColorView, ManualClusteringView, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -343,7 +344,21 @@ def _iter_spike_waveforms(
             yield wave
 
 
-class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteringView):
+def _polyline_distance(x, y):
+    """Return the distance from the origin to each of several polylines, given the coordinates
+    `x`, `(n_points,)`, and `y`, `(n_points, n_lines)`, of their points."""
+    dx, dy = np.diff(x)[:, np.newaxis], np.diff(y, axis=0)
+    x, y = x[:-1, np.newaxis], y[:-1]
+    # Position of the nearest point along every segment, from 0 to 1.
+    with np.errstate(all='ignore'):
+        u = np.nan_to_num(-(x * dx + y * dy) / (dx**2 + dy**2))
+    u = np.clip(u, 0, 1)
+    return np.sqrt(((x + u * dx) ** 2 + (y + u * dy) ** 2).min(axis=0))
+
+
+class TraceView(
+    HoverSpikeMixin, ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteringView
+):
     """This view shows the raw traces along with spike waveforms.
 
     With several shanks or probes, the channels of each are grouped: a label and a colored bar
@@ -375,6 +390,16 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     Waveform, Feature or Cluster Scatter View, while the mouse is over that view (see
     `set_hovered_channels()`). It is off by default.
 
+    The spike under the mouse cursor in this view is highlighted, and the other views highlight
+    it too (see `HoverSpikeMixin`). Clicking a spike emits `select_spike`: the GUI selects its
+    cluster, and the spike stays highlighted in every view until another selection or a click
+    beside the spikes. `Ctrl+Shift+click` emits `select_more` instead, to add the cluster to the
+    selection. `Ctrl+drag` draws a temporary box and emits `request_select` with the clusters
+    that have a spike in it, or `select_more` with `Ctrl+Shift+drag`. A spike is in the box when
+    its time is, and its waveform on the best channel of its cluster passes through the box.
+    With `all_spikes`, this works for every spike of the interval, including those that the view
+    does not color.
+
     Constructor
     -----------
 
@@ -402,6 +427,13 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         The shank index of every channel, relative to its probe.
     channel_probes : array-like (optional)
         The probe index of every channel.
+    all_spikes : function (optional)
+        Maps two times `t0, t1` to a `Bunch(spike_ids, spike_times, spike_clusters)` with the
+        spikes of every cluster between them, which can be hovered and selected. By default,
+        only the displayed spikes can.
+    cluster_channels : function (optional)
+        Maps a cluster id to `(channel_ids, amplitudes)`, its best channels and their relative
+        amplitudes. Required with `all_spikes`.
 
     `channel_sort` orders the channels: `shank_depth` (the default) groups them by probe and
     shank and orders each shank by depth, `depth` orders every channel by depth, and `original`
@@ -470,6 +502,18 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     # in its menu.
     hover_linked = False
 
+    # The spikes under the mouse cursor and in the selection box, see `_spike_at()` and
+    # `_spikes_in_box()`. A spike is a few pixels wide in an interval of a quarter second.
+    hover_distance = 5
+    # Maximum number of spikes near the mouse cursor among which to find the hovered one.
+    max_hover_candidates = 200
+    # Movement in pixels from which a click becomes a drag, and `Ctrl+drag` draws a box.
+    selection_box_min_drag = 4
+    selection_box_color = (1.0, 1.0, 1.0, 0.9)
+    selection_box_fill_color = (1.0, 1.0, 1.0, 0.12)
+    # Maximum number of waveforms highlighted in the box. All the spikes count.
+    selection_box_max_waveforms = 300
+
     default_shortcuts = {
         'change_trace_size': 'ctrl+wheel',
         'switch_color_scheme': 'shift+wheel',
@@ -487,7 +531,11 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         'go_to_previous_spike': 'alt+pgup',
         'go_to_next_short_isi': 'shift+alt+pgdown',
         'narrow': 'alt++',
+        'select_cluster': 'click',
+        'select_more': 'ctrl+shift+click',
         'select_spike': 'ctrl+click',
+        'select_in_box': 'ctrl+drag',
+        'select_more_in_box': 'ctrl+shift+drag',
         'select_channel_pcA': 'shift+left click',
         'select_channel_pcB': 'shift+right click',
         'switch_origin': 'alt+o',
@@ -511,6 +559,8 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         channel_labels=None,
         channel_shanks=None,
         channel_probes=None,
+        all_spikes=None,
+        cluster_channels=None,
         **kwargs,
     ):
         self.do_show_labels = True
@@ -538,6 +588,19 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         self._hover_zoom_timer = None
         # The spike waveforms drawn over the traces.
         self._displayed_waveforms = []
+
+        # The spikes that can be hovered and selected.
+        self.all_spikes = all_spikes
+        self.cluster_channels = cluster_channels
+        # The last spike found under the mouse cursor, and the clicked spike, which stays
+        # highlighted in every view, with the timer to send it to the other views.
+        self._spike_under_mouse = None
+        self._clicked_spike = None
+        self._clicked_spike_timer = None
+        # The position and button of the last mouse press, and the selection box being drawn.
+        self._press_pos = None
+        self._press_button = None
+        self._selection_box = None
 
         # Sample rate.
         assert sample_rate > 0
@@ -669,6 +732,11 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         )
         self.group_text_visual.hide()
         self.canvas.add_visual(self.group_text_visual, exclude_origins=(self.canvas.stacked,))
+
+        # The box drawn to select clusters, over everything, in the coordinates of the canvas.
+        self.selection_box_visual = PatchVisual(primitive_type='triangles')
+        self.selection_box_visual.hide()
+        self.canvas.add_visual(self.selection_box_visual, exclude_origins=(self.canvas.stacked,))
 
         self.text_visual = TextVisual()
         _fix_coordinate_in_visual(self.text_visual, 'x')
@@ -1108,6 +1176,8 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         try:
             if interval != self._interval:
                 logger.log(5, 'Redraw the entire trace view.')
+                # Other spikes come under the mouse cursor.
+                self._end_spike_hover()
                 self._interval = interval
                 emit('is_busy', self, True)
                 try:
@@ -1172,6 +1242,7 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         self._short_isi_time = None
         # Do not leave the new selection's interval for a spike hovered before it.
         self._cancel_go_to_hovered_spike()
+        self._end_spike_hover()
         self.cluster_ids = cluster_ids
         if not cluster_ids:
             return
@@ -1182,6 +1253,16 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
         """Attach the view to the GUI."""
         super().attach(gui)
         self._add_prefetch_action()
+
+        @connect(event='close_view', sender=self)
+        def on_close_view(view, gui):
+            # The other views stop highlighting the clicked spike.
+            if self._clicked_spike_timer is not None:
+                self._clicked_spike_timer.stop()
+            if self._clicked_spike is not None:
+                self._clicked_spike = None
+                emit('spike_hovered', self, spike_id=None)
+            unconnect(on_close_view)
 
         self.actions.add(
             self.toggle_show_labels,
@@ -1261,7 +1342,13 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     def status(self):
         a, b = self._interval
         status = f'[{a:.2f}s - {b:.2f}s]. Color scheme: {self.color_scheme}.'
-        h = self._hovered_spike
+        if self._selection_box is not None and self._selection_box.corners is not None:
+            cluster_ids = self._selection_box.cluster_ids
+            n = len(cluster_ids)
+            shown = ', '.join(map(str, cluster_ids[:10])) + (', …' if n > 10 else '')
+            status += f' Box: {n} cluster{"" if n == 1 else "s"}{f" ({shown})" if n else ""}.'
+            return status
+        h = self._highlighted_spike()
         if h is not None and self._in_interval(h.spike_time):
             cluster = f' (cluster {h.cluster_id})' if h.cluster_id is not None else ''
             status += f' Spike {h.spike_id:,}{cluster}.'
@@ -1697,38 +1784,68 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             return
         self.go_to(h.spike_time)
 
-    def _hovered_spike_samples(self):
-        """Return the samples `(i0, i1)` of the hovered spike's waveform in the displayed
-        traces, or None. The waveform is centered on the spike, as the spike waveforms drawn
-        over the traces, and cut at the edges of the interval."""
-        h = self._hovered_spike
+    def _highlighted_spike(self):
+        """Return the spike to highlight: the one under the mouse cursor in this view, else the
+        one hovered in another view, else the clicked one, or None."""
+        if self._hovered_spike_id is not None and self._spike_under_mouse is not None:
+            return self._spike_under_mouse
+        return self._hovered_spike if self._hovered_spike is not None else self._clicked_spike
+
+    def _n_samples_waveform(self):
+        """Number of samples of the waveform of a spike, before and in total."""
+        ns = max(2, int(round(self.hovered_waveform_duration * self.sample_rate)))
+        return ns // 2, ns
+
+    def _spike_samples(self, spike_times):
+        """Return the samples of spikes in the displayed traces, some possibly outside."""
+        s0 = int(round(self._interval[0] * self.sample_rate))
+        return np.round(np.asarray(spike_times) * self.sample_rate).astype(np.int64) - s0
+
+    def _waveform_samples(self, h):
+        """Return the samples `(i0, i1)` of a spike's waveform in the displayed traces, or None.
+        The waveform is centered on the spike, as the spike waveforms drawn over the traces, and
+        cut at the edges of the interval."""
         data = self._traces_data
         if h is None or data is None or not self._in_interval(h.spike_time):
             return None
-        sr = self.sample_rate
-        ns = max(2, int(round(self.hovered_waveform_duration * sr)))
-        k = ns // 2
-        s = int(round(h.spike_time * sr)) - int(round(self._interval[0] * sr))
+        k, ns = self._n_samples_waveform()
+        s = int(self._spike_samples(h.spike_time))
         i0, i1 = max(s - k, 0), min(s - k + ns, len(data))
         return (i0, i1) if i1 - i0 >= 2 else None
 
+    def _hovered_spike_samples(self):
+        """Return the samples of the waveform of the highlighted spike, or None."""
+        return self._waveform_samples(self._highlighted_spike())
+
     def _update_hovered_spike_visual(self):
-        """Draw the hovered spike's waveform and band, or hide them."""
+        """Draw the waveforms of the spikes in the selection box, or the waveform of the
+        highlighted spike and its band, or hide them."""
         band, wave = getattr(self, 'hover_band_visual', None), getattr(self, 'hover_visual', None)
         if band is None or wave is None:
             return
-        samples = self._hovered_spike_samples()
         db = getattr(self, 'data_bounds', None)
+        box = self._selection_box
+        if box is not None and box.corners is not None:
+            band.hide()
+            self._draw_highlighted_waveforms(box.spikes)
+            return
+        h = self._highlighted_spike()
+        samples = self._hovered_spike_samples()
         if samples is None or db is None:
             band.hide()
             wave.hide()
+            return
+        self._draw_highlighted_waveforms([h])
+        # The mouse cursor shows where a spike hovered in this view is.
+        if h is self._spike_under_mouse and self._hovered_spike_id is not None:
+            band.hide()
             return
         i0, i1 = samples
         t0 = self._interval[0]
         x0, x1 = t0 + i0 * self.dt, t0 + (i1 - 1) * self.dt
         # A waveform of a millisecond is a few pixels wide in an interval of a quarter second:
         # the band is at least `hovered_spike_band_width` pixels wide, at the current zoom.
-        x0, x1 = self._band_x(x0, x1, self._hovered_spike.spike_time)
+        x0, x1 = self._band_x(x0, x1, h.spike_time)
         # Not `canvas.update_visual()`, which would set the channel of every vertex: the band
         # is outside the channels' layout.
         band.set_data(
@@ -1737,24 +1854,319 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
             data_bounds=(db[0], -1.0, db[2], 1.0),
         )
         band.show()
-        channel_ids = self._hovered_spike.channel_ids
-        if not len(channel_ids):
+
+    def _draw_highlighted_waveforms(self, spikes):
+        """Draw the waveforms of some spikes, taken from the displayed traces, over the others."""
+        wave = self.hover_visual
+        wave.reset_batch()
+        empty = True
+        for h in spikes:
+            samples = self._waveform_samples(h)
+            if samples is None or not len(h.channel_ids):
+                continue
+            i0, i1 = samples
+            n_samples, n_channels = i1 - i0, len(h.channel_ids)
+            t = np.tile(self._interval[0] + self.dt * np.arange(i0, i1), (n_channels, 1))
+            y = np.asarray(self._traces_data[i0:i1, h.channel_ids], dtype=np.float64).T
+            ranks = self.channel_y_ranks[h.channel_ids]
+            wave.add_batch_data(
+                box_index=np.repeat(ranks[:, np.newaxis], n_samples, axis=0),
+                x=t,
+                y=y,
+                color=self.hovered_spike_color,
+                data_bounds=self.data_bounds,
+            )
+            empty = False
+        if empty:
             wave.hide()
             return
-        n_samples, n_channels = i1 - i0, len(channel_ids)
-        t = np.tile(t0 + self.dt * np.arange(i0, i1), (n_channels, 1))
-        y = np.asarray(self._traces_data[i0:i1, channel_ids], dtype=np.float64).T
-        box_index = np.repeat(self.channel_y_ranks[channel_ids][:, np.newaxis], n_samples, axis=0)
-        wave.reset_batch()
-        wave.add_batch_data(
-            box_index=box_index,
-            x=t,
-            y=y,
-            color=self.hovered_spike_color,
-            data_bounds=db,
-        )
         self.canvas.update_visual(wave)
         wave.show()
+
+    # Spikes under the mouse cursor
+    # -------------------------------------------------------------------------
+
+    def _spikes_between(self, t0, t1):
+        """Return the spikes that can be hovered and selected between two times, a Bunch with
+        `spike_ids`, `spike_times` and `spike_clusters`."""
+        t0, t1 = max(t0, self._interval[0]), min(t1, self._interval[1])
+        if self.all_spikes is not None:
+            return self.all_spikes(t0, t1)
+        waves = [
+            (w.spike_id, w.start_time + self.dt * (len(w.data) // 2), w.spike_cluster)
+            for w in self._displayed_waveforms
+        ]
+        waves = [w for w in waves if t0 <= w[1] <= t1]
+        ids, times, clusters = zip(*waves) if waves else ((), (), ())
+        return Bunch(
+            spike_ids=np.array(ids, dtype=np.int64),
+            spike_times=np.array(times, dtype=np.float64),
+            spike_clusters=np.array(clusters, dtype=np.int64),
+        )
+
+    def _channels_of_cluster(self, cluster_id):
+        """Return the channels of the waveforms of a cluster and their relative amplitudes."""
+        channel_ids, amplitudes = (), None
+        if self.cluster_channels is not None:
+            channel_ids, amplitudes = self.cluster_channels(cluster_id)
+        else:
+            for w in self._displayed_waveforms:
+                if w.spike_cluster == cluster_id:
+                    channel_ids, amplitudes = w.channel_ids, w.get('channel_amps', None)
+                    break
+        channel_ids = np.asarray(channel_ids, dtype=np.int64).ravel()
+        if amplitudes is None or len(amplitudes) != len(channel_ids):
+            amplitudes = np.ones(len(channel_ids))
+        return channel_ids, np.asarray(amplitudes, dtype=np.float64).ravel()
+
+    def _channel_transform(self, channel_ids):
+        """Return the center and the half height of the boxes of channels, before zoom, between
+        which the traces go from the middle to the top of the data bounds."""
+        ranks = self.channel_y_ranks[channel_ids]
+        centers = sum(self._group_extent(ranks, 1)) / 2
+        return centers, self.scaling * 0.95 / self.n_channels
+
+    def _spike_at(self, pos):
+        """Return the spike under a mouse position, a Bunch with `spike_id`, `spike_time`,
+        `channel_ids`, `cluster_id` and `channel_id`, the channel under the cursor, or None.
+
+        A spike is under the cursor when its waveform passes within `hover_distance` pixels of
+        it, or when the cursor is in its block (see `toggle_spike_blocks`). The displayed spikes
+        are found first. Among spikes equally near, such as overlapping ones, the spike of the
+        cluster with the highest relative amplitude on that channel is chosen.
+
+        """
+        data, db = self._traces_data, getattr(self, 'data_bounds', None)
+        if data is None or db is None or self._interval is None:
+            return None
+        mouse = np.asarray(self.canvas.window_to_ndc(pos), dtype=np.float64).ravel()[:2]
+        scale = self._hover_pixel_scale()
+        if not (scale > 0).all():
+            return None
+        # Seconds per pixel.
+        spp = 0.5 * (db[2] - db[0]) / scale[0]
+        time = db[0] + 0.5 * (mouse[0] + 1) * (db[2] - db[0])
+        margin = self.hover_distance * spp + self.hovered_waveform_duration
+        spikes = self._spikes_between(time - margin, time + margin)
+        order = np.argsort(np.abs(spikes.spike_times - time), kind='stable')
+        displayed = {w.spike_id for w in self._displayed_waveforms}
+        channels = {}
+        best = None
+        for i in order[: self.max_hover_candidates]:
+            spike_id, cluster_id = int(spikes.spike_ids[i]), int(spikes.spike_clusters[i])
+            if cluster_id not in channels:
+                channel_ids, amplitudes = self._channels_of_cluster(cluster_id)
+                channels[cluster_id] = (
+                    channel_ids,
+                    amplitudes,
+                    *self._channel_transform(channel_ids),
+                )
+            channel_ids, amplitudes, centers, half = channels[cluster_id]
+            h = Bunch(
+                spike_id=spike_id,
+                spike_time=float(spikes.spike_times[i]),
+                channel_ids=channel_ids,
+                cluster_id=cluster_id,
+            )
+            samples = self._waveform_samples(h)
+            if samples is None or not len(channel_ids):
+                continue
+            i0, i1 = samples
+            # The waveform in pixels, relative to the cursor.
+            x = (self._interval[0] + self.dt * np.arange(i0, i1) - time) / spp
+            y = np.asarray(data[i0:i1, channel_ids], dtype=np.float64)
+            y = centers + half * (2 * (y - db[1]) / ((db[3] - db[1]) or 1.0) - 1)
+            distance = _polyline_distance(x, (y - mouse[1]) * scale[1])
+            is_displayed = spike_id in displayed
+            if is_displayed and self._do_show_spike_blocks:
+                t0, t1 = time + x[0] * spp, time + x[-1] * spp
+                t0, t1 = self._band_x(t0, t1, 0.5 * (t0 + t1), self.spike_block_min_width)
+                low, high = self._group_extent(self.channel_y_ranks[channel_ids], 1)
+                if t0 <= time <= t1:
+                    distance[(low <= mouse[1]) & (mouse[1] <= high)] = 0
+            cost = distance + self.hover_distance * (1 - amplitudes)
+            cost[distance > self.hover_distance] = np.inf
+            j = int(np.argmin(cost))
+            if not np.isfinite(cost[j]):
+                continue
+            key = (not is_displayed, cost[j])
+            if best is None or key < best[0]:
+                h.channel_id = int(channel_ids[j])
+                best = (key, h)
+        return None if best is None else best[1]
+
+    def _hover_target(self, pos):
+        h = self._spike_at(pos)
+        if h is None:
+            return None
+        self._spike_under_mouse = h
+        return h.spike_id, f'spike {h.spike_id:,}', self.hovered_spike_color
+
+    def _on_own_spike_hovered(self):
+        self._update_hovered_spike_visual()
+        if not self._closed:
+            self.canvas.update()
+            self.update_status()
+
+    def _end_spike_hover(self):
+        hovered = self._hovered_spike_id is not None
+        super()._end_spike_hover()
+        # The other views go back to the clicked spike.
+        if hovered:
+            self.send_clicked_spike()
+
+    # Clicked spike
+    # -------------------------------------------------------------------------
+
+    @property
+    def clicked_spike_id(self):
+        """The clicked spike, which stays highlighted in every view, or None."""
+        return None if self._clicked_spike is None else self._clicked_spike.spike_id
+
+    def _set_clicked_spike(self, h):
+        if h is None and self._clicked_spike is None:
+            return
+        self._clicked_spike = h
+        self._on_own_spike_hovered()
+        if h is not None:
+            self.send_clicked_spike()
+            return
+        if self._clicked_spike_timer is not None:
+            self._clicked_spike_timer.stop()
+        emit('spike_hovered', self, spike_id=None)
+
+    def clear_clicked_spike(self):
+        """Stop highlighting the clicked spike in every view."""
+        self._set_clicked_spike(None)
+
+    def send_clicked_spike(self):
+        """Highlight the clicked spike, if any, in the other views, once they have handled the
+        current event: they stop highlighting spikes when they plot a new selection, or when a
+        spike is no longer hovered."""
+        if self._clicked_spike is None or self._closed:
+            return
+        if self._clicked_spike_timer is None:
+            self._clicked_spike_timer = QTimer()
+            self._clicked_spike_timer.setSingleShot(True)
+            self._clicked_spike_timer.timeout.connect(self._send_clicked_spike)
+        self._clicked_spike_timer.start(0)
+
+    def _send_clicked_spike(self):
+        # A spike hovered meanwhile comes first.
+        if (
+            self._clicked_spike is not None
+            and not self._closed
+            and self._hovered_spike_id is None
+            and self._hovered_spike is None
+        ):
+            emit('spike_hovered', self, spike_id=self._clicked_spike.spike_id)
+
+    # Selection box
+    # -------------------------------------------------------------------------
+
+    def _spikes_in_box(self, corners):
+        """Return the spikes in a box, given two opposite corners in canvas coordinates before
+        zoom: a list of Bunch as in `_spike_at()`, and the sorted list of their clusters.
+
+        A spike is in the box when its time is, and when its waveform on the best channel of its
+        cluster passes through the box. The waveforms spread over many channels: the other
+        channels would add clusters whose spikes are centered outside the box.
+
+        """
+        data, db = self._traces_data, getattr(self, 'data_bounds', None)
+        if data is None or db is None or not len(data):
+            return [], []
+        (x0, y0), (x1, y1) = np.min(corners, axis=0), np.max(corners, axis=0)
+        t0, t1 = (db[0] + 0.5 * (x + 1) * (db[2] - db[0]) for x in (x0, x1))
+        spikes = self._spikes_between(t0, t1)
+        k, ns = self._n_samples_waveform()
+        offsets = np.arange(-k, ns - k)
+        # The samples in the box, and the ones around them.
+        first, last = (int(s) for s in self._spike_samples([t0, t1]))
+        out, cluster_ids = [], []
+        for cluster_id in np.unique(spikes.spike_clusters):
+            channel_ids, amplitudes = self._channels_of_cluster(cluster_id)
+            if not len(channel_ids):
+                continue
+            channel_id = int(channel_ids[np.argmax(amplitudes)])
+            center, half = self._channel_transform(channel_id)
+            # The bottom and top of the box in the units of the traces.
+            low, high = (
+                db[1] + 0.5 * ((y - center) / half + 1) * (db[3] - db[1]) for y in (y0, y1)
+            )
+            index = np.flatnonzero(spikes.spike_clusters == cluster_id)
+            samples = self._spike_samples(spikes.spike_times[index])[:, np.newaxis] + offsets
+            valid = (samples >= max(first - 1, 0)) & (samples <= min(last + 1, len(data) - 1))
+            values = np.asarray(data[:, channel_id])[np.clip(samples, 0, len(data) - 1)]
+            bottom = np.where(valid, values, np.inf).min(axis=1)
+            top = np.where(valid, values, -np.inf).max(axis=1)
+            index = index[(bottom <= high) & (top >= low)]
+            if not len(index):
+                continue
+            cluster_ids.append(int(cluster_id))
+            out.extend(
+                Bunch(
+                    spike_id=int(spikes.spike_ids[i]),
+                    spike_time=float(spikes.spike_times[i]),
+                    channel_ids=channel_ids,
+                    cluster_id=int(cluster_id),
+                    channel_id=channel_id,
+                )
+                for i in index
+            )
+        return out, cluster_ids
+
+    def _drag_selection_box(self, pos):
+        """Draw the selection box up to a mouse position, and highlight the spikes in it."""
+        box = self._selection_box
+        if np.abs(np.subtract(pos, self._press_pos)).max() < self.selection_box_min_drag:
+            # Dragging back to the start cancels the box.
+            box.corners, box.spikes, box.cluster_ids = None, [], []
+        else:
+            end = np.asarray(self.canvas.window_to_ndc(pos), dtype=np.float64).ravel()[:2]
+            box.corners = np.array([box.origin, end])
+            spikes, box.cluster_ids = self._spikes_in_box(box.corners)
+            box.spikes = spikes[: self.selection_box_max_waveforms]
+        self._update_selection_box_visual()
+        self._update_hovered_spike_visual()
+        self.canvas.update()
+        self.update_status()
+
+    def _end_selection_box(self):
+        """Remove the selection box, and return it if there was one."""
+        box, self._selection_box = self._selection_box, None
+        if box is None or box.corners is None:
+            return None
+        self._update_selection_box_visual()
+        self._update_hovered_spike_visual()
+        self.canvas.update()
+        self.update_status()
+        return box
+
+    def _update_selection_box_visual(self):
+        """Draw the selection box, or hide it."""
+        visual, box = self.selection_box_visual, self._selection_box
+        if box is None or box.corners is None:
+            visual.hide()
+            return
+        (x0, y0), (x1, y1) = box.corners.min(axis=0), box.corners.max(axis=0)
+        # The outline is one pixel wide at the current zoom.
+        px, py = 1.0 / self._hover_pixel_scale()
+        rectangles = [
+            (x0, x1, y0, y1),
+            (x0, x1, y0, y0 + py),
+            (x0, x1, y1 - py, y1),
+            (x0, x0 + px, y0, y1),
+            (x1 - px, x1, y0, y1),
+        ]
+        pos = [
+            p
+            for a, b, c, d in rectangles
+            for p in ((a, c), (b, c), (a, d), (a, d), (b, c), (b, d))
+        ]
+        color = [self.selection_box_fill_color] * 6 + [self.selection_box_color] * (len(pos) - 6)
+        visual.set_data(pos=np.array(pos), color=np.array(color))
+        visual.show()
 
     # Channels hovered in another view
     # -------------------------------------------------------------------------
@@ -1886,40 +2298,102 @@ class TraceView(ScalingMixin, BaseColorView, SplitSelectionMixin, ManualClusteri
     # Spike selection
     # -------------------------------------------------------------------------
 
-    def on_mouse_click(self, e):
-        """Select a cluster by clicking on a spike."""
-        if 'Control' in e.modifiers:
-            # Get mouse position in NDC.
-            box_id, _ = self.canvas.stacked.box_map(e.pos)
-            channel_id = np.nonzero(self.channel_y_ranks == box_id)[0]
-            # Find the spike and cluster closest to the mouse.
-            db = self.data_bounds
-            # Get the information about the displayed spikes.
-            wt = [(t, s, c, ch) for t, s, c, ch in self._waveform_times if channel_id in ch]
-            if not wt:
-                return
-            # Get the time coordinate of the mouse position.
-            mouse_pos = self.canvas.panzoom.window_to_ndc(e.pos)
-            mouse_time = Range(NDC, db).apply(mouse_pos)[0][0]
-            # Get the closest spike id.
-            times, spike_ids, spike_clusters, channel_ids = zip(*wt)
-            i = np.argmin(np.abs(np.array(times) - mouse_time))
-            # Raise the select_spike event.
-            spike_id = spike_ids[i]
-            cluster_id = spike_clusters[i]
-            emit(
-                'select_spike',
-                self,
-                channel_id=channel_id,
-                spike_id=spike_id,
-                cluster_id=cluster_id,
+    def _nearest_displayed_spike(self, pos, channel_id):
+        """Return the displayed spike nearest in time to a mouse position on a channel, as in
+        `_spike_at()`, or None."""
+        wt = [w for w in self._waveform_times if w[3] is not None and channel_id in w[3]]
+        if not wt:
+            return None
+        mouse_pos = self.canvas.panzoom.window_to_ndc(pos)
+        mouse_time = Range(NDC, self.data_bounds).apply(mouse_pos)[0][0]
+        start_time, spike_id, cluster_id, channel_ids = min(
+            wt, key=lambda w: abs(w[0] - mouse_time)
+        )
+        return Bunch(
+            spike_id=int(spike_id),
+            spike_time=float(start_time) + self._n_samples_waveform()[0] * self.dt,
+            channel_ids=np.asarray(channel_ids, dtype=np.int64),
+            cluster_id=int(cluster_id),
+            channel_id=channel_id,
+        )
+
+    def _channel_at(self, pos):
+        """Return the channel whose box is nearest to a mouse position."""
+        box_id, _ = self.canvas.stacked.box_map(pos)
+        return int(np.nonzero(self.channel_y_ranks == box_id)[0][0])
+
+    def on_mouse_press(self, e):
+        """Start drawing a selection box with `Ctrl+left drag`. Any other button cancels it."""
+        self._end_selection_box()
+        self._press_pos = np.asarray(e.pos, dtype=np.float64)
+        self._press_button = e.button
+        if e.button == 'Left' and e.modifiers in (('Control',), ('Shift', 'Control')):
+            origin = np.asarray(self.canvas.window_to_ndc(e.pos), dtype=np.float64)
+            self._selection_box = Bunch(
+                origin=origin.ravel()[:2],
+                add='Shift' in e.modifiers,
+                corners=None,
+                spikes=[],
+                cluster_ids=[],
             )
 
-        if 'Shift' in e.modifiers:
-            # Get mouse position in NDC.
-            box_id, _ = self.canvas.stacked.box_map(e.pos)
-            channel_id = int(np.nonzero(self.channel_y_ranks == box_id)[0][0])
+    def on_mouse_move(self, e):
+        """Draw the selection box, or highlight the spike under the mouse cursor."""
+        if self._selection_box is not None and e.button == 'Left':
+            self._drag_selection_box(e.pos)
+            return
+        self._update_spike_hover(e)
+
+    def on_mouse_release(self, e):
+        """Select the clusters with spikes in the selection box."""
+        if self._selection_box is None or e.button != 'Left':
+            return
+        if self._selection_box.corners is not None:
+            self._drag_selection_box(e.pos)
+        box = self._end_selection_box()
+        if box is None or not box.cluster_ids:
+            return
+        self.clear_clicked_spike()
+        emit('select_more' if box.add else 'request_select', self, box.cluster_ids)
+
+    def on_key_press(self, e):
+        """Cancel the selection box with Escape."""
+        if e.key == 'Escape':
+            self._end_selection_box()
+
+    def on_mouse_click(self, e):
+        """Select the cluster of a spike by clicking on it, or a channel with `Shift+click`."""
+        control, shift = 'Control' in e.modifiers, 'Shift' in e.modifiers
+        if shift and not control:
+            channel_id = self._channel_at(e.pos)
             emit('select_channel', self, channel_id=channel_id, button=e.button)
+            return
+        # Neither a quick drag (pan, zoom, selection box) nor the release of a button after
+        # another one was pressed is a click.
+        if self._press_pos is None or e.button != self._press_button:
+            return
+        if np.abs(np.subtract(e.pos, self._press_pos)).max() >= self.selection_box_min_drag:
+            return
+        if not control and (e.button != 'Left' or e.modifiers):
+            return
+        h = self._spike_at(e.pos)
+        if h is None and control and not shift:
+            h = self._nearest_displayed_spike(e.pos, self._channel_at(e.pos))
+        if h is None:
+            if not control:
+                self.clear_clicked_spike()
+            return
+        self._set_clicked_spike(h)
+        if shift:
+            emit('select_more', self, [h.cluster_id])
+            return
+        emit(
+            'select_spike',
+            self,
+            channel_id=h.channel_id,
+            spike_id=h.spike_id,
+            cluster_id=h.cluster_id,
+        )
 
     def on_mouse_wheel(self, e):  # pragma: no cover
         """Scroll through the data with alt+wheel."""
@@ -1988,7 +2462,12 @@ class TraceImageView(TraceView):
         super().__init__(**kwargs)
 
         # The image has its own colormap, and no groups of channels nor spikes.
-        excluded = ('trace_color_scheme', 'do_show_groups', 'do_show_spike_blocks')
+        excluded = (
+            'trace_color_scheme',
+            'do_show_groups',
+            'do_show_spike_blocks',
+            'highlight_waveform_on_hover',
+        )
         self.state_attrs = tuple(a for a in self.state_attrs if a not in excluded)
         self.state_attrs += ('origin', 'auto_scale')
         self.local_state_attrs += (
@@ -2095,3 +2574,20 @@ class TraceImageView(TraceView):
     def _set_scaling_value(self, value):
         self.scaling = value
         self.plot(update_traces=True)
+
+    # Mouse
+    # -------------------------------------------------------------------------
+
+    # The image shows no spike to hover or select, and has no channel boxes.
+
+    def on_mouse_press(self, e):
+        pass
+
+    def on_mouse_move(self, e):
+        pass
+
+    def on_mouse_release(self, e):
+        pass
+
+    def on_mouse_click(self, e):
+        pass

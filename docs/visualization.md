@@ -877,6 +877,27 @@ some orders, such as ordering every channel by depth, can hide them. The margin
 covers the start of the traces; turn **Toggle show groups** off in the view
 menu to remove it. The choice is remembered across sessions.
 
+Select clusters directly from the traces:
+
+- **Hover** a spike to highlight it in white here, in the Waveform View and in
+  the Feature View. The status bar names the spike and its cluster. The selection
+  does not change. **Toggle highlight waveform on hover** in the view menu turns
+  this off.
+- **Click** a spike to select its cluster. The clicked spike stays highlighted in
+  the three views, with a light band at its time in the Trace View, until you
+  select other clusters or click beside the spikes.
+- **`Ctrl+Shift+click`** a spike to add its cluster to the selection.
+- **`Ctrl+drag`** draws a temporary box that selects every cluster with a spike in
+  it, and **`Ctrl+Shift+drag`** adds these clusters to the selection. While you
+  draw, the spikes in the box are highlighted and the status bar lists their
+  clusters. `Escape`, or dragging back to the start, cancels the box.
+
+A spike is in the box when its time is, and when its waveform on the best channel
+of its cluster passes through the box: draw the box around the channels where the
+spikes are the largest. All this works for the spikes of every cluster, including
+noise clusters and clusters whose spikes are not colored; press `alt+s` to color
+them all.
+
 To inspect short interspike intervals, open a Correlogram View and press
 `shift+alt+pgdown` in the Trace View, or choose **Go to next short isi** from
 its menu. This jumps to the first spike of the next pair whose interval is
@@ -934,6 +955,10 @@ Keyboard shortcuts
 - navigate                                 alt+wheel
 - select_channel_pcA                       shift+left click
 - select_channel_pcB                       shift+right click
+- select_cluster                           click
+- select_in_box                            ctrl+drag
+- select_more                              ctrl+shift+click
+- select_more_in_box                       ctrl+shift+drag
 - select_spike                             ctrl+click
 - switch_color_scheme                      shift+wheel
 - switch_origin                            alt+o

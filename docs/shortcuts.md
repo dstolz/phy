@@ -311,6 +311,10 @@ Keyboard shortcuts
 - navigate                                 alt+wheel
 - select_channel_pcA                       shift+left click
 - select_channel_pcB                       shift+right click
+- select_cluster                           click
+- select_in_box                            ctrl+drag
+- select_more                              ctrl+shift+click
+- select_more_in_box                       ctrl+shift+drag
 - select_spike                             ctrl+click
 - switch_color_scheme                      shift+wheel
 - switch_origin                            alt+o
