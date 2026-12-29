@@ -3403,15 +3403,35 @@ class BaseController:
             return (shank,)
         return (int(probes[channel_id]), shank)
 
+    def _get_matrix_similarity_names(self):
+        """Return the names of the similarity functions that the similarity matrix view offers.
+
+        The peak channel similarity gives 1 to every cluster that it lists, so a matrix of it
+        does not compare the clusters. It is used only when there is no other function, as in
+        controllers without templates.
+
+        """
+        names = [name for name in self.similarity_functions if name != 'peak_channel']
+        return names or list(self.similarity_functions)
+
+    def _get_matrix_similarities(self, cluster_ids, name=None):
+        """Return the similarities that the similarity matrix view shows: by default, those of
+        the current similarity function, or of the first one that the view offers."""
+        name = name or self.similarity
+        names = self._get_matrix_similarity_names()
+        return self.get_pairwise_similarities(
+            cluster_ids, name=name if name in names else names[0]
+        )
+
     def create_similarity_matrix_view(self):
         """Create a view of the similarities between the selected clusters."""
         cluster_shank = None
         if getattr(self.model, 'channel_shanks', None) is not None:
             cluster_shank = self._get_cluster_shank
         view = SimilarityMatrixView(
-            similarities=self.get_pairwise_similarities,
+            similarities=self._get_matrix_similarities,
             cluster_shank=cluster_shank,
-            similarity_names=lambda: list(self.similarity_functions),
+            similarity_names=self._get_matrix_similarity_names,
         )
 
         def highlight_rows(cluster_ids):

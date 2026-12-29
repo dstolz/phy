@@ -1329,6 +1329,10 @@ metrics. The title bar shows the name of the metric, or the value of the cell un
 its metric. This changes the matrix only: the similarity view keeps its ranking and its selected
 clusters. Choosing a metric in the **Select** menu applies it to the matrix again.
 
+The matrix does not offer the peak channel metric, which gives 1 to every cluster it lists. While
+the similarity view uses that metric, the matrix shows the first of the others, primary channel in
+the Template GUI. Only a GUI with no other metric, such as the Kwik GUI, shows it in the matrix.
+
 The cell of a row and a column is the similarity of the cluster of the column to the cluster of
 the row. The built-in metrics compare every pair. A metric added by a plugin leaves a cell empty when it does not list
 the pair. All matrices share one color scale, from 0 (dark purple) to 1 (yellow); negative values
