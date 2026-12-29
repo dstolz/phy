@@ -8,7 +8,7 @@ import logging
 from html import escape
 
 import numpy as np
-from phylib.utils import Bunch, connect, unconnect
+from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.gui.qt import QKeySequence, Qt
 from phy.plot.visuals import ScatterVisual
@@ -47,6 +47,19 @@ def _features_on_channels(bunch, channel_ids):
     return out
 
 
+def _color_mark(color):
+    r, g, b = (int(255 * c) for c in color[:3])
+    return f'<span style="color: rgb({r}, {g}, {b});">&#9670;</span>&nbsp;'
+
+
+def groups_legend(colors, counts, rich=False):
+    """Return the number of spikes of every group for a status bar, each next to a mark in the color
+    of the group if `rich` is True."""
+    if not rich:
+        return ' + '.join(f'{n:,}' for n in counts)
+    return '&nbsp; '.join(f'{_color_mark(c)}{n:,}' for c, n in zip(colors, counts))
+
+
 class SeededSplitMixin:
     """Split the selected clusters into groups around seeds, for the Feature View.
 
@@ -64,6 +77,12 @@ class SeededSplitMixin:
     new cluster per group, from every spike of the selected clusters. The centers of the groups are
     those found with the displayed spikes, so a displayed spike goes to the cluster of the group in
     which it is drawn.
+
+    The view emits `split_groups_changed(view, groups)` when the groups change, so that the Waveform
+    View draws the waveforms in their colors. `groups` is None when there are none, or a Bunch with
+    `cluster_ids`, the clusters that are divided, `colors` and `counts`, the color and the number of
+    displayed spikes of every group, `displayed`, a dict `{cluster_id: (spike_ids, labels)}` with the
+    group of the displayed spikes, and `get_labels(spike_ids)`, see `_spikes_in_seed_groups()`.
 
     A seed is stored as the spikes it was made of, so that it stays valid when the displayed
     channels or the scaling change. The seeds are removed when other clusters are selected.
@@ -100,6 +119,8 @@ class SeededSplitMixin:
         self._seed_data = None
         # The groups, from the second seed.
         self._seed_groups = None
+        # Whether the other views have groups to draw.
+        self._seed_groups_sent = False
         # Whether a click without `Shift` places a seed.
         self._placing_seeds = False
         # The last message that told what to do next.
@@ -313,12 +334,59 @@ class SeededSplitMixin:
         groups = self._seed_groups
         return groups.labels[np.searchsorted(groups.spike_ids, spike_ids)]
 
+    def _spikes_in_seed_groups(self, spike_ids):
+        """Return the group of any spikes: the index of a seed, or -1 for a spike without features
+        on the channels of the groups. These are the groups that the split action makes.
+
+        Return None without groups, or if the features of the spikes that this view does not display
+        are not available.
+
+        """
+        groups = self._seed_groups
+        if groups is None:
+            return None
+        spike_ids = np.asarray(spike_ids, dtype=np.int64)
+        labels = np.full(len(spike_ids), -1, dtype=np.int64)
+        shown = np.isin(spike_ids, groups.spike_ids)
+        labels[shown] = self._seed_labels(spike_ids[shown])
+        if not shown.all():
+            others = spike_ids[~shown]
+            x = None
+            if self.spike_features is not None:
+                x = self.spike_features(others, [int(c) for c in groups.channel_ids])
+            if x is None:
+                return None
+            x = np.asarray(x, dtype=np.float64).reshape((len(others), -1))
+            labels[~shown] = nearest_centers(x, groups.centers)
+        return labels
+
+    def _send_seed_groups(self):
+        """Let the other views of the GUI draw the groups, or stop drawing them."""
+        groups = self._seed_groups
+        if self.gui is None or (groups is None and not self._seed_groups_sent):
+            return
+        self._seed_groups_sent = groups is not None
+        if groups is not None:
+            displayed = {}
+            for cluster_id, spike_ids in self._displayed_spikes_by_cluster():
+                spike_ids = np.unique(np.asarray(spike_ids, dtype=np.int64))
+                displayed[cluster_id] = (spike_ids, self._seed_labels(spike_ids))
+            groups = Bunch(
+                cluster_ids=self._seed_cluster_ids,
+                colors=[selected_cluster_color(seed.color_index, 1.0) for seed in self._seeds],
+                counts=groups.counts,
+                displayed=displayed,
+                get_labels=self._spikes_in_seed_groups,
+            )
+        emit('split_groups_changed', self, groups=groups)
+
     def _on_seeds_changed(self):
         self._update_seed_groups()
         self._draw_seed_groups()
         self._draw_seeds()
         self.canvas.update()
         self.update_status()
+        self._send_seed_groups()
 
     def _draw_seeds(self):
         """Draw the seeds in every subplot, over the spikes."""
@@ -387,19 +455,12 @@ class SeededSplitMixin:
         color of every seed, with these colors if `rich` is True."""
         if not self._seeds:
             return ''
-
-        def mark(seed):
-            if not rich:
-                return ''
-            r, g, b = (int(255 * c) for c in selected_cluster_color(seed.color_index)[:3])
-            return f'<span style="color: rgb({r}, {g}, {b});">&#9670;</span>&nbsp;'
-
+        colors = [selected_cluster_color(seed.color_index) for seed in self._seeds]
         groups = self._seed_groups
         if groups is None:
-            return f'{mark(self._seeds[0])}1 seed, place at least 2'
-        counts = [f'{mark(s)}{n:,}' for s, n in zip(self._seeds, groups.counts)]
+            return f'{_color_mark(colors[0]) if rich else ""}1 seed, place at least 2'
         method = 'k-means' if self.refine_seeds else 'nearest seed'
-        status = f'{method}: {("&nbsp; " if rich else " + ").join(counts)} spikes shown'
+        status = f'{method}: {groups_legend(colors, groups.counts, rich=rich)} spikes shown'
         if groups.n_missing:
             status += f', {groups.n_missing:,} without features'
         return status
@@ -542,7 +603,16 @@ class SeededSplitMixin:
             if self._seeds and self._seed_cluster_ids.intersection(up.deleted or ()):
                 self.clear_seeds()
 
+        @connect(event='request_split_groups')
+        def on_request_split_groups(sender):
+            # A view that was just added draws the groups that are already there.
+            if self._seed_groups is not None and getattr(sender, 'gui', None) is self.gui:
+                self._send_seed_groups()
+
         @connect(event='close_view', sender=self)
         def on_close_view(view, gui):
+            self._seed_groups = None
+            self._send_seed_groups()
             unconnect(on_cluster)
+            unconnect(on_request_split_groups)
             unconnect(on_close_view)

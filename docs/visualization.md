@@ -646,7 +646,16 @@ To split clusters into two or more groups at once, place a seed on each group of
    subplot, and the status bar of the view gives the number of displayed spikes next to each color.
    A right click (`Shift+right click` without the button) removes the nearest seed, and
    **Clear k-means seeds** removes them all.
-3. Press `K` to make one cluster of each group. This is one undo step.
+3. Compare the waveforms of the groups in the Waveform View, which draws them in the same colors.
+4. Press `K` to make one cluster of each group. This is one undo step.
+
+The Waveform View shows as many waveforms of each group as it shows for a cluster
+(`controller.n_spikes_waveforms`), if the Feature View displays that many spikes of the group, so
+that a small group is seen as well as a large one. Its status bar gives their number next to each
+color. The waveforms of the groups are mixed, so that none hides the others: the groups have the
+same shape where their colors are mixed, and differ where one color stands out. Only the individual
+waveforms have the colors of the groups, not the mean waveforms and the templates. The waveforms in
+gray are those of spikes in no group.
 
 The groups are not those of one subplot. They are computed with all the principal components on the
 channels that the selected clusters share (8 at most), so two groups can overlap in a subplot and
