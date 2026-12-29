@@ -95,3 +95,44 @@ class ProbePositionTests(MinimalControllerTests, unittest.TestCase):
         missing = int(max(self.cluster_ids)) + 1000
         assert np.all(np.isnan(controller.get_cluster_position(missing)))
         assert missing not in controller._unit_overview_caches.get('position', {})
+
+    def test_split_preview_positions_are_not_kept(self):
+        """The ids of the units of a split preview may go to other spikes afterwards."""
+        controller, supervisor = self.controller, self.supervisor
+        clustering = supervisor.clustering
+        view = self.probe_view
+        # The spikes of two clusters far from each other.
+        ids = [int(c) for c in self.cluster_ids]
+        depths = [controller.get_probe_depth(c) for c in ids]
+        a, b = ids[int(np.argmin(depths))], ids[int(np.argmax(depths))]
+        spikes = {c: clustering.spikes_per_cluster[c] for c in (a, b)}
+        spike_ids = np.concatenate([spikes[a], spikes[b]])
+        groups = np.repeat([0, 1], [len(spikes[a]), len(spikes[b])])
+        expected = [np.array(controller.get_cluster_position(c)) for c in (a, b)]
+        assert not np.allclose(*expected)
+        view.actions.get('toggle_show_unit_positions').trigger()
+        try:
+            self._select(a, b)
+            # The second preview, then the split, swap the two groups.
+            for swap in (False, True):
+                to = clustering.preview_units(spike_ids, 1 - groups if swap else groups)
+                assert not set(to) & set(clustering.cluster_ids.tolist())
+                view.on_select(cluster_ids=to)
+                assert view.cluster_visual.n_vertices == 2
+                assert 'unknown' not in view.status
+                positions = [controller.get_cluster_position(c) for c in to]
+                np.testing.assert_allclose(positions, expected[::-1] if swap else expected)
+                assert not set(to) & set(controller._unit_overview_caches['position'])
+            clustering.end_unit_preview()
+            # The clusters that were previewed keep their positions.
+            np.testing.assert_allclose(controller.get_cluster_position(a), expected[0])
+            supervisor.split(spike_ids, 1 - groups)
+            supervisor.block()
+            assert set(to) <= set(clustering.cluster_ids.tolist())
+            np.testing.assert_allclose(
+                [controller.get_cluster_position(c) for c in to], expected[::-1]
+            )
+            self.undo()
+        finally:
+            clustering.end_unit_preview()
+            view.actions.get('toggle_show_unit_positions').trigger()
