@@ -32,7 +32,7 @@ _AMPLITUDES = {0: 90.0, 1: 50.1, 2: 50.0, 10: 80.0, 11: None, 20: float('nan'), 
 def make_supervisor(qtbot, tempdir):
     guis = []
 
-    def make(amplitudes=_AMPLITUDES):
+    def make(amplitudes=_AMPLITUDES, **kwargs):
         gui = GUI(position=(200, 100), size=(500, 500), config_dir=tempdir)
         guis.append(gui)
         gui.set_default_actions()
@@ -41,6 +41,7 @@ def make_supervisor(qtbot, tempdir):
             cluster_groups=dict(_GROUPS),
             cluster_metrics={'Amplitude': amplitudes.get} if amplitudes else None,
             similarity=lambda cluster_id: [],
+            **kwargs,
         )
         s.attach(gui)
         with qtbot.waitExposed(gui):
@@ -241,6 +242,97 @@ def test_dialog_choices_are_remembered(make_supervisor):
     supervisor = make_supervisor()
     assert supervisor.noise_rules == rules
     assert _open(supervisor).rules() == rules
+
+
+# ------------------------------------------------------------------------------
+# Clusters predicted good
+# ------------------------------------------------------------------------------
+
+# The checked rules match 1, 10 and 30. 30 has no prediction.
+_PREDICTIONS = {1: ('mua', 0.9), 2: ('good', 0.9), 10: ('good', 0.4)}
+
+
+def test_dialog_skip_predicted_good(make_supervisor, qtbot):
+    supervisor = make_supervisor(label_suggestions=_PREDICTIONS.get)
+    before = _groups(supervisor)
+    dialog = _open(supervisor)
+    box = dialog.skip_predicted_good
+    assert box.isEnabled() and not box.isChecked()
+    assert 'predicted good' not in dialog.apply_checked.toolTip()
+    box.setChecked(True)
+    assert 'except those predicted good' in dialog.apply_checked.toolTip()
+    assert 'except those predicted good' in dialog.rows['few_spikes'].apply.toolTip()
+
+    # The prediction counts, not the group: 1 is good but predicted mua.
+    qtbot.mouseClick(dialog.apply_checked, Qt.LeftButton)
+    supervisor.block()
+    assert _noise(supervisor) == {1, 30}
+    assert 'Moved 2 clusters' in dialog.message.text()
+    assert '1 were good, 0 mua' in dialog.message.text()
+    assert 'Left out 1 predicted good.' in dialog.message.text()
+    supervisor.actions.undo()
+    supervisor.block()
+    assert _groups(supervisor) == before
+
+    # The button of one rule leaves them out too.
+    qtbot.mouseClick(dialog.rows['high_amplitude'].apply, Qt.LeftButton)
+    supervisor.block()
+    assert _noise(supervisor) == {1}
+
+    # Without the option, the predictions do not matter.
+    box.setChecked(False)
+    qtbot.mouseClick(dialog.apply_checked, Qt.LeftButton)
+    supervisor.block()
+    assert _noise(supervisor) == {1, 10, 30}
+
+
+def test_dialog_skip_predicted_good_waits_for_predictions(make_supervisor, qtbot):
+    done = {1, 10}
+    supervisor = make_supervisor(
+        label_suggestions=_PREDICTIONS.get, has_label_suggestion_result=done.__contains__
+    )
+    before = _groups(supervisor)
+    dialog = _open(supervisor)
+    dialog.skip_predicted_good.setChecked(True)
+    qtbot.mouseClick(dialog.apply_checked, Qt.LeftButton)
+    supervisor.block()
+    assert _groups(supervisor) == before
+    assert not supervisor.is_dirty()
+    assert 'Nothing changed: 1 of the clusters' in dialog.message.text()
+
+    # The classifier is done with 30, without a prediction.
+    done.add(30)
+    qtbot.mouseClick(dialog.apply_checked, Qt.LeftButton)
+    supervisor.block()
+    assert _noise(supervisor) == {1, 30}
+
+
+def test_skip_predicted_good_is_remembered(make_supervisor, qtbot):
+    supervisor = make_supervisor(label_suggestions=_PREDICTIONS.get)
+    _open(supervisor).skip_predicted_good.setChecked(True)
+    supervisor.gui.close()
+
+    # A dataset without predictions: the box is off, and the rules apply to all clusters.
+    supervisor = make_supervisor()
+    dialog = _open(supervisor)
+    assert not dialog.skip_predicted_good.isEnabled()
+    assert not dialog.skip_predicted_good.isChecked()
+    # Asking for the option explicitly changes nothing.
+    assert supervisor.apply_noise_rules(skip_predicted_good=True) is None
+    assert _noise(supervisor) == set()
+    assert 'no prediction for this dataset' in dialog.message.text()
+    qtbot.mouseClick(dialog.apply_checked, Qt.LeftButton)
+    supervisor.block()
+    assert _noise(supervisor) == {1, 10, 30}
+    supervisor.gui.close()
+
+    # That dataset did not change the choice.
+    supervisor = make_supervisor(label_suggestions=_PREDICTIONS.get)
+    assert _open(supervisor).skip_predicted_good.isChecked()
+    # The commands apply to all clusters.
+    supervisor.actions.run('nh', '50')
+    supervisor.block()
+    assert _noise(supervisor) == {1, 10}
 
 
 def test_noise_rules_action(make_supervisor):

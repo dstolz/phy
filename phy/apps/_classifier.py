@@ -288,6 +288,11 @@ class UnitClassifierSession:
                 return None
         return self._suggestions[cluster_id]
 
+    def has_result(self, cluster_id):
+        """Whether the suggestion of a cluster was computed, even if it has none. It never is
+        after a failure disabled the classifier."""
+        return int(cluster_id) in self._suggestions
+
     def suggested_group(self, cluster_id):
         """Cluster metric: the suggested group."""
         suggestion = self.suggestion(cluster_id)

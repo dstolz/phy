@@ -14,6 +14,7 @@ from phylib.utils._misc import read_tsv, write_tsv
 from pytest import fixture, importorskip, raises
 
 from phy.apps import phycli
+from phy.cluster._noise_rules import default_noise_rule
 from phy.cluster._unit_classifier import CLASSES, CORRECTION_WEIGHT
 from phy.cluster.supervisor import BULK_ACCEPTED_FIELD
 
@@ -871,6 +872,11 @@ def test_controller_suggestions_computed_between_gui_events(qtbot, trained, temp
         assert not classifier._suggestions
         assert sorted(classifier._pending) == cluster_ids
         assert supervisor.get_label_suggestion(cluster_ids[0]) is None
+        assert not supervisor.has_label_suggestion_result(cluster_ids[0])
+        # The noise rules do not take a cluster that may be predicted good.
+        rule = default_noise_rule('few_spikes', direction='above', threshold=1)
+        assert supervisor.apply_noise_rules([rule], skip_predicted_good=True) is None
+        assert 'Nothing changed' in gui.status_message
 
         # Saving at this point keeps the training entry for when the features are there.
         supervisor.move('good', [unsorted[0]])
@@ -894,6 +900,7 @@ def test_controller_suggestions_computed_between_gui_events(qtbot, trained, temp
         model = supervisor.cluster_view._model
         for cluster_id in cluster_ids:
             group, confidence = supervisor.get_label_suggestion(cluster_id)
+            assert supervisor.has_label_suggestion_result(cluster_id)
             assert model.row_by_id(cluster_id)[SUGGESTION_COLUMN] == group
             assert model.row_by_id(cluster_id)[CONFIDENCE_COLUMN] == round(confidence, 3)
         entry = _stored_entry(store, classifier)

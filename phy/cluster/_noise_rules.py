@@ -1180,13 +1180,23 @@ class NoiseRulesDialog(QDialog):
     rules_changed = pyqtSignal(object)
     # Emitted with the rules to apply.
     apply_requested = pyqtSignal(object)
+    # Emitted when the user changes whether the clusters predicted good are left out.
+    skip_predicted_good_changed = pyqtSignal(bool)
     # Emitted with the trim rule when the user changes it, and to apply it.
     trim_rule_changed = pyqtSignal(object)
     trim_requested = pyqtSignal(object)
     # Emitted when the user starts or stops the outlier preview, with whether it starts.
     preview_requested = pyqtSignal(bool)
 
-    def __init__(self, rules, trim_rule=None, can_trim=True, parent=None):
+    def __init__(
+        self,
+        rules,
+        trim_rule=None,
+        can_trim=True,
+        parent=None,
+        skip_predicted_good=False,
+        has_predictions=False,
+    ):
         super().__init__(parent)
         self.setObjectName('noise-rules')
         self.setWindowTitle('Noise rules')
@@ -1206,12 +1216,22 @@ class NoiseRulesDialog(QDialog):
             row.threshold.valueChanged.connect(self._on_change)
             row.apply.clicked.connect(lambda _, row=row: self.apply_requested.emit((row.rule(),)))
 
+        self.skip_predicted_good = QCheckBox('Only clusters not predicted good', self)
+        # Without predictions, the box shows that the rules apply to all clusters.
+        self.skip_predicted_good.setChecked(skip_predicted_good and has_predictions)
+        self.skip_predicted_good.setEnabled(has_predictions)
+        self.skip_predicted_good.setToolTip(
+            'Leave out the clusters that the unit classifier predicts to be good (`pred` '
+            'column), whichever button applies the rules'
+            if has_predictions
+            else 'Unavailable: the unit classifier has no prediction for this dataset'
+        )
+        self.skip_predicted_good.toggled.connect(self._on_skip_change)
+        layout.addWidget(self.skip_predicted_good)
+
         buttons = QHBoxLayout()
         layout.addLayout(buttons)
         self.apply_checked = QPushButton('Apply checked rules', self)
-        self.apply_checked.setToolTip(
-            'Mark every cluster that matches at least one checked rule as noise'
-        )
         self.apply_checked.clicked.connect(
             lambda: self.apply_requested.emit(tuple(r for r in self.rules() if r.enabled))
         )
@@ -1291,6 +1311,10 @@ class NoiseRulesDialog(QDialog):
         self._update_buttons()
         self.rules_changed.emit(self.rules())
 
+    def _on_skip_change(self, checked):
+        self._update_buttons()
+        self.skip_predicted_good_changed.emit(checked)
+
     def _on_trim_change(self, *args):
         self._update_trim_button()
         self.trim_rule_changed.emit(self.trim_row.rule())
@@ -1318,10 +1342,14 @@ class NoiseRulesDialog(QDialog):
 
     def _update_buttons(self):
         rules = self.rules()
+        skipped = ', except those predicted good' if self.skip_predicted_good.isChecked() else ''
         for rule in rules:
             self.rows[rule.name].apply.setToolTip(
-                f'Mark every cluster with {rule.condition} as noise'
+                f'Mark every cluster with {rule.condition} as noise{skipped}'
             )
+        self.apply_checked.setToolTip(
+            f'Mark every cluster that matches at least one checked rule as noise{skipped}'
+        )
         self.apply_checked.setEnabled(any(rule.enabled for rule in rules))
 
 
