@@ -439,6 +439,10 @@ class TraceView(
     cluster_channels : function (optional)
         Maps a cluster id to `(channel_ids, amplitudes)`, its best channels and their relative
         amplitudes. Required with `all_spikes`.
+    displayed_cluster : function (optional)
+        Maps a spike id to the cluster to name with the hovered or clicked spike in the status
+        bar: during a preview, the views show clusters that do not exist yet and cannot be
+        selected. By default, the cluster of `all_spikes`.
 
     `channel_sort` orders the channels: `shank_depth` (the default) groups them by probe and
     shank and orders each shank by depth, `depth` orders every channel by depth, and `original`
@@ -566,6 +570,7 @@ class TraceView(
         channel_probes=None,
         all_spikes=None,
         cluster_channels=None,
+        displayed_cluster=None,
         **kwargs,
     ):
         self.do_show_labels = True
@@ -596,6 +601,7 @@ class TraceView(
 
         # The spikes that can be hovered and selected.
         self.all_spikes = all_spikes
+        self.displayed_cluster = displayed_cluster
         self.cluster_channels = cluster_channels
         # The last spike found under the mouse cursor, and the clicked spike, which stays
         # highlighted in every view, with the timer to send it to the other views.
@@ -1355,7 +1361,11 @@ class TraceView(
             return status
         h = self._highlighted_spike()
         if h is not None and self._in_interval(h.spike_time):
-            cluster = f' (cluster {h.cluster_id})' if h.cluster_id is not None else ''
+            cluster_id = h.cluster_id
+            if self.displayed_cluster is not None:
+                # Not kept with the spike: a preview may start or end while it stays clicked.
+                cluster_id = self.displayed_cluster(h.spike_id)
+            cluster = f' (cluster {cluster_id})' if cluster_id is not None else ''
             status += f' Spike {h.spike_id:,}{cluster}.'
         return status
 

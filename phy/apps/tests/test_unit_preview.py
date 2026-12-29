@@ -24,7 +24,7 @@ from phy.cluster.views import (
     TraceView,
     WaveformView,
 )
-from phy.plot.tests import mouse_click
+from phy.plot.tests import mouse_click, mouse_move
 
 from .test_base import MyModel, _mock_controller
 from .test_feature_seeds import _place_seeds, _two_units
@@ -442,6 +442,51 @@ def test_hovered_spike_of_a_unit(session):
     assert s.view(WaveformView)._linked_hover.cluster_id == to[1]
     assert s.controller._get_hover_spike_waveform(spike_id).cluster_id == to[1]
     emit('spike_hovered', s.view(AmplitudeView), spike_id=None)
+
+
+def test_spike_hovered_in_the_trace_view(session):
+    """The Trace View names the unit of the spike like the other views, but a click selects its
+    cluster, as the unit does not exist yet."""
+    s = session
+    trace, waveform_view = s.view(TraceView), s.view(WaveformView)
+    trace.hover_delay = 0
+    waveform_view.waveforms_type = 'waveforms'
+    w, h = trace.canvas.get_size()
+
+    def find_spike():
+        for x in range(5, w - 5, 3):
+            for y in range(5, h - 5, 3):
+                found = trace._spike_at((x, y))
+                if found is not None and s.clustering.spike_clusters[found.spike_id] == _CLUSTER:
+                    return (x, y), found.spike_id
+        raise AssertionError('No spike of the cluster in the Trace View.')
+
+    pos, spike_id = find_spike()
+    to = s.place_seeds()
+    unit = int(s.clustering.displayed_spike_clusters([spike_id])[0])
+    assert unit in to
+    mouse_move(s.qtbot, trace.canvas, pos)
+    s.qtbot.waitUntil(lambda: trace._hovered_spike_id == spike_id)
+    assert f'Spike {spike_id:,} (cluster {unit}).' in trace.status
+    assert waveform_view._linked_hover.cluster_id == unit
+    assert trace._spike_at(pos).cluster_id == _CLUSTER
+
+    # The clicked spike stays highlighted: its name follows the preview.
+    mouse_click(s.qtbot, trace.canvas, pos)
+    s.supervisor.block()
+    s.wait()
+    assert s.supervisor.selected == [_CLUSTER] and trace.clicked_spike_id == spike_id
+    assert s.previewed() == _PREVIEWED and f'(cluster {unit})' in trace.status
+    action = s.feature_view.actions.get('Preview the split in the other views')
+    action.trigger()
+    s.wait()
+    assert f'Spike {spike_id:,} (cluster {_CLUSTER}).' in trace.status
+    action.trigger()
+    s.wait()
+    assert f'(cluster {unit})' in trace.dock.status
+    s.supervisor.actions.split()
+    s.supervisor.block()
+    assert s.clustering.spike_clusters[spike_id] == unit and f'(cluster {unit})' in trace.status
 
 
 def test_views_during_the_preview(small_session):

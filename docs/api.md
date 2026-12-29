@@ -14897,6 +14897,11 @@ does not color.
     Maps a cluster id to `(channel_ids, amplitudes)`, its best channels and their relative
     amplitudes. Required with `all_spikes`.
 
+* `displayed_cluster : function (optional)`
+    Maps a spike id to the cluster to name with the hovered or clicked spike in the status
+    bar: during a preview, the views show clusters that do not exist yet and cannot be
+    selected. By default, the cluster of `all_spikes`.
+
 `channel_sort` orders the channels: `shank_depth` (the default) groups them by probe and
 shank and orders each shank by depth, `depth` orders every channel by depth, and `original`
 keeps the order of the data. The **Channel order** submenu of the view menu changes it, and
