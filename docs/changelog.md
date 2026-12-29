@@ -468,6 +468,8 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- **Preview merge** no longer fails with an error when **Toggle show primary channel** is on in the
+  Waveform View, nor when a Waveform View is hidden behind another tab.
 - The title bar of every view shows the name of the view again. It had no width since docks can be
   made narrower.
 - **Toggle mean waveforms** in the menu of the Waveform View is checked whenever the mean waveforms
