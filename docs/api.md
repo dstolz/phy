@@ -2817,6 +2817,17 @@ Raise an internal event and call `on_xxx()` on attached objects.
 
 ---
 
+#### BaseCanvas.free_visual_data
+
+
+**`BaseCanvas.free_visual_data(self, visual)`**
+
+Delete the vertex buffers of a visual on the GPU at the next frame refresh. Call it
+just before giving the visual new data, which is put in new buffers: the old ones would
+otherwise stay in memory. Only visuals with a lot of data that changes often need it.
+
+---
+
 #### BaseCanvas.get_size
 
 
@@ -4737,6 +4748,17 @@ Enable lasso in the canvas.
 **`PlotCanvas.enable_panzoom(self)`**
 
 Enable pan zoom in the canvas.
+
+---
+
+#### PlotCanvas.free_visual_data
+
+
+**`PlotCanvas.free_visual_data(self, visual)`**
+
+Delete the vertex buffers of a visual on the GPU at the next frame refresh. Call it
+just before giving the visual new data, which is put in new buffers: the old ones would
+otherwise stay in memory. Only visuals with a lot of data that changes often need it.
 
 ---
 
@@ -15951,7 +15973,7 @@ larger cluster overflow their subplot, and subplots overlap when the waveforms a
 up. A box drawn, moved or resized applies to the channel with the most displayed waveforms
 passing through it, wherever they are drawn. On a tie, it keeps its channel, or else takes
 the channel whose zero line is nearest. The displayed waveforms
-that pass through every box turn orange at once. Shortly after the boxes last change, the
+that pass through every box turn orange at once, in front of the others. Shortly after the boxes last change, the
 view tests every spike of the cluster in the background, shows how many pass (the
 captured spikes) and what proportion of the cluster they are, and draws the captured
 waveforms over the others, at most `split_preview_max_spikes` of them. The split then
@@ -15961,9 +15983,11 @@ split color, as the count finds them: see `spikes_in_split_boxes()`.
 
 Conversely, a lasso drawn in another view, such as the feature or amplitude view, is
 previewed here: the displayed waveforms of the spikes inside the lasso are drawn in the
-split color, and so are the waveforms of the spikes inside the lasso that the other view
-shows and this view does not, at most `split_preview_max_spikes` of them, loaded with
-`spike_waveforms` in batches of `split_preview_batch_size`.
+split color, in front of the others, and so are the waveforms of the spikes inside the lasso
+that the other view shows and this view does not, at most `split_preview_max_spikes` of
+them, loaded with `spike_waveforms` in batches of `split_preview_batch_size`. A tool that
+previews the spikes it detects, such as the outlier preview, can have more of them drawn with
+its attribute `max_preview_waveforms`.
 
 With `toggle_show_primary_channel` checked in the view menu, the primary channel of every
 displayed cluster, as given by `best_channel`, is marked with a `*` in the cluster's color

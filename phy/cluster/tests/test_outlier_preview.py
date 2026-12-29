@@ -725,6 +725,24 @@ def test_outlier_preview_without_waveforms(make_supervisor, qtbot, features):
     np.testing.assert_array_equal(preview.spike_ids, _OUTLIERS[0])
 
 
+def test_outlier_preview_tells_when_not_all_are_drawn(make_supervisor, qtbot):
+    supervisor = make_supervisor()
+
+    class WaveformView:
+        waveforms_type = 'waveforms'
+
+    supervisor.gui._views.append(view := WaveformView())
+    try:
+        preview = _start(supervisor, qtbot)
+        assert len(preview.spike_ids) == 5
+        assert 'draws' not in preview.panel.summary.text()
+        preview.max_preview_waveforms = 4
+        preview.update()
+        assert preview.panel.summary.text().endswith('The Waveform View draws about 4 of them.')
+    finally:
+        supervisor.gui._views.remove(view)
+
+
 def test_trim_with_all_criteria(make_supervisor, qtbot):
     """The rule of the dialog moves the missing spikes and the slow deflections of every
     cluster, with either distance."""

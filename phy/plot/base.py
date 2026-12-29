@@ -676,6 +676,25 @@ class BaseCanvas(QOpenGLWindow):
         """Register a function to be called at the next frame refresh (in paintGL())."""
         self._next_paint_callbacks.append(f)
 
+    def free_visual_data(self, visual):
+        """Delete the vertex buffers of a visual on the GPU at the next frame refresh. Call it
+        just before giving the visual new data, which is put in new buffers: the old ones would
+        otherwise stay in memory. Only visuals with a lot of data that changes often need it."""
+        buffers = [
+            attribute.data
+            for attribute in visual.program._attributes.values()
+            # A buffer without a handle has not been drawn yet, it is not on the GPU.
+            if isinstance(attribute.data, gloo.VertexBuffer) and attribute.data._handle > -1
+        ]
+
+        def _delete():
+            # The OpenGL context is current here.
+            for buffer in buffers:
+                buffer.delete()
+
+        if buffers:
+            self.on_next_paint(_delete)
+
     def initializeGL(self):
         """Create the scene."""
         # Enable transparency.

@@ -364,8 +364,10 @@ the selected clusters** in the Noise rules dialog) shows what the rule above wou
 selected clusters before anything changes. While the preview is on:
 
 * The spikes that the rule would move are drawn in orange in every view, like the spikes inside a
-  lasso. The Waveform View also draws the waveforms of outliers that are not in its sample of
-  spikes (show the individual waveforms, not the mean waveforms, to see them).
+  lasso, in front of the other spikes. The Waveform View also draws the waveforms of all the
+  outliers that are not in its sample of spikes (show the individual waveforms, not the mean
+  waveforms, to see them). It draws up to 10,000 of them
+  (`OutlierPreview.max_preview_waveforms`), and the window tells when there are more.
 * The **Outlier preview** window shows the three thresholds as sliders, with the number of
   outliers and what proportion of the cluster they are. **Drag a slider**, or **scroll the mouse
   wheel over it**, and the orange spikes follow at once. Uncheck a criterion to ignore it.

@@ -88,6 +88,9 @@ class OutlierPreview:
     # Seconds without a change of the rule before it is repeated: the passes after the first one
     # compute the values of the spikes again, and must not slow down the sliders.
     repeat_delay = 0.3
+    # At most this many waveforms of outliers that a Waveform View does not have in its own
+    # sample of spikes are drawn there, instead of `WaveformView.split_preview_max_spikes`.
+    max_preview_waveforms = 10000
     # At most this many passes have their number of outliers in the panel.
     max_passes_shown = 8
     # Modifiers of the mouse wheel that changes the target threshold in a Waveform View.
@@ -565,11 +568,14 @@ class OutlierPreview:
         return ' '.join(parts)
 
     def _views_hint(self):
-        """Tell how to see the outliers when no Waveform View can draw them."""
+        """Tell how to see the outliers when no Waveform View can draw them, or when there are
+        too many to draw them all."""
         gui = self.gui
         views = [v for v in (gui.views if gui is not None else ()) if _is_waveform_view(v)]
         if views and all(getattr(v, 'waveforms_type', None) != 'waveforms' for v in views):
             return ' Show the individual waveforms in the Waveform View to see them there.'
+        if views and len(self._ids) > self.max_preview_waveforms:
+            return f' The Waveform View draws about {self.max_preview_waveforms:,} of them.'
         return ''
 
     def _show_summary(self):

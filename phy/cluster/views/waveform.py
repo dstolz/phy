@@ -26,6 +26,7 @@ from phy.plot.visuals import (  # noqa
     PlotAggVisual,
     PlotVisual,
     TextVisual,
+    UniformPlotVisual,
     UniformScatterVisual,
     _max,
     _min,
@@ -418,7 +419,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     up. A box drawn, moved or resized applies to the channel with the most displayed waveforms
     passing through it, wherever they are drawn. On a tie, it keeps its channel, or else takes
     the channel whose zero line is nearest. The displayed waveforms
-    that pass through every box turn orange at once. Shortly after the boxes last change, the
+    that pass through every box turn orange at once, in front of the others. Shortly after the boxes last change, the
     view tests every spike of the cluster in the background, shows how many pass (the
     captured spikes) and what proportion of the cluster they are, and draws the captured
     waveforms over the others, at most `split_preview_max_spikes` of them. The split then
@@ -428,9 +429,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
 
     Conversely, a lasso drawn in another view, such as the feature or amplitude view, is
     previewed here: the displayed waveforms of the spikes inside the lasso are drawn in the
-    split color, and so are the waveforms of the spikes inside the lasso that the other view
-    shows and this view does not, at most `split_preview_max_spikes` of them, loaded with
-    `spike_waveforms` in batches of `split_preview_batch_size`.
+    split color, in front of the others, and so are the waveforms of the spikes inside the lasso
+    that the other view shows and this view does not, at most `split_preview_max_spikes` of
+    them, loaded with `spike_waveforms` in batches of `split_preview_batch_size`. A tool that
+    previews the spikes it detects, such as the outlier preview, can have more of them drawn with
+    its attribute `max_preview_waveforms`.
 
     With `toggle_show_primary_channel` checked in the view menu, the primary channel of every
     displayed cluster, as given by `best_channel`, is marked with a `*` in the cluster's color
@@ -550,6 +553,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     # Captured spikes of the split boxes, drawn over the displayed waveforms.
     split_capture_color = (1.0, 0.4, 0.1, 0.5)
     # At most this many captured waveforms are drawn, evenly spread among the captured spikes.
+    # The same limit holds for the waveforms of the split preview of another view, unless the
+    # source of the preview has its own limit, `max_preview_waveforms`.
     split_preview_max_spikes = 1000
     # Seconds after the last change of the boxes before every spike of the cluster is tested.
     split_preview_delay = 0.25
@@ -663,6 +668,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self._preview_targets = ()
         self._preview_wave_cache = {}
         self._preview_waves = ()
+        # What the visual of these waveforms holds, not to upload the same ones again.
+        self._preview_waves_key = None
         self._preview_wave_timer = QTimer()
         self._preview_wave_timer.setSingleShot(True)
         self._preview_wave_timer.timeout.connect(self._preview_waves_step)
@@ -734,7 +741,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.canvas.add_visual(self.split_capture_visual)
         # Waveforms of the spikes of the split preview of another view, such as the spikes
         # inside a lasso, that are not displayed, over the displayed ones.
-        self.split_preview_waveform_visual = PlotVisual()
+        # There may be thousands of them, all in one color: this visual needs half the memory.
+        self.split_preview_waveform_visual = UniformPlotVisual()
         self.split_preview_waveform_visual.hide()
         self.canvas.add_visual(self.split_preview_waveform_visual)
 
@@ -854,7 +862,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         return np.isin(spike_ids, highlighted)
 
     def _update_highlight_colors(self):
-        """Apply transient per-spike colors to the already displayed bunches.
+        """Apply transient per-spike colors to the already displayed bunches, and tell which
+        waveforms `_render_bunchs()` draws in front of the others, those in `bunch.foreground`.
 
         Return True if the colors changed since the last call.
 
@@ -876,6 +885,9 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
                 # `_plot_cluster()` flattens waveforms in spike-major,
                 # channel-major order after its transpose.
                 color = np.repeat(colors, len(bunch.channel_ids), axis=0)
+                bunch.foreground = mask
+            else:
+                bunch.foreground = None
             bunch.color = color
         evaluated = [mask for mask in masks if mask is not None]
         self._preview_counts = (
@@ -945,7 +957,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         inside a lasso, that the other view displays and this view does not, for every
         displayed cluster: a list of `Bunch(index, key, channel_ids, spike_ids)`.
 
-        There are at most `split_preview_max_spikes` spikes in all, evenly spread.
+        There are at most `split_preview_max_spikes` spikes in all, or `max_preview_waveforms`
+        if the source of the preview has this attribute, evenly spread.
 
         """
         preview = self._split_preview
@@ -981,9 +994,10 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
                 )
             )
         n_spikes = sum(len(t.spike_ids) for t in out)
-        if n_spikes > self.split_preview_max_spikes:
+        max_spikes = getattr(preview[0], 'max_preview_waveforms', self.split_preview_max_spikes)
+        if n_spikes > max_spikes:
             for t in out:
-                n = int(self.split_preview_max_spikes * len(t.spike_ids) / n_spikes)
+                n = int(max_spikes * len(t.spike_ids) / n_spikes)
                 t.spike_ids = _evenly_spaced(t.spike_ids, max(n, 1))
         return out
 
@@ -1028,24 +1042,52 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             cache = self._preview_wave_cache.setdefault(target.key, {})
             for spike_id, wave in zip(spike_ids, np.asarray(data, dtype=np.float32)):
                 cache[int(spike_id)] = wave
-            self._draw_preview_waveforms()
-            self.canvas.update()
+            # Every drawing uploads all the waveforms again: draw them each time that their
+            # number has doubled, and at the end, not after every batch.
+            n_missing = sum(len(self._missing_preview_waveforms(t)) for t in self._preview_targets)
+            n_loaded = sum(len(t.spike_ids) for t in self._preview_targets) - n_missing
+            n_drawn = sum(len(w.spike_ids) for w in self._preview_waves)
+            if not n_missing or n_loaded >= 2 * n_drawn:
+                self._draw_preview_waveforms()
+                self.canvas.update()
             self._preview_wave_timer.start(0)
             return
 
     def _draw_preview_waveforms(self):
         """Draw the loaded waveforms of the split preview of another view that are not
-        displayed, in `split_capture_color`, or hide them."""
+        displayed, in `split_preview_color` like the displayed ones, or hide them."""
         visual = self.split_preview_waveform_visual
         bunchs = {bunch.index: bunch for bunch in self._displayed_bunchs}
-        drawn = []
-        visual.reset_batch()
+        to_draw = []
         for target in self._preview_targets:
             bunch = bunchs.get(target.index)
             cache = self._preview_wave_cache.get(target.key, {})
             spike_ids = [int(s) for s in target.spike_ids if int(s) in cache]
             if bunch is None or not spike_ids or self.data_bounds is None:
                 continue
+            to_draw.append((target, bunch, cache, spike_ids))
+        if not to_draw:
+            self._preview_waves = ()
+            visual.hide()
+            return
+        key = (
+            tuple(self.channel_ids),
+            tuple(self.data_bounds),
+            tuple(self.split_preview_color),
+            self.overlap,
+            tuple(
+                (target.index, target.key, bunch.offset, bunch.n_clu, tuple(spike_ids))
+                for target, bunch, _, spike_ids in to_draw
+            ),
+        )
+        visual.show()
+        if key == self._preview_waves_key and self._preview_waves:
+            return
+        drawn = []
+        visual.reset_batch()
+        visual.color = self.split_preview_color
+        _, y0, _, y1 = self.data_bounds
+        for target, bunch, cache, spike_ids in to_draw:
             wave = np.stack([cache[s] for s in spike_ids])
             n_spikes, n_samples, _ = wave.shape
             t = get_linear_x(1, n_samples).ravel()
@@ -1053,20 +1095,21 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
             box_index = np.tile(
                 _index_of(np.asarray(target.channel_ids), self.channel_ids), n_spikes
             )
+            y = np.transpose(wave, (0, 2, 1)).reshape((-1, n_samples))
+            # Normalized here: the visual would repeat the bounds for every point.
             visual.add_batch_data(
-                x=t,
-                y=np.transpose(wave, (0, 2, 1)).reshape((-1, n_samples)),
-                color=self.split_capture_color,
+                x=[t] * len(y),
+                y=2 * (y - y0) / (y1 - y0) - 1,
                 box_index=np.repeat(box_index, n_samples),
-                data_bounds=self.data_bounds,
             )
             drawn.append(Bunch(index=target.index, spike_ids=np.asarray(spike_ids), data=wave))
         self._preview_waves = tuple(drawn)
-        if drawn:
-            self.canvas.update_visual(visual)
-            visual.show()
-        else:
-            visual.hide()
+        self._preview_waves_key = key
+        # Moving a threshold slider replaces the waveforms many times.
+        self.canvas.free_visual_data(visual)
+        self.canvas.update_visual(visual)
+        # The data is uploaded: do not keep it twice.
+        visual.reset_batch()
 
     def _refresh_split_boxes(self):
         """Redraw the boxes, and recolor the waveforms only if the passing set changed."""
@@ -1091,6 +1134,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.tick_visual.reset_batch()
         for bunch in bunchs:
             self._plot_cluster(bunch)
+        # Waveforms are drawn in the order they are added: the highlighted ones of all clusters
+        # come last, in front of the others.
+        for bunch in bunchs:
+            if bunch.get('foreground', None) is not None:
+                self._plot_traces(bunch, bunch.foreground)
         self.canvas.update_visual(self.tick_visual)
         self.canvas.update_visual(self.line_visual)
         self.canvas.update_visual(self._current_visual)
@@ -1116,10 +1164,10 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.canvas.update()
         self.update_status()
 
-    def _plot_cluster(self, bunch):
+    def _plot_traces(self, bunch, which=None):
+        """Add the waveforms of a bunch to the current visual, or only those in the boolean
+        array `which`, with one value per waveform."""
         wave = bunch.data
-        if wave is None or not wave.size:
-            return
         channel_ids_loc = bunch.channel_ids
 
         n_channels = len(channel_ids_loc)
@@ -1131,6 +1179,15 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         n_spikes_clu, n_samples = wave.shape[:2]
         assert wave.shape[2] == n_channels
         assert masks.shape == (n_spikes_clu, n_channels)
+
+        color = bunch.color
+        if which is not None:
+            if not which.any():
+                return
+            wave, masks = wave[which], masks[which]
+            # One color per waveform and channel, see `_update_highlight_colors()`.
+            color = np.reshape(color, (n_spikes_clu, n_channels, 4))[which].reshape((-1, 4))
+            n_spikes_clu = len(wave)
 
         # Raw waveform traces within this cluster all share one time axis.
         # PlotVisual can retain that single row until it assembles the final
@@ -1174,11 +1231,22 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self._current_visual.add_batch_data(
             x=t,
             y=wave,
-            color=bunch.color,
+            color=color,
             masks=masks,
             box_index=box_index,
             data_bounds=self.data_bounds,
         )
+
+    def _plot_cluster(self, bunch):
+        """Add the waveforms of a bunch, without those drawn later in front of the others, and
+        its error bands and axes."""
+        wave = bunch.data
+        if wave is None or not wave.size:
+            return
+        foreground = bunch.get('foreground', None)
+        self._plot_traces(bunch, ~foreground if foreground is not None else None)
+        channel_ids_loc = bunch.channel_ids
+        n_channels = len(channel_ids_loc)
         self._plot_error_band(bunch)
 
         # Waveform axes.

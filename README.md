@@ -1,5 +1,11 @@
 # phy: interactive visualization and manual spike sorting of large-scale ephys data
 
+## 📖 [Read this fork's wiki](https://github.com/dstolz/phy/wiki)
+
+**[Install this fork](https://github.com/dstolz/phy/wiki/Installing-This-Fork)** ·
+**[What's new in this fork](https://github.com/dstolz/phy/wiki/Whats-New-in-This-Fork)** ·
+**[All wiki pages](https://github.com/dstolz/phy/wiki#pages)**
+
 [![Install and Test with Pip](https://github.com/cortex-lab/phy/actions/workflows/python-test.yml/badge.svg)](https://github.com/cortex-lab/phy/actions/workflows/python-test.yml)
 [![codecov.io](https://img.shields.io/codecov/c/github/cortex-lab/phy.svg)](http://codecov.io/github/cortex-lab/phy)
 [![Documentation](https://img.shields.io/badge/docs-Read_the_Docs-blue.svg)](https://phy.readthedocs.io/en/latest/)
@@ -9,8 +15,8 @@
 > **This is a fork of [cortex-lab/phy](https://github.com/cortex-lab/phy).** It adds curation tools
 > for Kilosort datasets: primary channel and merge evidence similarity, waveform box splits,
 > multi-column Cluster View sorting, and Kilosort metrics recomputed for split and merged clusters.
-> **See the [wiki](https://github.com/dstolz/phy/wiki)** for what the fork changes and how to
-> install it (`uv tool install --python 3.12 git+https://github.com/dstolz/phy.git`). For
+> The [wiki](https://github.com/dstolz/phy/wiki) covers what the fork changes. Install it with
+> `uv tool install --python 3.12 git+https://github.com/dstolz/phy.git`. For
 > everything else, use the [original phy documentation](https://phy.readthedocs.io/en/latest/).
 > Report problems with the fork's features on [this fork's issues](https://github.com/dstolz/phy/issues).
 > The rest of this README is upstream's.

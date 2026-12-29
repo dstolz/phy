@@ -496,7 +496,7 @@ spike of the cluster in the background, as the split does, and shows at the top
 left how many spikes pass through every box (the captured spikes) and what
 proportion of the cluster they are, for example
 `412 of 5,310 spikes captured (7.8%)`. The waveforms of the captured spikes are
-then drawn in orange behind the displayed ones, so that you also see the
+then drawn in orange in front of the displayed ones, so that you also see the
 captured spikes that are not displayed. At most 1,000 of them are drawn, evenly
 spread among the captured spikes (`WaveformView.split_preview_max_spikes`); the
 count covers every spike. The view keeps the tested waveforms of the box
@@ -619,7 +619,7 @@ view are the shown spikes that `K` would split off. The lasso of the Amplitude
 View is previewed in the same way, from the times and amplitudes of the spikes.
 
 The Waveform View shows only 100 waveforms per cluster by default, so few of
-them may be inside a small lasso. It therefore also draws, in translucent
+them may be inside a small lasso. It therefore also draws, in the same
 orange over the others, the waveforms of the spikes inside the lasso that the
 view of the lasso shows and the Waveform View does not: up to 1,000 of them
 (`WaveformView.split_preview_max_spikes`), evenly spread. They are loaded in

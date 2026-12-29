@@ -300,7 +300,7 @@ behavior they verify rather than listed separately.
   Each view places the spikes it shows in the lasso by their features, or their
   times and amplitudes, so the views agree although they show different
   samples, and the orange spikes are those that `K` splits off. The Waveform
-  View also draws, in translucent orange, the waveforms of up to 1,000 spikes
+  View also draws, in the same orange, the waveforms of up to 1,000 spikes
   inside the lasso that it does not display, loaded in the background, so that
   a small lasso shows its waveforms although few of them are in the view's own
   sample. The preview ends with the lasso (`ctrl+right click`, a split, or
@@ -328,7 +328,7 @@ behavior they verify rather than listed separately.
   and what proportion of the cluster that is, such as
   `412 of 5,310 spikes captured (7.8%)`. Shortly after the boxes last change,
   the view tests every spike in the background, as the split does, and draws
-  the captured waveforms in orange behind the displayed ones, so that captured
+  the captured waveforms in orange in front of the displayed ones, so that captured
   spikes that are not displayed are visible too (at most 1,000, evenly spread).
   `K` then splits the counted spikes without testing them again, and boxes
   moved or added on the same channels are counted from the waveforms already
@@ -657,6 +657,12 @@ behavior they verify rather than listed separately.
 
 ### Changed
 
+- The Waveform View draws highlighted waveforms in front of the others, those of all the selected
+  clusters included: the outliers of the outlier preview, the spikes inside a lasso, those passing
+  through the split boxes, and those below the split threshold of the Amplitude View. The usual
+  waveforms used to cover them. The outlier preview also draws the waveforms of all the outliers,
+  up to 10,000 instead of 1,000 that the view does not display, in full orange instead of
+  translucent orange, and its window tells when there are more.
 - Tooltips are written in plainer words, and long ones are wrapped instead of running across the
   screen. The buttons of a view's title bar say what they do instead of showing an internal name
   such as `view_menu`, and `add_button()` and `add_checkbox()` of a dock widget take a `tooltip`.
