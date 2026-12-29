@@ -612,6 +612,12 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     ):
         self._overlap = False
         self._best_channel = best_channel
+        # The clusters of `_displayed_bunchs`, and the primary channels of those marked. Drawing
+        # the waveforms again must not depend on the current clusters: `cluster_ids` changes
+        # without a new plot while the view is hidden, and a merge or its preview removes clusters
+        # before the view shows the new ones.
+        self._displayed_cluster_ids = ()
+        self._primary_channels = {}
         self._set_spike_sample = set_spike_sample
         self._error_band = self.default_error_band
         self.do_show_labels = True
@@ -1295,9 +1301,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if not self.show_primary_channel or self._best_channel is None:
             return out
         for bunch in self._displayed_bunchs:
-            cluster_id = self.cluster_ids[bunch.index]
+            cluster_id = self._displayed_cluster_ids[bunch.index]
+            if cluster_id not in self._primary_channels:
+                self._primary_channels[cluster_id] = self._best_channel(cluster_id)
             color = self._highlight_color(cluster_id, tuple(bunch.base_color[:3]) + (1.0,))
-            colors = out.setdefault(self._best_channel(cluster_id), [])
+            colors = out.setdefault(self._primary_channels[cluster_id], [])
             # A cluster may have several sets of waveforms.
             if color not in colors:
                 colors.append(color)
@@ -1353,7 +1361,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         # The labels of every cluster, at the top of every column of channels of every shank.
         labels = []
         for bunch in bunchs:
-            cluster_id = self.cluster_ids[bunch.index]
+            cluster_id = self._displayed_cluster_ids[bunch.index]
             text = str(cluster_id)
             color = self._highlight_color(cluster_id, tuple(bunch.base_color[:3]) + (1.0,))
             # When the waveforms of all clusters overlap, their labels are still side by side.
@@ -1487,6 +1495,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if not bunchs:
             return
         self._clear_hover()
+        self._displayed_cluster_ids = tuple(self.cluster_ids)
+        self._primary_channels = {}
         self._displayed_bunchs = bunchs
         if self.waveforms_type != 'waveforms':
             self._highlighted_spike_ids = np.array([], dtype=np.int64)

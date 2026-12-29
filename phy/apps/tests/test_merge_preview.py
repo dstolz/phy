@@ -7,7 +7,7 @@
 import numpy as np
 from numpy.testing import assert_array_equal as ae
 from phylib.utils import Bunch, emit
-from pytest import raises
+from pytest import mark, raises
 
 from phy.cluster.clustering import Clustering
 from phy.cluster.views import (
@@ -164,6 +164,55 @@ def test_trace_view_during_merge_preview(qtbot, tempdir):
         assert trace._hovered_channels == tuple(
             int(controller.get_best_channel(c)) for c in (1, 2)
         )
+    finally:
+        gui.close()
+        controller.close()
+
+
+@mark.parametrize('hidden', [False, True])
+def test_merge_preview_with_primary_channels(qtbot, tempdir, hidden):
+    # At every selection, the controller clears the highlighted spikes of the Waveform View. This
+    # draws again the previous clusters, which the preview hides, before the view loads the new
+    # ones. A view in a hidden dock keeps them until it is shown.
+    controller = _mock_controller(tempdir, MyController)
+    supervisor = controller.supervisor
+    gui = controller.create_gui(do_prompt_save=False)
+    try:
+        with qtbot.waitExposed(gui):
+            gui.show()
+        view = gui.list_views(WaveformView)[0]
+        view._dock_visible = True
+        view.toggle_show_primary_channel(True)
+        supervisor.select([1, 2])
+        supervisor.block()
+        marks = view._primary_channel_colors()
+        assert set(marks) == {controller.get_best_channel(c) for c in (1, 2)}
+
+        if hidden:
+            view.defer_hidden_updates = True
+            view._dock_visible = False
+        supervisor.merge_preview.toggle()
+        assert supervisor.merge_preview.is_active
+        to = supervisor.clustering.merge_preview.to
+        assert view.cluster_ids == [to]
+        if not hidden:
+            assert set(view._primary_channel_colors()) == {controller.get_best_channel(to)}
+
+        # The merged cluster is gone when the views show the clusters again.
+        supervisor.merge_preview.toggle()
+        assert not supervisor.merge_preview.is_active
+        assert view.cluster_ids == [1, 2]
+        assert view._primary_channel_colors() == marks
+
+        # Merging removes the clusters too.
+        supervisor.merge_preview.toggle()
+        supervisor.actions.merge()
+        supervisor.block()
+        assert supervisor.clustering.merge_preview is None
+        assert view.cluster_ids[0] == to
+        supervisor.actions.undo()
+        supervisor.block()
+        assert view.cluster_ids == [1, 2]
     finally:
         gui.close()
         controller.close()
