@@ -23,18 +23,26 @@ from .test_base import MyControllerFull, _mock_controller
 
 def _isolated_feature_point(feature, cluster_id):
     """Window position and spike id of the most isolated spike of a cluster in a subplot of two
-    features, away from the edges, so that no other spike is nearer to the mouse cursor."""
-    entry = next(
-        p for p in feature._hover_points if p.cluster_id == cluster_id and p.box == (0, 1)
-    )
-    points = Range(entry.data_bounds, NDC).apply(np.c_[entry.x, entry.y])
-    distances = np.sqrt(((points[:, np.newaxis] - points[np.newaxis]) ** 2).sum(axis=-1))
-    np.fill_diagonal(distances, np.inf)
-    isolation = distances.min(axis=1)
-    isolation[np.abs(points).max(axis=1) > 0.8] = -1
-    k = int(np.argmax(isolation))
-    pos = _subplot_point_to_window(feature, (0, 1), points[k], NDC)
-    return pos, int(entry.spike_ids[k])
+    features, away from the edges, so that no other spike is nearer to the mouse cursor.
+
+    The spikes of the other selected clusters count too, and the distances are in pixels: the
+    subplots may be small, and the mouse is moved to a whole pixel.
+
+    """
+    box = (0, 1)
+    # The background spikes are left out: the view looks for them last.
+    entries = [p for p in feature._hover_points if p.box == box and p.cluster_id is not None]
+    points = np.concatenate([Range(p.data_bounds, NDC).apply(np.c_[p.x, p.y]) for p in entries])
+    spike_ids = np.concatenate([p.spike_ids for p in entries])
+    cluster_ids = np.concatenate([np.full(len(p.spike_ids), p.cluster_id) for p in entries])
+    # The position in the window is linear in the position in the subplot.
+    origin, corner = (_subplot_point_to_window(feature, box, p, NDC) for p in ((0, 0), (1, 1)))
+    pixels = points * np.abs(np.subtract(corner, origin))
+    candidates = np.flatnonzero((cluster_ids == cluster_id) & (np.abs(points).max(axis=1) <= 0.8))
+    distances = np.linalg.norm(pixels[candidates, np.newaxis] - pixels[np.newaxis], axis=-1)
+    distances[np.arange(len(candidates)), candidates] = np.inf
+    k = candidates[np.argmax(distances.min(axis=1))]
+    return _subplot_point_to_window(feature, box, points[k], NDC), int(spike_ids[k])
 
 
 def test_trace_view_emphasizes_the_spike_hovered_in_another_view(qtbot, tempdir):
