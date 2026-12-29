@@ -423,15 +423,21 @@ class DockWidget(QDockWidget):
     @property
     def status(self):
         """Current status text of the title bar."""
-        return self._status.text()
+        return self._status_text
 
-    def set_status(self, text):
-        """Set the status text of the widget."""
+    def set_status(self, text, rich_text=None):
+        """Set the status text of the widget.
+
+        `rich_text` is the same text with HTML tags, for example to show colors. It is shown instead
+        of the text, and cut on the right if it is too long.
+
+        """
         full_text = text
         n = self.max_status_length
         if len(text) >= n:
             text = f'{text[: n // 2]} ... {text[-n // 2 :]}'
-        self._status.setText(text)
+        self._status_text = text
+        self._status.setText(rich_text or text)
         self._status.setToolTip(full_text)
 
     def _default_buttons(self):
@@ -529,6 +535,7 @@ class DockWidget(QDockWidget):
         widget_layout.addWidget(self._widget, 100)
 
         # Widget status text.
+        self._status_text = ''
         self._status = QLabel('')
         self._status.setMinimumWidth(0)
         self._status.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)

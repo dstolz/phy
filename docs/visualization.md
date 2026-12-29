@@ -636,6 +636,43 @@ from a subset of the waveforms. Such a lasso is previewed in its own view and
 in the Waveform View, which draws the waveforms of the spikes inside it but
 does not recolor its own.
 
+#### Splitting with k-means seeds
+
+To split clusters into two or more groups at once, place a seed on each group of spikes:
+
+1. Press **Place k-means seeds** in the button bar or the menu of the Feature View, and click on
+   each group, in any subplot. `Shift+click` does the same without the button.
+2. From the second seed, the spikes of the selected clusters take the color of their group, in every
+   subplot, and the status bar of the view gives the number of displayed spikes next to each color.
+   A right click (`Shift+right click` without the button) removes the nearest seed, and
+   **Clear k-means seeds** removes them all.
+3. Press `K` to make one cluster of each group. This is one undo step.
+
+The groups are not those of one subplot. They are computed with all the principal components on the
+channels that the selected clusters share (8 at most), so two groups can overlap in a subplot and
+still be apart. A seed is the median, in all these dimensions, of the displayed spikes nearest to the
+click. Time is not one of the dimensions: a seed placed in a time subplot stands for the features of
+the spikes at that time.
+
+**Refine seeds with k-means**, on by default, adjusts the groups with the k-means algorithm, which
+starts from the seeds. Turn it off to put every spike in the group of the nearest seed. The groups
+follow at once, so you can compare the two. The choice is remembered across sessions.
+
+* Only your seeds count: there are as many groups as seeds, 2 to 8.
+* When several clusters are selected, their spikes are divided again together.
+* The split takes every spike of the selected clusters, not only the displayed ones. A displayed
+  spike always goes to the cluster of the group in which it is drawn.
+* The spikes that have no features on the shared channels are in no group. The status bar of the
+  view counts them, and they stay in a cluster apart.
+* The k-means algorithm finds compact groups of similar extent. It does not separate groups that
+  overlap in all the dimensions, and a few very large artifacts can take a seed away from its group:
+  move them to noise first, for example with the
+  [outlier preview](clustering.md#previewing-outlier-spikes), or turn **Refine seeds with k-means** off.
+* `Shift+K` and `Ctrl+K` do nothing with seeds, which make several clusters: split with `K`, then
+  label each cluster.
+
+The seeds and a lasso replace each other, and the seeds are removed when you select other clusters.
+
 The parameter `controller.n_spikes_features=2500`, by default, specifies the maximum number of spikes per cluster to pick for visualization in the feature view. The parameter `controller.n_spikes_features_background=2500`, by default, specifies the maximum number of spikes to pick for the background features. These background spikes are uniformly spaced in time across the entire recording, and across all clusters indistinctively.
 
 ![image](https://user-images.githubusercontent.com/1942359/74033685-fdd9b400-49b6-11ea-8b18-4492ec4f4cc0.png)
@@ -661,9 +698,11 @@ Keyboard shortcuts for FeatureView
 
 Keyboard shortcuts
 - add_lasso_point                          ctrl+click
+- add_seed                                 shift+click
 - change_marker_size                       alt+wheel
 - decrease                                 ctrl+-
 - increase                                 ctrl++
+- remove_seed                              shift+right click
 - stop_lasso                               ctrl+right click
 - toggle_automatic_channel_selection       c
 

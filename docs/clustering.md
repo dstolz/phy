@@ -179,6 +179,10 @@ them off. As with a threshold, the split tests every spike in the cluster, not
 only the displayed waveforms. See
 [Splitting with waveform boxes](visualization.md#splitting-with-waveform-boxes).
 
+To split clusters into several groups at once, `Shift+click` on each group of spikes in the Feature
+View to place k-means seeds. The spikes take the color of their group, and `K` makes one cluster per
+group. See [Splitting with k-means seeds](visualization.md#splitting-with-k-means-seeds).
+
 
 ## Wizard
 

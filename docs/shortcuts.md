@@ -171,9 +171,11 @@ FeatureView
 
 Keyboard shortcuts
 - add_lasso_point                          ctrl+click
+- add_seed                                 shift+click
 - change_marker_size                       alt+wheel
 - decrease                                 ctrl+-
 - increase                                 ctrl++
+- remove_seed                              shift+right click
 - stop_lasso                               ctrl+right click
 - toggle_automatic_channel_selection       c
 

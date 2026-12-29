@@ -25,6 +25,13 @@ behavior they verify rather than listed separately.
   one view. The view menus of the cluster tables, empty until now, have the actions about each
   table. Plugins give their view actions an icon and a tooltip with `Actions.add()` and
   `Actions.add_view_submenu()`. See [Button bars](gui.md#button-bars).
+- **k-means seeds in the Feature View**: `Shift+click` on groups of spikes in any subplot, or press
+  **Place k-means seeds** and click, to divide the selected clusters into one group per seed. The
+  groups are computed with all the principal components on the channels that the clusters share, and
+  drawn in the color of their seed in every subplot. `K` makes one cluster of each group, as one undo
+  step. **Refine seeds with k-means** can be turned off to put each spike in the group of the nearest
+  seed. A view can now answer the `request_split` event with several groups of spikes. See
+  [Splitting with k-means seeds](visualization.md#splitting-with-k-means-seeds).
 - **Lab database** (optional extra `labdb`): `phy db-browse` lists the sorted recordings the lab's
   database knows, with their status and unit counts, opens the chosen one, and records each save
   in the database without making the save wait; `phy db-roots` says where the database's storage

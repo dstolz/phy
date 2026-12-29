@@ -287,6 +287,9 @@ def test_gui_dock_widget_1(qtbot, gui):
     assert not b2.isChecked()
 
     # Set and check the title bar status text.
+    v.dock.set_status('this is a status', rich_text='this is a <b>status</b>')
+    assert v.dock.status == v.dock._status.toolTip() == 'this is a status'
+    assert v.dock._status.text() == 'this is a <b>status</b>'
     v.dock.set_status('this is a status')
     assert v.dock.status == 'this is a status'
 
