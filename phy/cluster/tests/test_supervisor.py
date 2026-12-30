@@ -145,7 +145,7 @@ def tl():
         def _select_after_split(self, output):
             self.post_actions = ('split', output)
 
-        def _select_after_move(self, selection_before, cluster_ids):
+        def _select_after_move(self, selection_before, cluster_ids, below_batch=None):
             self.post_actions = ('move', selection_before, cluster_ids)
 
     out = TaskLogger(MockClusterView(), MockSimilarityView(), MockSupervisor())
@@ -2445,6 +2445,7 @@ def test_table_button_bars(
         'select_all',
         'select_all_good',
         'Select shank',
+        'Select next',
         'filter',
         'cycle_group_filter',
         'clear_filter',

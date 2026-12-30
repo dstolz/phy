@@ -228,6 +228,20 @@ shank of the cluster's best channel, from `channel_shanks.npy`. If the file numb
 are selected. As with `Shift+G`, hidden clusters stay unselected and are counted in the status bar,
 and the selection does not change when there is nothing to select.
 
+Press `Ctrl+1` to `Ctrl+9` (**Select > Select next**, `Cmd` on macOS) to add the next 1 to 9 clusters
+below the selected one in Cluster View to the selection. With one cluster selected, `Ctrl+2` selects
+three: that cluster and the two below it. With several selected, all of them stay selected and the
+clusters are added below the lowest one, so pressing `Ctrl+1` again adds one more each time. With
+none selected, `Ctrl+2` selects the first two clusters of the table. The current sort and filter
+apply, and clusters labeled `noise` or `mua` are passed over unless you uncheck **Select > Skip Noise
+and MUA**. The action is unavailable in Merge mode.
+
+Moving clusters selected this way to a group, for example with `Alt+G`, or accepting their suggested
+groups, selects the next batch of the same size below them instead of one cluster. Three clusters
+selected with `Ctrl+2` are followed by the next three, and so on down the table. Undo selects the
+previous batch again. Select clusters in any other way, such as with a click or the arrow keys, to
+go back to one cluster at a time.
+
 Press `F` (**Select > Cycle group filter**, or the filter button in the main toolbar) to switch the
 Cluster View between all units, good units only, and unclassified units only (no group, or moved to
 `unsorted`), in that order. The button names what Cluster View shows. Each press sets the Cluster

@@ -474,6 +474,11 @@ behavior they verify rather than listed separately.
 - Select every cluster on shank 1 to 9 that Cluster View shows with `1` to `9`
   (**Select > Select shank**). The number is the one in the `sh` column. Clusters hidden by the
   Cluster View filter are left out, and the status bar reports how many.
+- Add the next 1 to 9 clusters below the selected one in Cluster View to the selection with
+  `Ctrl+1` to `Ctrl+9` (**Select > Select next**, and a button in the bar of Cluster View). With
+  none selected, they select the first 1 to 9 clusters. Noise and MUA clusters are passed over
+  while **Skip Noise and MUA** is checked. Moving these clusters to a group selects the next batch
+  of the same size, until you select clusters in another way.
 - Cluster View remembers a sort on several columns across sessions, such as
   descending spike count and then shank, not only the last column clicked.
   Click a header to sort by that column alone, and click it again to reverse

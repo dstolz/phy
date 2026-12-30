@@ -50,6 +50,15 @@ Keyboard shortcuts
 - select_all                               ctrl+a
 - select_all_good                          shift+g
 - select_first_similar                     ctrl+space
+- select_next_1                            ctrl+1
+- select_next_2                            ctrl+2
+- select_next_3                            ctrl+3
+- select_next_4                            ctrl+4
+- select_next_5                            ctrl+5
+- select_next_6                            ctrl+6
+- select_next_7                            ctrl+7
+- select_next_8                            ctrl+8
+- select_next_9                            ctrl+9
 - select_previous_similar                  ctrl+shift+space
 - select_shank_1                           1
 - select_shank_2                           2

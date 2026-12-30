@@ -13503,6 +13503,23 @@ Select N eligible similar clusters, advancing after the current selection.
 
 ---
 
+#### Supervisor.select_next_clusters
+
+
+**`Supervisor.select_next_clusters(self, n, callback=None)`**
+
+Add the next `n` clusters of the cluster view, in table order, to its selection.
+
+They are the ones below the lowest selected row, and the selected clusters stay
+selected. When the cluster view shows no selected cluster, select its first `n`
+clusters. Noise and MUA clusters are passed over when `skip_masked_clusters` is on, as
+in the wizard. When there is no cluster to add, the selection is left unchanged.
+
+Moving the selected clusters to a group then selects as many clusters below them, and
+so on until clusters are selected in another way.
+
+---
+
 #### Supervisor.select_previous_similar
 
 

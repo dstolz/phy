@@ -113,6 +113,8 @@ class QueuedTask:
     kwargs: dict
     selection_before: object = None
     next_similar_before: int | None = None
+    # The clusters below the selected batch, or None: see `Supervisor._clusters_below_batch`.
+    below_batch_before: list | None = None
 
     def __iter__(self):
         # Preserve the long-standing internal four-value task unpacking contract.
@@ -177,6 +179,9 @@ class TaskLogger:
         next_similar_before = None
         if self.similarity_view is not None and hasattr(self.similarity_view, '_selected_payload'):
             next_similar_before = self.similarity_view._selected_payload()['next']
+        below_batch_before = None
+        if hasattr(self.supervisor, '_clusters_below_batch'):
+            below_batch_before = self.supervisor._clusters_below_batch()
         self._queue.append(
             QueuedTask(
                 sender=sender,
@@ -185,6 +190,7 @@ class TaskLogger:
                 kwargs=kwargs,
                 selection_before=selection_before,
                 next_similar_before=next_similar_before,
+                below_batch_before=below_batch_before,
             )
         )
 
@@ -298,12 +304,16 @@ class TaskLogger:
 
     def _after_move(self, task, output):
         """Tasks that should follow a move."""
-        self.supervisor._select_after_move(task.selection_before, output.metadata_changed)
+        self.supervisor._select_after_move(
+            task.selection_before, output.metadata_changed, task.below_batch_before
+        )
 
     def _after_accept_suggestion(self, task, output):
         """Accepting the suggestion of the selected clusters moves on like a move."""
         if output is not None:
-            self.supervisor._select_after_move(task.selection_before, output.metadata_changed)
+            self.supervisor._select_after_move(
+                task.selection_before, output.metadata_changed, task.below_batch_before
+            )
 
     def _after_undo(self, task, output):
         """Selection restoration is owned by contextual GlobalHistory entries."""
@@ -701,7 +711,7 @@ _CURATION_TOOLBAR = (
 # groups. The submenus of the Select menu are named by their title.
 _CLUSTER_VIEW_MENU = (
     ('reset_wizard', 'previous_best', 'next_best'),
-    ('select_all', 'select_all_good', 'Select shank'),
+    ('select_all', 'select_all_good', 'Select shank', 'Select next'),
     ('filter', 'cycle_group_filter', 'clear_filter', 'Sort by'),
     ('skip_noise_and_mua',),
 )
@@ -719,6 +729,7 @@ _PROPOSITIONS_MENU = (
 # another one: icon and tooltip.
 _TABLE_BUTTONS = {
     'Select shank': ('f7a5', 'Select the clusters of a shank'),
+    'Select next': ('f103', 'Add the clusters below the selected ones to the selection'),
     'filter': ('f0b0', None),
     'cycle_group_filter': ('f0b0+f0da', None),
     'clear_filter': ('f0b0+f00d', None),
@@ -795,6 +806,7 @@ class ActionCreator:
         'select_all': 'ctrl+a',
         'select_all_good': 'shift+g',
         **{f'select_shank_{shank}': str(shank) for shank in range(1, 10)},
+        **{f'select_next_{n}': f'ctrl+{n}' for n in range(1, 10)},
         'cycle_group_filter': 'f',
         'toggle_merge_mode': 'v',
         'next_best': 'down',
@@ -1059,6 +1071,17 @@ class ActionCreator:
                 method_args=(shank,),
                 submenu='Select shank',
                 docstring=f'Select every cluster on shank {shank} that the cluster view shows.',
+            )
+        for n in range(1, 10):
+            below = 'cluster' if n == 1 else f'{n} clusters'
+            self.add(
+                w,
+                f'select_next_{n}',
+                method_name='select_next_clusters',
+                method_args=(n,),
+                submenu='Select next',
+                docstring=f'Add the {below} below the selected ones in the cluster view to the '
+                f'selection, or select the first {below} when none is selected.',
             )
         self.add(
             w,
@@ -2385,7 +2408,38 @@ class Supervisor:
         change = self.selection.set_normal_selection(tuple(up.added))
         self._apply_selection_change(change)
 
-    def _select_after_move(self, selection_before, moved_cluster_ids):
+    def _clusters_below_batch(self):
+        """Return the clusters that the cluster view shows below the selected batch, in table
+        order, or None if the selection is not a batch.
+
+        A batch is a selection made by `select_next_clusters`, or by a move of such a batch.
+
+        """
+        batch = set(self.selection.state.cluster_ids)
+        if not batch or batch not in self._batches:
+            return None
+        shown = self.cluster_view.get_ids()
+        start = max((i + 1 for i, c in enumerate(shown) if c in batch), default=0)
+        return shown[start:]
+
+    def _clusters_after_move(self, selection_before, below_batch):
+        """Return the clusters to select in the cluster view after a move: as many as in the
+        batch that was selected, or one."""
+        if below_batch is None:
+            # The clusters were selected in another way, which ends the batches.
+            self._batches.clear()
+            return self.cluster_view.selection_after_navigation()
+        # The move may have hidden or sorted the batch elsewhere in the table: continue from
+        # where it was.
+        navigable = set(self.cluster_view.get_navigable_ids())
+        below = [c for c in below_batch if c in navigable]
+        next_clusters = below[: len(selection_before.cluster_ids)]
+        # The previous batches stay known: undo selects them again.
+        if next_clusters:
+            self._batches.append(set(next_clusters))
+        return next_clusters
+
+    def _select_after_move(self, selection_before, moved_cluster_ids, below_batch=None):
         """Apply wizard navigation after metadata changes without task-log reconstruction."""
         if selection_before is None:
             return
@@ -2394,13 +2448,13 @@ class Supervisor:
         similar_ids = set(selection_before.similar_ids)
 
         if moved <= cluster_ids:
-            next_clusters = self.cluster_view.selection_after_navigation()
+            next_clusters = self._clusters_after_move(selection_before, below_batch)
             next_similar = ()
         elif moved <= similar_ids:
             next_clusters = selection_before.cluster_ids
             next_similar = self.similarity_view.selection_after_navigation()
         else:
-            next_clusters = self.cluster_view.selection_after_navigation()
+            next_clusters = self._clusters_after_move(selection_before, below_batch)
             next_similar = ()
             if next_clusters:
                 reference_id = next_clusters[0]
@@ -2478,6 +2532,7 @@ class Supervisor:
             'select_all',
             'select_all_good',
             'select_shank',
+            'select_next_clusters',
             'sort',
             'filter',
             'clear_filter',
@@ -2664,6 +2719,43 @@ class Supervisor:
         ]
         self._select_shown(on_shank, 'cluster', where=f' on shank {shank}', callback=callback)
 
+    def select_next_clusters(self, n, callback=None):
+        """Add the next `n` clusters of the cluster view, in table order, to its selection.
+
+        They are the ones below the lowest selected row, and the selected clusters stay
+        selected. When the cluster view shows no selected cluster, select its first `n`
+        clusters. Noise and MUA clusters are passed over when `skip_masked_clusters` is on, as
+        in the wizard. When there is no cluster to add, the selection is left unchanged.
+
+        Moving the selected clusters to a group then selects as many clusters below them, and
+        so on until clusters are selected in another way.
+
+        """
+        if self._reject_cluster_action_in_merge_mode('select_next_clusters'):
+            return
+        shown = self.cluster_view.get_ids()
+        navigable = set(self.cluster_view.get_navigable_ids())
+        selected = self.cluster_view.get_selected_ids()
+        current = set(selected)
+        start = max((i + 1 for i, c in enumerate(shown) if c in current), default=0)
+        added = [c for c in shown[start:] if c in navigable][:n]
+        if added:
+            message = f'Selected {_count(selected + added, "cluster")}.'
+        elif selected:
+            message = 'No cluster to select below the selected ones.'
+        else:
+            message = 'No cluster to select.'
+        logger.info(message)
+        if self.gui is not None:
+            self.gui.status_message = message
+        if not added:
+            # Leave the selection as it is, but complete the task for the TaskLogger.
+            if callback:
+                callback(None)
+            return
+        self._batches = [set(selected + added)]
+        self.cluster_view.select(selected + added, callback=callback)
+
     def _select_shown(self, cluster_ids, noun, where='', callback=None):
         """Select those of some clusters that the cluster view shows, in table order, and
         report how many its filter hides. Without any, leave the selection unchanged."""
@@ -2807,6 +2899,9 @@ class Supervisor:
         self._create_views(gui=gui, sort=_saved_sort_keys(gui.state.get('ClusterView', {})))
         self.cluster_view.set_column_order(self._table_column_orders.get('cluster', ()))
         self.similarity_view.set_column_order(self._table_column_orders.get('similarity', ()))
+
+        # The selections made by `select_next_clusters`, and those that followed them.
+        self._batches = []
 
         # Create the TaskLogger.
         self.task_logger = TaskLogger(
