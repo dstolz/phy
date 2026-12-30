@@ -9,7 +9,7 @@ import inspect
 import logging
 import sys
 from contextlib import ExitStack
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from numbers import Integral
 from types import MappingProxyType
@@ -46,6 +46,7 @@ from ._noise_rules import (
     MIN_TRIM_SPIKES,
     ClusterScores,
     NoiseRulesDialog,
+    RepeatedScores,
     TrimRule,
     default_noise_rule,
     noise_rules_from_state,
@@ -971,8 +972,11 @@ class ActionCreator:
             w,
             'move_outliers_to_noise',
             set_busy=True,
-            tooltip='Move the orange spikes of the outlier preview to a new noise cluster',
+            tooltip='Move the spikes that do not fit their cluster to a new noise cluster, for '
+            'the selected clusters, with or without the outlier preview',
         )
+        # Holding the key down must not move more spikes at every repeat.
+        self.edit_actions.get('move_outliers_to_noise').setAutoRepeat(False)
         # The dialog replaces these in the menu; they remain as commands to type.
         edit_menu = self.edit_actions.gui.get_menu(self.edit_actions.menu)
         for name in (
@@ -3457,7 +3461,9 @@ class Supervisor:
             callback(output)
         return output
 
-    def _trim_artifact_spikes(self, rule):
+    def _trim_artifact_spikes(self, rule, repeat=False):
+        """Move the spikes that a trim rule takes to noise. With `repeat`, the rule is applied
+        again to the spikes that it leaves, until it takes none."""
         if not rule.is_used:
             self._show_noise_rules_message('No criterion is checked: no spike was moved.')
             return
@@ -3465,20 +3471,25 @@ class Supervisor:
         cluster_ids = [
             c for c in map(int, cluster_ids) if self.cluster_meta.get('group', c) != 'noise'
         ]
-        found = self._find_artifact_spikes(cluster_ids, rule)
+        found = self._find_artifact_spikes(cluster_ids, rule, repeat=repeat)
         if found is None:
             self._show_noise_rules_message('Cancelled: no spike was moved.')
             return
-        artifacts, skipped = found
+        artifacts, skipped, repeated = found
         messages = [f'No spike is {rule.condition}.']
         out = None
         if artifacts:
             spike_ids = np.sort(np.concatenate(list(artifacts.values())))
             out, noise_id = self._move_spikes_to_noise(spike_ids)
+            n_passes = max((len(repeated[c].taken_by_pass(rule)) for c in repeated), default=0)
+            passes = f' in {n_passes} passes' if n_passes > 1 else ''
             messages = [
                 f'Moved {_count(spike_ids, "spike")} {rule.condition} from '
-                f'{_count(artifacts, "cluster")} to the new noise cluster {noise_id}.'
+                f'{_count(artifacts, "cluster")} to the new noise cluster {noise_id}{passes}.'
             ]
+            for cluster_id, scores in repeated.items():
+                # The passes that stopped although the rule may take more spikes.
+                messages.extend(f'Cluster {cluster_id}: {r}.' for r in scores.reasons(rule))
         for reason, ids in skipped.items():
             if ids:
                 messages.append(f'{_count(ids, "cluster")} not trimmed: {reason}.')
@@ -3487,13 +3498,15 @@ class Supervisor:
         self._show_noise_rules_message(' '.join(messages))
         return out
 
-    def _find_artifact_spikes(self, cluster_ids, rule):
-        """Return the spikes of every cluster that a trim rule takes, and the clusters that
-        cannot be trimmed for every reason, or None if the user cancels. A number stands for
-        the rule of the deviation alone."""
+    def _find_artifact_spikes(self, cluster_ids, rule, repeat=False):
+        """Return the spikes of every cluster that a trim rule takes, the clusters that cannot
+        be trimmed for every reason, and with `repeat` the `RepeatedScores` of every cluster
+        that loses spikes, or None if the user cancels. A number stands for the rule of the
+        deviation alone."""
         if not isinstance(rule, TrimRule):
             rule = TrimRule.peak_only(n_sds=rule)
         artifacts = {}
+        repeated = {}
         most = 'more than half of the spikes would be moved'
         skipped = {}
         spikes_per_cluster = self.clustering.spikes_per_cluster
@@ -3508,12 +3521,14 @@ class Supervisor:
             for i, cluster_id in enumerate(cluster_ids):
                 spike_ids = spikes_per_cluster[cluster_id]
                 text = f'Testing the spikes of cluster {cluster_id} ({i + 1}/{len(cluster_ids)})'
-                scores = ClusterScores(
+                new_scores = partial(
+                    ClusterScores,
                     cluster_id,
-                    spike_ids,
                     load_waveforms=partial(waveforms, cluster_id) if waveforms else None,
                     load_features=partial(features, cluster_id) if features else None,
                 )
+                first = new_scores(spike_ids)
+                scores = RepeatedScores(first, new_scores) if repeat else first
                 while scores.pending(rule):
                     scores.advance(rule)
                     done, total = scores.progress(rule)
@@ -3521,7 +3536,7 @@ class Supervisor:
                     if not progress.update(text, n_done + fraction * len(spike_ids), n_total):
                         return
                 n_done += len(spike_ids)
-                reasons = scores.reasons(rule)
+                reasons = first.reasons(rule)
                 found = scores.taken(rule)
                 if reasons:
                     # The rule cannot be applied in full: the cluster is left as it is.
@@ -3531,28 +3546,31 @@ class Supervisor:
                     skipped.setdefault(most, []).append(cluster_id)
                 elif len(found):
                     artifacts[cluster_id] = found
+                    if repeat:
+                        repeated[cluster_id] = scores
         finally:
             progress.close()
-        return artifacts, skipped
+        return artifacts, skipped, repeated
 
     def move_outliers_to_noise(self, callback=None):
-        """Move the spikes shown by the outlier preview, those of the selected clusters that
-        the trim rule takes, to one new noise cluster.
+        """Move the outlier spikes of the selected clusters, those that the trim rule takes, to
+        one new noise cluster.
 
-        When the preview repeats the rule until no outlier is left, the spikes of all the
-        passes move together. The clusters get a new id, as with a split, keep their group and
-        labels, and stay selected. The change is one undo step. Nothing happens without the
-        preview.
+        The outlier preview shows these spikes while it is on. Without it, they are found and
+        moved at once, with the thresholds last set in the preview or in the Noise rules
+        dialog. As nobody looks at the spikes then, the noise clusters are left alone, and so
+        are those that would lose more than half of their spikes.
+
+        When the preview repeats the rule until no outlier is left, or did so when it was last
+        on, the spikes of all the passes move together. The clusters get a new id, as with a
+        split, keep their group and labels, and stay selected. The change is one undo step.
 
         """
         self._settle_selection()
         output = None
         preview = self.outlier_preview
         if not preview.is_active:
-            message = 'Start the outlier preview to move outlier spikes to noise.'
-            logger.warning(message)
-            if self.gui is not None:
-                self.gui.status_message = message
+            output = self._move_outliers_without_preview()
         elif not preview.finish():
             self._show_noise_rules_message('Cancelled: no spike was moved.')
         elif not len(preview.spike_ids):
@@ -3573,6 +3591,21 @@ class Supervisor:
         if callback is not None:
             callback(output)
         return output
+
+    def _move_outliers_without_preview(self):
+        """Move the spikes that the outlier preview would show to noise."""
+        if self.selection.state.is_merge_mode:
+            logger.warning('Moving spikes to noise is unavailable in Merge mode.')
+        elif self.spike_waveforms is None and self.spike_features is None:
+            self._show_noise_rules_message('This dataset has no spike waveforms.')
+        elif all(self.cluster_meta.get('group', int(c)) == 'noise' for c in self.selected):
+            self._show_noise_rules_message(
+                'Select a cluster that is not noise to move its outlier spikes to noise.'
+            )
+        else:
+            # The clusters chosen in the Noise rules dialog are for its own button.
+            rule = replace(self.trim_rule, selected_only=True)
+            return self._trim_artifact_spikes(rule, repeat=self.outlier_preview.repeat)
 
     def _move_spikes_to_noise(self, spike_ids):
         """Move spikes of any clusters to one new noise cluster, as one undo step, and keep the

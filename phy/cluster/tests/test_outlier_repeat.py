@@ -313,6 +313,47 @@ def test_repeat_shows_and_moves_all_the_passes(make_supervisor, qtbot):
     np.testing.assert_array_equal(preview.spike_ids, expected)
 
 
+def test_repeat_without_the_preview(make_supervisor):
+    """The shortcut moves the spikes that the preview would show, with all the passes."""
+    supervisor = make_supervisor()
+    supervisor.outlier_preview.repeat = True
+    supervisor.select([0, 1])
+    supervisor.block()
+    supervisor.actions.move_outliers_to_noise()
+    supervisor.block()
+    passes = _by_hand(supervisor.data, _spikes(0), _RULE)
+    expected = np.sort(np.r_[np.concatenate(passes), _spikes(1)[7]])
+    after = supervisor.clustering.spike_clusters
+    noise_id = after[expected[0]]
+    np.testing.assert_array_equal(np.flatnonzero(after == noise_id), expected)
+    message = supervisor.gui.status_message
+    assert f'from 2 clusters to the new noise cluster {noise_id} in {len(passes)} passes.' in (
+        message
+    )
+    assert 'stopped' not in message
+    assert not supervisor.previewed and supervisor.outlier_preview.panel is None
+
+    # One undo step.
+    supervisor.actions.undo()
+    supervisor.block()
+    np.testing.assert_array_equal(supervisor.clustering.spike_clusters, _SPIKE_CLUSTERS)
+
+
+def test_repeat_without_the_preview_tells_when_it_stops_early(make_supervisor):
+    supervisor = make_supervisor()
+    supervisor.trim_rule = TrimRule.peak_only(2.62)
+    supervisor.outlier_preview.repeat = True
+    supervisor.select([0])
+    supervisor.block()
+    supervisor.actions.move_outliers_to_noise()
+    supervisor.block()
+    message = supervisor.gui.status_message
+    assert 'Cluster 0: stopped after' in message and 'more than half' in message
+    # At most half of the 600 spikes of the cluster are moved.
+    n_left = np.sum(supervisor.clustering.spike_clusters == supervisor.selected[0])
+    assert 300 <= n_left < 600
+
+
 def test_repeat_with_several_clusters_and_sliders(make_supervisor, qtbot):
     supervisor = make_supervisor()
     supervisor.outlier_preview.repeat = True

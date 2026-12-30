@@ -13249,13 +13249,17 @@ Assign a cluster group to some clusters.
 
 **`Supervisor.move_outliers_to_noise(self, callback=None)`**
 
-Move the spikes shown by the outlier preview, those of the selected clusters that
-the trim rule takes, to one new noise cluster.
+Move the outlier spikes of the selected clusters, those that the trim rule takes, to
+one new noise cluster.
 
-When the preview repeats the rule until no outlier is left, the spikes of all the
-passes move together. The clusters get a new id, as with a split, keep their group and
-labels, and stay selected. The change is one undo step. Nothing happens without the
-preview.
+The outlier preview shows these spikes while it is on. Without it, they are found and
+moved at once, with the thresholds last set in the preview or in the Noise rules
+dialog. As nobody looks at the spikes then, the noise clusters are left alone, and so
+are those that would lose more than half of their spikes.
+
+When the preview repeats the rule until no outlier is left, or did so when it was last
+on, the spikes of all the passes move together. The clusters get a new id, as with a
+split, keep their group and labels, and stay selected. The change is one undo step.
 
 ---
 

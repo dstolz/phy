@@ -198,6 +198,11 @@ behavior they verify rather than listed separately.
   already found, until there are none. The spikes of all the passes are orange and move to noise
   together, as one undo step. The passes stop before more than half of a cluster would be moved.
   See [Repeating until no outlier is left](clustering.md#repeating-until-no-outlier-is-left).
+- `Ctrl+Shift+O` (**Edit > Move outliers to noise**) also works without the outlier preview: it
+  moves the outliers of the selected clusters to a new `noise` cluster at once, with the thresholds
+  and the repeat choice last set. Clusters that would lose more than half of their spikes are left
+  alone. See
+  [Moving outliers without the preview](clustering.md#moving-outliers-without-the-preview).
 - Optional unit classifier for the Template GUI (`phy[classifier]`, scikit-learn).
   `phy classifier-train` learns from curated datasets to suggest a `good`, `mua`
   or `noise` group for every cluster, from the template shape on the peak

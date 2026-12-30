@@ -1199,7 +1199,7 @@ def test_trim_artifact_spikes_of_the_displayed_waveforms(tempdir):
             controller._preprocess_waveforms(get_waveforms(spike_ids[:5], channel_ids)),
             rtol=1e-5,
         )
-        artifacts, _ = supervisor._find_artifact_spikes([0], 20)
+        artifacts, *_ = supervisor._find_artifact_spikes([0], 20)
         assert {c: ids.tolist() for c, ids in artifacts.items()} == {0: [artifact]}
     finally:
         controller.close()
