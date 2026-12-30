@@ -184,6 +184,154 @@ def test_trace_view_goes_to_a_hovered_spike_outside_the_interval(qtbot, gui):
     _stop_and_close(qtbot, v)
 
 
+def _on_screen(v, time):
+    """Position of a time in the canvas, from -1 (left edge) to 1 (right edge)."""
+    a, b = v.interval
+    panzoom = v.canvas.panzoom
+    return float(panzoom.zoom[0] * (-1 + 2 * (time - a) / (b - a) + panzoom.pan[0]))
+
+
+def _pan_zoom_x(v, pan, zoom):
+    v.canvas.panzoom.set_pan_zoom(pan=np.array([pan, 0.0]), zoom=np.array([zoom, 1.0]))
+
+
+def test_trace_view_shows_a_hovered_spike_whatever_the_pan_and_zoom(qtbot, gui):
+    """The hovered spike comes on screen, not only in the loaded interval."""
+    v = _trace_view(qtbot, gui, _traces())
+    v.go_to_hovered_spike_delay = 0
+    panzoom = v.canvas.panzoom
+
+    # In the loaded interval or not, with the time axis zoomed in on its start or end.
+    for time in (1.02, 1.125, 1.23, 3.0):
+        for pan in (-0.8, 0.0, 0.8):
+            v.set_hovered_spike(None)
+            v.set_interval((1.0, 1.25))
+            _pan_zoom_x(v, pan, 5.0)
+            v.set_hovered_spike(5, spike_time=time, channel_ids=[2])
+            # The whole waveform is on screen, at the same zoom and vertical position.
+            for t in (time - 5 / SAMPLE_RATE, time + 5 / SAMPLE_RATE):
+                assert abs(_on_screen(v, t)) <= 1
+            assert not v.hover_visual._hidden and not v.hover_band_visual._hidden
+            ac(panzoom.zoom, (5.0, 1.0))
+            assert panzoom.pan[1] == 0
+
+    # At the edges of the recording, the view goes as far as it can.
+    for time in (0.0, 0.001, DURATION - 0.001):
+        for pan in (-0.8, 0.8):
+            v.set_hovered_spike(None)
+            v.set_interval((1.0, 1.25))
+            _pan_zoom_x(v, pan, 5.0)
+            v.set_hovered_spike(5, spike_time=time, channel_ids=[2])
+            assert abs(_on_screen(v, time)) <= 1
+            assert not v.hover_visual._hidden
+
+    # Zoomed in so much that the waveform is wider than the view, the spike is in the middle.
+    v.set_interval((1.0, 1.25))
+    _pan_zoom_x(v, 0.5, 200.0)
+    v.set_hovered_spike(5, spike_time=1.2, channel_ids=[2])
+    ac(_on_screen(v, 1.2), 0, atol=1e-6)
+    _stop_and_close(qtbot, v)
+
+
+def test_trace_view_stays_when_the_hovered_spike_is_on_screen(qtbot, gui):
+    v = _trace_view(qtbot, gui, _traces())
+    v.go_to_hovered_spike_delay = 0
+    panzoom = v.canvas.panzoom
+    _pan_zoom_x(v, -0.5, 4.0)
+
+    # The view shows 1.15625 s to 1.21875 s.
+    v.set_hovered_spike(5, spike_time=1.2, channel_ids=[2])
+    assert v.interval == (1.0, 1.25)
+    ac(panzoom.pan, (-0.5, 0.0))
+
+    # A waveform cut by the edge of the view is not entirely on screen.
+    v.set_hovered_spike(6, spike_time=1.217, channel_ids=[2])
+    ac(_on_screen(v, 1.217), 0, atol=1e-6)
+
+    # Neither is one cut by the edge of the loaded interval.
+    v.set_interval((1.0, 1.25))
+    _pan_zoom_x(v, 0.0, 1.0)
+    v.set_hovered_spike(7, spike_time=1.249, channel_ids=[2])
+    i0, i1 = v._hovered_spike_samples()
+    assert i1 - i0 == 10
+    ac(_on_screen(v, 1.249), 0, atol=1e-6)
+
+    # Switched off, the view stays although the spike is off screen.
+    v.toggle_go_to_hovered_spike(False)
+    v.set_interval((1.0, 1.25))
+    _pan_zoom_x(v, -0.5, 4.0)
+    v.set_hovered_spike(8, spike_time=1.05, channel_ids=[2])
+    assert v.interval == (1.0, 1.25)
+    ac(panzoom.pan, (-0.5, 0.0))
+    _stop_and_close(qtbot, v)
+
+
+def test_trace_view_waits_before_panning_to_a_hovered_spike(qtbot, gui):
+    v = _trace_view(qtbot, gui, _traces())
+    v.go_to_hovered_spike_delay = 0.05
+    _pan_zoom_x(v, 0.8, 5.0)
+
+    # Hovered only briefly: no move.
+    v.set_hovered_spike(5, spike_time=1.2, channel_ids=[2])
+    assert v.canvas.panzoom.pan[0] == 0.8
+    v.set_hovered_spike(None)
+    qtbot.wait(150)
+    assert v.canvas.panzoom.pan[0] == 0.8
+
+    v.set_hovered_spike(5, spike_time=1.2, channel_ids=[2])
+    qtbot.waitUntil(lambda: abs(_on_screen(v, 1.2)) < 1e-6)
+    _stop_and_close(qtbot, v)
+
+
+def test_trace_view_uncovers_a_hovered_spike_behind_the_labels(qtbot, gui):
+    """The names of the shanks and of the channels, at the left, hide the traces."""
+    v = _trace_view(qtbot, gui, _traces(64), channel_shanks=SHANKS)
+    v.go_to_hovered_spike_delay = 0
+    v.hovered_waveform_duration = 2 / SAMPLE_RATE
+    width = v.canvas.get_size()[0]
+    margin = v._group_margin_width
+    labels = v._text_width(v.text_visual, v.channel_labels)
+    assert margin > 0 and labels > 0
+
+    def hover_at(x):
+        """Hover a spike at `x` pixels from the left of the view, and return its time."""
+        v.set_hovered_spike(None)
+        v.set_interval((1.0, 1.25))
+        _pan_zoom_x(v, 0.0, 1.0)
+        time = 1.0 + 0.25 * x / width
+        v.set_hovered_spike(5, spike_time=time, channel_ids=[2])
+        return time
+
+    # Behind the names of the shanks, then those of the channels, then right of them.
+    for x in (margin / 2, margin + labels / 2):
+        time = hover_at(x)
+        assert v.interval != (1.0, 1.25)
+        ac(_on_screen(v, time), 0, atol=1e-2)
+    hover_at(margin + labels + 10)
+    assert v.interval == (1.0, 1.25)
+
+    # What is hidden does not count.
+    v.toggle_show_labels(False)
+    hover_at(margin + labels / 2)
+    assert v.interval == (1.0, 1.25)
+    v.do_show_groups = False
+    assert v._group_margin_width == 0
+    hover_at(margin / 2)
+    assert v.interval == (1.0, 1.25)
+
+    # In a view so narrow that the labels reach its center, the spike goes right of them,
+    # whatever the zoom, unless they take the whole view.
+    for covered, expected in ((0.7, 0.7), (0.95, 0.0)):
+        v._group_margin_width = covered * width
+        for zoom in (1.0, 1.5, 5.0):
+            v.set_hovered_spike(None)
+            v.set_interval((1.0, 1.25))
+            _pan_zoom_x(v, 0.0, zoom)
+            v.set_hovered_spike(5, spike_time=3.0, channel_ids=[2])
+            ac(_on_screen(v, 3.0), expected, atol=1e-2)
+    _stop_and_close(qtbot, v)
+
+
 def test_trace_view_ignores_hovered_spikes_while_hidden(qtbot, gui):
     v = _trace_view(qtbot, gui, _traces())
     v.go_to_hovered_spike_delay = 0

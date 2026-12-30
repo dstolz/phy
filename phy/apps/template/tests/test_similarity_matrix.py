@@ -34,10 +34,13 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
         for name in controller.similarity_functions:
             controller.set_similarity(name)
             self.supervisor.block()
-            assert view.similarity_name == name
             b = controller.get_pairwise_similarities(cluster_ids)
             assert np.isnan(np.diag(b.values)).all()
-            if name != 'peak_channel':
+            # The matrix does not show the peak channel similarity.
+            if name == 'peak_channel':
+                assert view.similarity_name == 'primary_channel'
+            else:
+                assert view.similarity_name == name
                 assert np.isfinite(b.values[off_diagonal]).all()
         controller.set_similarity('primary_channel')
         self.supervisor.block()
@@ -111,8 +114,8 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
     def test_step_similarity_metric(self):
         controller, supervisor = self.controller, self.supervisor
         view = self.gui.create_and_add_view(SimilarityMatrixView.__name__)
-        names = list(controller.similarity_functions)
-        assert len(names) > 2
+        names = [name for name in controller.similarity_functions if name != 'peak_channel']
+        assert names == ['primary_channel', 'merge_evidence', 'template']
         assert controller.similarity == names[0]
 
         # Select clusters in both tables.
@@ -162,8 +165,27 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
         assert view.similarity_name == names[1]
         view.next_similarity_metric()
         assert view.similarity_name == names[2]
+
+        # The matrix never shows the peak channel similarity, even when the similarity view
+        # uses it, and steps from the metric that it shows instead.
+        controller.set_similarity('peak_channel')
+        supervisor.block()
+        assert controller.similarity == 'peak_channel'
+        assert view.similarity_name == names[0]
+        view.next_similarity_metric()
+        assert view.similarity_name == names[1]
         controller.set_similarity(names[0])
         supervisor.block()
+
+    def test_matrix_similarity_names_without_other_metric(self):
+        controller = self.controller
+        functions = controller.similarity_functions
+        try:
+            controller.similarity_functions = {'peak_channel': functions['peak_channel']}
+            assert controller._get_matrix_similarity_names() == ['peak_channel']
+            assert controller._get_matrix_similarities([]).name == 'peak_channel'
+        finally:
+            controller.similarity_functions = functions
 
     def test_step_similarity_metric_hover(self):
         # The second metric makes another pair of clusters similar.

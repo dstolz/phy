@@ -293,6 +293,10 @@ row applies that rule alone. **Apply checked rules** applies all the rules whose
 cluster that matches at least one of them is moved. The dialog stays open while you work in the
 main window, and your values and choices are remembered between sessions.
 
+**Edit > Apply noise rules** (`Ctrl+Shift+N`) does the same as **Apply checked rules** without
+opening the dialog, with the values and choices last made there. The status bar shows how many
+clusters were moved.
+
 A cluster exactly at the value is not moved. All clusters are considered, including those hidden
 by the Cluster View filter and those already `good` or `mua`. The amplitude rules need the
 `Amplitude` column (`cluster_Amplitude.tsv`) and do not move clusters without a value. The spike
@@ -397,6 +401,17 @@ other, and they are remembered between sessions. The spikes of large clusters ar
 background, and the window shows the progress. Clusters with fewer than 30 spikes are not tested.
 Starting a lasso or split boxes in a view leaves the preview, as does Merge mode.
 
+#### Moving outliers without the preview
+
+When the preview is off, `Ctrl+Shift+O` (**Edit > Move outliers to noise**) finds the outliers of
+the selected clusters and moves them to a new `noise` cluster at once, without opening a window. It
+uses the thresholds and the **Repeat until no outlier is left** choice last set, and the status bar
+tells how many spikes were moved. A single undo puts them back.
+
+As you do not see the spikes first, `noise` clusters are left alone, and so are clusters that would
+lose more than half of their spikes, that have fewer than 30 spikes, or that lack the data that a
+checked criterion needs. The status bar tells how many were left for each of these last reasons.
+
 #### Repeating until no outlier is left
 
 Large outliers change the mean waveform and the spread of their cluster, and can hide smaller
@@ -415,7 +430,8 @@ spikes that are left, until a pass finds none.
   before more than half of the spikes of a cluster would be moved, or when fewer than 30 are left,
   and the window tells it. Use a less strict threshold then.
 
-The box is off by default and is remembered between sessions. It has no effect on the scissors
+The box is off by default and is remembered between sessions. It also applies to `Ctrl+Shift+O`
+[without the preview](#moving-outliers-without-the-preview), but has no effect on the scissors
 button of the Noise rules dialog, which applies the rule once.
 
 ### Removing double-counted spikes and synchronous artifacts

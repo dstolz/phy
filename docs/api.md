@@ -2388,7 +2388,10 @@ another. Switching hides the views that the other layout does not show, and crea
 that do not exist yet.
 
 The active layout follows what the user does with the docks: its arrangement is recorded when
-leaving it and when closing the GUI, in `gui.state['layouts']`.
+leaving it and when closing the GUI, in `gui.state['layouts']`. The GUI always starts with the
+first layout.
+
+A layout can also remember settings of other components, see `add_setting()`.
 
 Events raised:
 
@@ -2405,6 +2408,33 @@ Events raised:
     name, or a tuple `(direction, (weight, arrangement), ...)` that splits the space from left
     to right (`'h'`) or from top to bottom (`'v'`). Views that are not available are left out.
     An arrangement of None is the one of the default GUI state.
+
+---
+
+#### ViewLayouts.add_setting
+
+
+**`ViewLayouts.add_setting(self, name, getter, setter, default=None)`**
+
+Let every layout remember its own value of a setting.
+
+The value is recorded and restored with the arrangement of the layout. The value of the
+active layout is applied immediately.
+
+**Parameters**
+
+
+* `name : str`
+    Name of the setting in the saved layouts.
+
+* `getter : function`
+    Return the current value, which must be serializable in JSON.
+
+* `setter : function`
+    Apply a value. It comes from the saved GUI state, so it can be invalid.
+
+* `default : object`
+    Value of the layouts that have none yet, or that are reset.
 
 ---
 
@@ -2504,6 +2534,17 @@ Record that a view cannot be created in this GUI.
 **`ViewLayouts.shown_views(self)`**
 
 Return the names of the views of the active layout.
+
+---
+
+#### ViewLayouts.startup_state
+
+
+**`ViewLayouts.startup_state(self)`**
+
+Return the view count and the geometry state that the GUI starts with.
+
+The window gets its last geometry, with the docks of the first layout.
 
 ---
 
@@ -13208,13 +13249,17 @@ Assign a cluster group to some clusters.
 
 **`Supervisor.move_outliers_to_noise(self, callback=None)`**
 
-Move the spikes shown by the outlier preview, those of the selected clusters that
-the trim rule takes, to one new noise cluster.
+Move the outlier spikes of the selected clusters, those that the trim rule takes, to
+one new noise cluster.
 
-When the preview repeats the rule until no outlier is left, the spikes of all the
-passes move together. The clusters get a new id, as with a split, keep their group and
-labels, and stay selected. The change is one undo step. Nothing happens without the
-preview.
+The outlier preview shows these spikes while it is on. Without it, they are found and
+moved at once, with the thresholds last set in the preview or in the Noise rules
+dialog. As nobody looks at the spikes then, the noise clusters are left alone, and so
+are those that would lose more than half of their spikes.
+
+When the preview repeats the rule until no outlier is left, or did so when it was last
+on, the spikes of all the passes move together. The clusters get a new id, as with a
+split, keep their group and labels, and stay selected. The change is one undo step.
 
 ---
 
@@ -14480,10 +14525,11 @@ waveform of the Waveform View, or stop with `spike_id=None`.
 The spike occurs at `spike_time`, in seconds. Its waveform on the channels
 `channel_ids`, taken from the displayed traces, is drawn over them in
 `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-channel, and the status bar names the spike and its cluster `cluster_id`. When the
-spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
-centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
-Nothing happens while the view is hidden.
+channel, and the status bar names the spike and its cluster `cluster_id`. When its
+waveform is not entirely on screen along the time axis, because the spike is outside
+the loaded interval or because of the pan and zoom, and `go_to_hovered_spike` is on,
+the view centers on it, at the same zoom, once it has stayed hovered for
+`go_to_hovered_spike_delay` seconds. Nothing happens while the view is hidden.
 
 ---
 
@@ -14581,8 +14627,7 @@ Allow background lookahead for this view until the GUI is closed.
 
 **`TraceImageView.toggle_go_to_hovered_spike(self, checked)`**
 
-Go to the spike hovered in another view when it is outside the displayed
-interval.
+Go to the spike hovered in another view when it is off screen.
 
 ---
 
@@ -14832,10 +14877,10 @@ of each of these spikes.
 `set_hovered_spike()` emphasizes a spike hovered in another view, such as a point of the
 Feature View or a waveform of the Waveform View: its waveform is drawn over the traces in
 `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-channel at its time, and the status bar names the spike. When the spike is outside the
-displayed interval, the view goes to it once it has stayed hovered for
-`go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in the view menu, shown
-when the GUI sets `hover_linked`, switches this off.
+channel at its time, and the status bar names the spike. When its waveform is not entirely
+on screen along the time axis, at the current pan and zoom, the view centers on it once it
+has stayed hovered for `go_to_hovered_spike_delay` seconds; `toggle_go_to_hovered_spike` in
+the view menu, shown when the GUI sets `hover_linked`, switches this off.
 
 With `toggle_zoom_to_hovered_channels` checked in the view menu, the view pans vertically,
 at the current zoom, to center the channels of the clusters hovered in another view, the
@@ -15319,10 +15364,11 @@ waveform of the Waveform View, or stop with `spike_id=None`.
 The spike occurs at `spike_time`, in seconds. Its waveform on the channels
 `channel_ids`, taken from the displayed traces, is drawn over them in
 `hovered_spike_color`, in front of a band of `hovered_spike_band_color` across every
-channel, and the status bar names the spike and its cluster `cluster_id`. When the
-spike is outside the displayed interval and `go_to_hovered_spike` is on, the view
-centers on it once it has stayed hovered for `go_to_hovered_spike_delay` seconds.
-Nothing happens while the view is hidden.
+channel, and the status bar names the spike and its cluster `cluster_id`. When its
+waveform is not entirely on screen along the time axis, because the spike is outside
+the loaded interval or because of the pan and zoom, and `go_to_hovered_spike` is on,
+the view centers on it, at the same zoom, once it has stayed hovered for
+`go_to_hovered_spike_delay` seconds. Nothing happens while the view is hidden.
 
 ---
 
@@ -15420,8 +15466,7 @@ Allow background lookahead for this view until the GUI is closed.
 
 **`TraceView.toggle_go_to_hovered_spike(self, checked)`**
 
-Go to the spike hovered in another view when it is outside the displayed
-interval.
+Go to the spike hovered in another view when it is off screen.
 
 ---
 

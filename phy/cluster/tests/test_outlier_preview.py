@@ -585,12 +585,6 @@ def test_outlier_preview_follows_the_selection(make_supervisor, qtbot):
 
 def test_move_outliers_to_noise(make_supervisor, qtbot):
     supervisor = make_supervisor()
-    # Without the preview, the action does nothing.
-    supervisor.actions.move_outliers_to_noise()
-    supervisor.block()
-    assert 'Start the outlier preview' in supervisor.gui.status_message
-    assert not supervisor.is_dirty()
-
     preview = _start(supervisor, qtbot, [0, 1])
     qtbot.mouseClick(preview.panel.apply, Qt.LeftButton)
     supervisor.block()
@@ -619,6 +613,108 @@ def test_move_outliers_to_noise(make_supervisor, qtbot):
     assert supervisor.selected == [0, 1]
     qtbot.waitUntil(lambda: preview.is_scored)
     np.testing.assert_array_equal(preview.spike_ids, moved)
+
+
+def test_move_outliers_shortcut_without_the_preview(make_supervisor, qtbot):
+    supervisor = make_supervisor()
+    supervisor.trim_rule = replace(supervisor.trim_rule, use_distance=False)
+    action = supervisor.actions.get('move_outliers_to_noise')
+    assert action in supervisor.gui.get_menu('&Edit').actions()
+    # Holding the keys down must not move more spikes.
+    assert not action.autoRepeat()
+    supervisor.select([0, 2])
+    supervisor.block()
+
+    qtbot.keyClick(supervisor.gui, Qt.Key_O, Qt.ControlModifier | Qt.ShiftModifier)
+    supervisor.block()
+    # The last thresholds are used, and only in the selected clusters.
+    spike_clusters = supervisor.clustering.spike_clusters.copy()
+    noise_id = spike_clusters[_MISSING[0][0]]
+    np.testing.assert_array_equal(np.flatnonzero(spike_clusters == noise_id), _MISSING[0])
+    np.testing.assert_array_equal(spike_clusters[_spikes(1)], 1)
+    assert supervisor.cluster_meta.get('group', noise_id) == 'noise'
+    # The same units stay selected.
+    assert supervisor.selected == [int(spike_clusters[_spikes(0, 0)]), 2]
+    message = supervisor.gui.status_message
+    assert f'Moved 3 spikes {supervisor.trim_rule.condition} from 1 cluster to' in message
+    assert f'1 cluster not trimmed: fewer than {MIN_TRIM_SPIKES} spikes.' in message
+    # Neither the preview nor its window nor the dialog was opened, and no choice has changed.
+    preview = supervisor.outlier_preview
+    assert not preview.is_active and preview.panel is None and not supervisor.previewed
+    assert supervisor._noise_rules_dialog is None
+    assert not supervisor.trim_rule.selected_only
+
+    # One undo step.
+    supervisor.actions.undo()
+    supervisor.block()
+    np.testing.assert_array_equal(supervisor.clustering.spike_clusters, _SPIKE_CLUSTERS)
+    assert supervisor.selected == [0, 2]
+
+
+def test_move_outliers_without_the_preview_changes_nothing(make_supervisor, qtbot):
+    supervisor = make_supervisor()
+
+    def move():
+        supervisor.actions.move_outliers_to_noise()
+        supervisor.block()
+        np.testing.assert_array_equal(supervisor.clustering.spike_clusters, _SPIKE_CLUSTERS)
+        return supervisor.gui.status_message
+
+    # Without a selection, and in a cluster without outliers.
+    assert 'Select a cluster' in move()
+    supervisor.select([3])
+    supervisor.block()
+    assert move().startswith('No spike is below 25%')
+    # A threshold within the noise would take the cluster apart, and nobody looks at it.
+    rule = supervisor.trim_rule
+    supervisor.trim_rule = TrimRule.peak_only(0.5)
+    assert 'more than half of the spikes would be moved' in move()
+    supervisor.trim_rule = replace(rule, use_amplitude=False, use_distance=False, use_peak=False)
+    assert 'No criterion is checked' in move()
+    supervisor.trim_rule = rule
+    assert not supervisor.is_dirty()
+
+    # The outliers of a noise cluster are already noise.
+    supervisor.select([0])
+    supervisor.block()
+    supervisor.actions.move_best_to_noise()
+    supervisor.block()
+    supervisor.select([0])
+    supervisor.block()
+    assert 'Select a cluster that is not noise' in move()
+
+    # The merge preview and Merge mode show clusters that do not exist.
+    supervisor.select([0, 1])
+    supervisor.block()
+    supervisor.actions.get('preview_merge').trigger()
+    supervisor.actions.get('move_outliers_to_noise').trigger()
+    assert supervisor.merge_preview.is_active
+    supervisor.merge_preview.exit()
+    np.testing.assert_array_equal(supervisor.clustering.spike_clusters, _SPIKE_CLUSTERS)
+    supervisor.toggle_merge_mode()
+    supervisor.block()
+    assert supervisor.move_outliers_to_noise() is None
+    move()
+
+
+def test_move_outliers_without_the_preview_and_waveforms(make_supervisor):
+    supervisor = make_supervisor(waveforms=False, features=False)
+    supervisor.select([0])
+    supervisor.block()
+    supervisor.actions.move_outliers_to_noise()
+    supervisor.block()
+    assert 'no spike waveforms' in supervisor.gui.status_message
+
+    # The features alone are enough when the distance is measured with them.
+    supervisor = make_supervisor(waveforms=False)
+    supervisor.trim_rule = TrimRule(distance_method='pca', use_peak=False, use_amplitude=False)
+    supervisor.select([0])
+    supervisor.block()
+    supervisor.actions.move_outliers_to_noise()
+    supervisor.block()
+    changed = supervisor.clustering.spike_clusters[_OUTLIERS[0]]
+    assert len(np.unique(changed)) == 1
+    assert np.sum(supervisor.clustering.spike_clusters == changed[0]) == len(_OUTLIERS[0])
 
 
 def test_split_takes_the_previewed_outliers(make_supervisor, qtbot):

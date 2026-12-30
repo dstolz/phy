@@ -932,10 +932,11 @@ checked there), is emphasized in the raw traces: its waveform is drawn in white
 on the best channels of its cluster, in front of a light band across every
 channel at its time, and the status bar names the spike and its cluster. This
 works for any spike, including spikes of clusters that are not selected. When
-the spike is outside the displayed interval, the Trace View centers on it once
-the mouse has rested on it for a moment. **Toggle go to hovered spike** in the
-Trace View's menu turns this off, so that only spikes inside the interval are
-emphasized; the choice is remembered across sessions.
+the waveform is not entirely on screen, because the spike is outside the
+displayed interval or because the time axis is zoomed in or panned, the Trace
+View centers on it, at the same zoom, once the mouse has rested on the spike for
+a moment. **Toggle go to hovered spike** in the Trace View's menu turns this off,
+so that the view does not move; the choice is remembered across sessions.
 
 Check **Toggle zoom to hovered channels** in the Trace View's menu to center the
 channels of a cluster while the mouse is over the Waveform View or the Feature
@@ -1327,6 +1328,10 @@ The metric is the one chosen in [**Select > Similarity metric**](similarity.md).
 metrics. The title bar shows the name of the metric, or the value of the cell under the mouse with
 its metric. This changes the matrix only: the similarity view keeps its ranking and its selected
 clusters. Choosing a metric in the **Select** menu applies it to the matrix again.
+
+The matrix does not offer the peak channel metric, which gives 1 to every cluster it lists. While
+the similarity view uses that metric, the matrix shows the first of the others, primary channel in
+the Template GUI. Only a GUI with no other metric, such as the Kwik GUI, shows it in the matrix.
 
 The cell of a row and a column is the similarity of the cluster of the column to the cluster of
 the row. The built-in metrics compare every pair. A metric added by a plugin leaves a cell empty when it does not list

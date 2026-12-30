@@ -7,6 +7,7 @@
 
 import logging
 import re
+from collections import Counter
 from collections.abc import Mapping
 from functools import partial
 
@@ -15,7 +16,6 @@ from phylib.utils import Bunch, emit
 from .qt import (
     QActionGroup,
     QDockWidget,
-    QLabel,
     QMenu,
     Qt,
     input_dialog,
@@ -87,7 +87,10 @@ class ViewLayouts:
     that do not exist yet.
 
     The active layout follows what the user does with the docks: its arrangement is recorded when
-    leaving it and when closing the GUI, in `gui.state['layouts']`.
+    leaving it and when closing the GUI, in `gui.state['layouts']`. The GUI always starts with the
+    first layout.
+
+    A layout can also remember settings of other components, see `add_setting()`.
 
     Events raised:
 
@@ -114,12 +117,17 @@ class ViewLayouts:
         # raw data. The layouts still list these views, for the datasets that have them.
         self._unavailable = set()
         self._buttons_menu = None
+        # The settings that every layout remembers: (getter, setter, default) by name.
+        self._settings = {}
 
         # The saved layouts, by index as a string: JSON has no other keys.
         saved = gui.state.get('layouts', None)
         self._state = gui.state['layouts'] = saved if isinstance(saved, Mapping) else Bunch()
+        self._active = 1
+        # The layout that the previous session was closed in: the saved view count and geometry
+        # of the GUI are those of this layout.
         active = self._state.get('active', 1)
-        self._active = active if active in self.indices else 1
+        self._last_active = active if active in self.indices else 1
 
     # Properties
     # -------------------------------------------------------------------------
@@ -203,11 +211,85 @@ class ViewLayouts:
             out.setdefault(_view_class_name(name), []).append(name)
         return out
 
+    def startup_state(self):
+        """Return the view count and the geometry state that the GUI starts with.
+
+        The window gets its last geometry, with the docks of the first layout.
+
+        """
+        state = self.gui.state
+        view_count, gs = state.get('view_count', None), state.get('geometry_state', None)
+        if self._last_active == 1:
+            return view_count, gs
+        entry = self._entry(1)
+        if not self._is_recorded(entry):
+            # The first layout was reset from another one.
+            entry = self._default_entry() or {}
+        view_count = dict(Counter(map(_view_class_name, entry.get('views', ()))))
+        docks = {'state': entry.get('state', None), 'toolbars': entry.get('toolbars', ())}
+        return view_count, {**(gs or {}), **docks}
+
+    # Settings
+    # -------------------------------------------------------------------------
+
+    def add_setting(self, name, getter, setter, default=None):
+        """Let every layout remember its own value of a setting.
+
+        The value is recorded and restored with the arrangement of the layout. The value of the
+        active layout is applied immediately.
+
+        Parameters
+        ----------
+
+        name : str
+            Name of the setting in the saved layouts.
+        getter : function
+            Return the current value, which must be serializable in JSON.
+        setter : function
+            Apply a value. It comes from the saved GUI state, so it can be invalid.
+        default : object
+            Value of the layouts that have none yet, or that are reset.
+
+        """
+        self._settings[name] = (getter, setter, default)
+        self._apply_settings(name)
+
+    def _saved_settings(self, index):
+        """Return the values of the settings that are saved with a layout."""
+        settings = self._entry(index).get('settings', None)
+        return settings if isinstance(settings, Mapping) else {}
+
+    def _apply_settings(self, *names):
+        """Apply the values of the active layout, for all settings by default."""
+        saved = self._saved_settings(self.active)
+        for name in names or self._settings:
+            _, setter, default = self._settings[name]
+            setter(saved.get(name, default))
+
     # Arrangements
     # -------------------------------------------------------------------------
 
+    @staticmethod
+    def _is_recorded(entry):
+        """Whether what is saved about a layout includes its arrangement."""
+        return bool(entry.get('state', None)) and 'views' in entry
+
+    def _default_entry(self):
+        """Return the arrangement of the GUI state that comes with the GUI, if there is one."""
+        path = self.gui.state._default_state_path
+        default = _load_state(path) if path and path.exists() else {}
+        gs, view_count = default.get('geometry_state', None), default.get('view_count', None)
+        if not (gs and gs.get('state', None) and view_count):
+            return None
+        names = [
+            f'{view_name} ({i})' if i else view_name
+            for view_name, n in view_count.items()
+            for i in range(n)
+        ]
+        return {**gs, 'views': names, 'docks': names}
+
     def _capture(self):
-        """Return the current arrangement."""
+        """Return the current arrangement, with the settings."""
         # While the window waits for its restored size, its docks do not have their sizes yet.
         gs = self.gui._pending_dock_state or self.gui.save_geometry_state()
         return {
@@ -215,6 +297,11 @@ class ViewLayouts:
             'toolbars': list(gs.get('toolbars', ())),
             'views': self.shown_views(),
             'docks': [view.name for view in self.gui.views],
+            # Keep the settings of the components that this session does not have.
+            'settings': {
+                **self._saved_settings(self.active),
+                **{name: getter() for name, (getter, _, _) in self._settings.items()},
+            },
         }
 
     def save_active(self):
@@ -329,17 +416,9 @@ class ViewLayouts:
         if arrangement is not None:
             return self._arrange(arrangement)
 
-        # The arrangement of the GUI state that comes with the GUI, if there is one.
-        path = self.gui.state._default_state_path
-        default = _load_state(path) if path and path.exists() else {}
-        gs, view_count = default.get('geometry_state', None), default.get('view_count', None)
-        if gs and gs.get('state', None) and view_count:
-            names = [
-                f'{view_name} ({i})' if i else view_name
-                for view_name, n in view_count.items()
-                for i in range(n)
-            ]
-            return self._restore({**gs, 'views': names, 'docks': names})
+        entry = self._default_entry()
+        if entry is not None:
+            return self._restore(entry)
 
         # Otherwise, the tables on the left and the default views in two columns.
         tables = [name for name, view in self._live_views().items() if not self._is_closable(view)]
@@ -357,10 +436,11 @@ class ViewLayouts:
         created = []
         self.gui.setUpdatesEnabled(False)
         try:
-            if entry.get('state', None) and 'views' in entry:
+            if self._is_recorded(entry):
                 created = self._restore(entry)
             else:
                 created = self._show_default(index)
+            self._apply_settings()
         finally:
             self.gui.setUpdatesEnabled(True)
             self._update_actions()
@@ -420,9 +500,6 @@ class ViewLayouts:
         """Add the toolbar buttons and the menu items."""
         gui, actions = self.gui, self.gui.view_actions
         toolbar = gui._toolbar
-        label = QLabel('Layout', toolbar)
-        label.setContentsMargins(4, 0, 2, 0)
-        toolbar.addWidget(label)
 
         self._action_group = QActionGroup(gui)
         self._action_group.setExclusive(True)

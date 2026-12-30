@@ -348,6 +348,86 @@ def test_noise_rules_action(make_supervisor):
 
 
 # ------------------------------------------------------------------------------
+# Checked rules without the dialog
+# ------------------------------------------------------------------------------
+
+
+def test_apply_noise_rules_shortcut(make_supervisor, qtbot):
+    supervisor = make_supervisor()
+    before = _groups(supervisor)
+    action = supervisor.actions.get('apply_noise_rules')
+    assert action.shortcut().toString() == 'Ctrl+Shift+N'
+    assert action in supervisor.gui.get_menu('&Edit').actions()
+
+    qtbot.keyClick(supervisor.gui, Qt.Key_N, Qt.ControlModifier | Qt.ShiftModifier)
+    supervisor.block()
+    assert _noise(supervisor) == {1, 10, 30}
+    assert 'Moved 3 clusters' in supervisor.gui.status_message
+    assert supervisor._noise_rules_dialog is None
+
+    # One undo step restores every cluster.
+    supervisor.actions.undo()
+    supervisor.block()
+    assert _groups(supervisor) == before
+
+
+def test_apply_noise_rules_uses_the_choices_of_the_dialog(make_supervisor):
+    supervisor = make_supervisor(label_suggestions=_PREDICTIONS.get)
+    dialog = _open(supervisor)
+    dialog.rows['few_spikes'].enabled.setChecked(False)
+    dialog.rows['high_amplitude'].threshold.setValue(50.05)
+    dialog.skip_predicted_good.setChecked(True)
+    dialog.close()
+    supervisor.gui.close()
+
+    # In the next session, the dialog has not been opened. 10 is predicted good.
+    supervisor = make_supervisor(label_suggestions=_PREDICTIONS.get)
+    supervisor.actions.apply_noise_rules()
+    supervisor.block()
+    assert _noise(supervisor) == {1, 30}
+    assert 'Left out 1 predicted good.' in supervisor.gui.status_message
+    assert supervisor._noise_rules_dialog is None
+
+
+def test_apply_noise_rules_without_checked_rule(make_supervisor):
+    supervisor = make_supervisor()
+    before = _groups(supervisor)
+    dialog = _open(supervisor)
+    for row in dialog.rows.values():
+        row.enabled.setChecked(False)
+    dialog.close()
+    supervisor.actions.apply_noise_rules()
+    supervisor.block()
+    assert supervisor.gui.status_message == 'No noise rule is checked.'
+    assert not dialog.isVisible()
+    assert _groups(supervisor) == before
+
+
+def test_apply_noise_rules_in_merge_preview_and_mode(make_supervisor):
+    supervisor = make_supervisor()
+    before = _groups(supervisor)
+    supervisor.select([1, 2])
+    supervisor.block()
+
+    action = supervisor.actions.get('apply_noise_rules')
+    supervisor.actions.get('preview_merge').trigger()
+    assert not action.isEnabled()
+    action.trigger()
+    assert supervisor.merge_preview.is_active
+    # The clusters of the preview are not the real ones: compare the groups after it.
+    supervisor.merge_preview.exit()
+    assert action.isEnabled()
+    assert _groups(supervisor) == before
+
+    supervisor.toggle_merge_mode()
+    supervisor.block()
+    assert not action.isEnabled()
+    action.trigger()
+    supervisor.block()
+    assert _groups(supervisor) == before
+
+
+# ------------------------------------------------------------------------------
 # Commands
 # ------------------------------------------------------------------------------
 

@@ -12,7 +12,7 @@ from pytest import fixture, mark, raises
 from .. import layouts as layouts_module
 from ..gui import GUI
 from ..layouts import ViewLayouts, _direct_leaf, _iter_leaves, _prune, _view_class_name
-from ..qt import QSizePolicy, Qt, QWidget, mock_dialogs
+from ..qt import QLabel, QSizePolicy, Qt, QWidget, mock_dialogs
 from ..state import _gui_state_path
 from . import show_and_wait
 
@@ -167,6 +167,8 @@ def test_layout_actions(qtbot, gui):
     toolbar = [action.iconText() for action in gui._toolbar.actions()]
     start = toolbar.index('1 First')
     assert toolbar[start : start + 4] == ['1 First', '2 Second', '3 Third', '4 Fourth']
+    # The buttons speak for themselves.
+    assert 'Layout' not in [label.text() for label in gui._toolbar.findChildren(QLabel)]
     assert actions.get('layout_1').isChecked()
     assert actions.get('layout_2').shortcut().toString() == 'Alt+2'
 
@@ -264,6 +266,7 @@ def test_layout_unavailable_view(tempdir, qtbot):
         pass
 
     gui = _create_gui(tempdir, qtbot, view_creator={'A': A, 'Missing': Missing})
+    gui.layouts.switch(3)
     assert gui.layouts.active == 3
     gui.close()
 
@@ -272,6 +275,9 @@ def test_layout_saved_state(tempdir, qtbot):
     gui = _create_gui(tempdir, qtbot)
     gui.create_and_add_view('A')
     gui.get_view('A').dock.close()
+    gui.resizeDocks([gui.get_view('B').dock], [150], Qt.Horizontal)
+    qtbot.wait(10)
+    first = _geometry(gui)
     gui.layouts.switch(2)
     gui.create_and_add_view('C')
     gui.get_view('C').dock.close()
@@ -284,15 +290,33 @@ def test_layout_saved_state(tempdir, qtbot):
 
     gui = _create_gui(tempdir, qtbot)
     qtbot.wait(10)
-    assert gui.layouts.active == 2
+    # The GUI starts with the first layout, whatever the layout it was closed in.
+    assert gui.layouts.active == 1
+    assert gui.view_actions.get('layout_1').isChecked()
     assert gui.layouts.name(2) == 'Renamed'
-    # Only the views of the active layout are created, with the names that the layout knows.
-    assert sorted(view.name for view in gui.views) == ['B', 'C (1)', 'Table']
-    assert _geometry(gui) == second
-    gui.layouts.switch(1)
-    assert _shown(gui) == ['A (1)', 'B', 'Table']
+    # Only the views of the first layout are created, with the names that the layout knows.
+    assert sorted(view.name for view in gui.views) == ['A (1)', 'B', 'Table']
+    assert _geometry(gui) == first
     # A new view never gets the name of an existing one.
     assert gui.create_and_add_view('A').name == 'A (2)'
+    gui.layouts.switch(2)
+    qtbot.wait(10)
+    assert _shown(gui) == ['B', 'C (1)', 'Table']
+    assert _geometry(gui) == second
+    gui.close()
+
+
+def test_layout_start_after_reset_from_another_layout(tempdir, qtbot):
+    gui = _create_gui(tempdir, qtbot)
+    gui.get_view('A').dock.close()
+    gui.layouts.switch(2)
+    gui.layouts.reset(1)
+    gui.close()
+
+    # The first layout has no saved arrangement: the GUI starts with its default one.
+    gui = _create_gui(tempdir, qtbot)
+    assert gui.layouts.active == 1
+    assert _shown(gui) == ['A', 'B', 'Table']
     gui.close()
 
 

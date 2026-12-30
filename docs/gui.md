@@ -13,8 +13,8 @@ tabbed, floated outside the main window, duplicated, or closed.
 ### Toolbars
 
 The first toolbar row moves through clusters: the arrows after **Clusters** move through the
-Cluster View, and those after **Similar** through the Similarity View. The buttons after **Layout**
-switch between [view layouts](#view-layouts). The second row changes
+Cluster View, and those after **Similar** through the Similarity View. The numbered buttons, such as
+**1 Overview**, switch between [view layouts](#view-layouts). The second row changes
 clusters: Merge mode, Merge, Split, the cluster groups, Label, Noise rules, Preview outliers, Undo,
 Redo, and Save. A
 group button such as **Good** moves the Cluster View selection; its arrow moves the Similarity View
@@ -53,7 +53,7 @@ bar.
 ### View layouts
 
 The Template GUI has four layouts, which show different views for different steps of the curation.
-Switch between them with the **Layout** buttons in the first toolbar row, `Alt+1` to `Alt+4`,
+Switch between them with the numbered buttons in the first toolbar row, `Alt+1` to `Alt+4`,
 **View > Layouts**, or the `:l1` to `:l4` snippets:
 
 | Layout | Default views, beside the Cluster and Similarity tables | Use |
@@ -65,14 +65,21 @@ Switch between them with the **Layout** buttons in the first toolbar row, `Alt+1
 
 To change a layout, switch to it and arrange the window: move, resize, tab, close or add views.
 There is nothing to save. The layout keeps its last arrangement when you switch to another one and
-when you close phy, which opens with the layout you used last. The layouts are shared by all your
-datasets.
+when you close phy. phy always opens with layout 1. The layouts are shared by all your datasets.
+
+Each layout also remembers which units the Cluster View shows: all units, good units only,
+unclassified units only (`F`, or the button with the filter icon in the first toolbar row), or those
+that match a [filter](#sorting-and-filtering) of your own. For example, you can show only the good
+units in **3 Quality** and all units in **1 Overview**. A layout shows all units until you change
+this in it. The selected clusters stay selected when you switch, even if the other layout hides them
+in the table.
 
 Right-click a layout button for more options:
 
 * **Rename** the layout;
-* **Replace with current layout** copies the arrangement on screen to that layout;
-* **Reset to default** restores the default name and arrangement.
+* **Replace with current layout** copies the arrangement on screen, and which units the Cluster View
+  shows, to that layout;
+* **Reset to default** restores the default name and arrangement, and shows all units.
 
 The layouts show the same views, so a setting such as the scaling of the Waveform View applies in
 all of them. **View > Add view** shows the view again if only the current layout hides it, and adds

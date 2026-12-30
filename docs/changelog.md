@@ -99,11 +99,13 @@ behavior they verify rather than listed separately.
   autocorrelograms. The result is a separate match table with a runner-up score for each match
   and a control within each session; no cluster id or group is changed. See
   [matching units between sessions](unit_matching.md).
-- **View layouts**: four arrangements of the views, to switch between with the **Layout** toolbar
+- **View layouts**: four arrangements of the views, to switch between with the numbered toolbar
   buttons, `Alt+1` to `Alt+4`, **View > Layouts**, or `:l1` to `:l4`. Layout 1 is your current
   arrangement; the others start with views chosen to compare clusters, judge the quality of a unit,
-  and look at the raw traces. Each layout remembers how you last arranged it. Right-click its
-  button to rename it, replace it with the current arrangement, or reset it. See
+  and look at the raw traces. Each layout remembers how you last arranged it and which units the
+  Cluster View shows in it (all, good only, unclassified only, or your own filter), and phy
+  always opens with layout 1. Right-click the button of a layout to rename it, replace it with the
+  current arrangement, or reset it. See
   [View layouts](gui.md#view-layouts).
 - The Probe View sizes the dots of the selected clusters by spike amplitude: the diameter of a
   cluster's dot on a channel is proportional to the maximum absolute voltage of each of its spikes
@@ -136,7 +138,8 @@ behavior they verify rather than listed separately.
   without changing the selection. Clicking a cell selects its two clusters.
   **Toggle sort by similarity** in the view menu puts similar clusters next to each other.
   `X` and `Shift+X`, or the arrow buttons in the title bar of the view, step through the similarity
-  metrics in the matrix without changing the Similarity View's ranking or selection.
+  metrics in the matrix without changing the Similarity View's ranking or selection. The matrix
+  leaves out the peak channel metric, which gives 1 to every cluster it lists.
 - The Waveform View writes the number of each cluster in its color above its waveforms, at the top
   of every column of channels, and, when the recording has several shanks, the label of each
   displayed shank above its waveforms. `Ctrl+L` toggles them together with the channel labels.
@@ -164,6 +167,8 @@ behavior they verify rather than listed separately.
   **Apply checked rules** applies the checked ones as one undo step. The choices are remembered
   between sessions. Clusters already good or mua are moved too; clusters without an `Amplitude`
   value are not. The commands `:na 10`, `:nh 50` and `:ns 60` apply one rule without the dialog.
+- **Edit > Apply noise rules** (`Ctrl+Shift+N`) applies the rules checked in the **Noise rules**
+  dialog, with the values last set there, without opening it.
 - **Only clusters not predicted good**, a box in the **Noise rules** dialog, leaves out the clusters
   that the unit classifier predicts to be `good` (`pred` column) when rules are applied. It is off
   by default. See
@@ -193,6 +198,11 @@ behavior they verify rather than listed separately.
   already found, until there are none. The spikes of all the passes are orange and move to noise
   together, as one undo step. The passes stop before more than half of a cluster would be moved.
   See [Repeating until no outlier is left](clustering.md#repeating-until-no-outlier-is-left).
+- `Ctrl+Shift+O` (**Edit > Move outliers to noise**) also works without the outlier preview: it
+  moves the outliers of the selected clusters to a new `noise` cluster at once, with the thresholds
+  and the repeat choice last set. Clusters that would lose more than half of their spikes are left
+  alone. See
+  [Moving outliers without the preview](clustering.md#moving-outliers-without-the-preview).
 - Optional unit classifier for the Template GUI (`phy[classifier]`, scikit-learn).
   `phy classifier-train` learns from curated datasets to suggest a `good`, `mua`
   or `noise` group for every cluster, from the template shape on the peak
@@ -376,9 +386,9 @@ behavior they verify rather than listed separately.
 - The Trace View emphasizes the spike under the mouse cursor in the Feature View
   or the Waveform View: its waveform is drawn in white over the raw traces, in
   front of a light band across every channel, and the status bar names the
-  spike. When the spike is outside the displayed interval, the Trace View goes
-  to it after the mouse rests on it for 0.3 s; **Toggle go to hovered spike** in
-  the Trace View's menu turns this off.
+  spike. When the waveform is off screen, whatever the pan and zoom of the time
+  axis, the Trace View centers on it after the mouse rests on the spike for
+  0.3 s; **Toggle go to hovered spike** in the Trace View's menu turns this off.
 - **Toggle spike blocks** in the Trace View's menu, off by default, marks the
   spikes with a block in a dark shade of the color of their cluster behind the
   traces, instead of coloring their waveforms, so the raw traces stay visible.
