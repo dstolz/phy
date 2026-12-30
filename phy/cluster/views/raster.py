@@ -215,6 +215,8 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
         cluster_idx, _ = self.canvas.stacked.box_map(e.pos)
         cluster_id = self.all_cluster_ids[cluster_idx]
         logger.debug('Click on cluster %d with button %s.', cluster_id, b)
+        if not self.is_cluster_highlighted(cluster_id):
+            return
         if 'Shift' in e.modifiers:
             emit('select_more', self, [cluster_id])
         else:

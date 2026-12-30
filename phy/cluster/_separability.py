@@ -8,10 +8,12 @@ with each other; they are not absolute, as they depend on the features, on the c
 the spikes that were sampled.
 
 Two clusters
-    `fisher_separability()` finds the Fisher linear discriminant between two groups of spikes,
-    projects the spikes on it, and returns d′ and the fraction of misclassified spikes on that
-    axis. Both are measured on spikes that were not used to find the axis (two-fold
-    cross-validation), so that they do not grow with the number of features.
+    `fisher_separability()` finds the Fisher linear discriminant between two groups of spikes as
+    in Hill, Mehta and Kleinfeld (2011), "Quality metrics to accompany spike sorting of
+    extracellular signals", J Neurosci 31(24):8699-8705, figure 3C. It projects the spikes on it,
+    and returns d′ and the fraction of misclassified spikes on that axis. Unlike in that paper,
+    the spikes are projected on an axis that was found without them (two-fold cross-validation),
+    so that the separation does not grow with the number of features.
 
 One cluster
     `cluster_isolation()` returns the isolation distance and the L-ratio of Schmitzer-Torbert,
@@ -27,6 +29,8 @@ One cluster
 # -----------------------------------------------------------------------------
 
 from dataclasses import dataclass
+from itertools import zip_longest
+from math import erfc, sqrt
 
 import numpy as np
 from scipy.stats import chi2
@@ -38,9 +42,9 @@ from scipy.stats import chi2
 # Fewest spikes of a group with features for any of the measures.
 MIN_SPIKES = 10
 
-# Ridge added to the pooled covariance of the discriminant, relative to its mean variance, so
-# that features that hardly vary do not dominate the axis.
-DISCRIMINANT_REGULARIZATION = 1e-3
+# Ridge added to the covariance of the discriminant, relative to its mean variance: only large
+# enough to invert it with a constant feature or with fewer spikes than features.
+DISCRIMINANT_REGULARIZATION = 1e-9
 
 # Ridge added to the covariance of a cluster before inverting it, relative to its mean
 # variance: only large enough to invert a covariance with a constant feature.
@@ -72,7 +76,29 @@ def _as_3d(features):
     return features
 
 
-def select_shared_channels(groups, max_channels=None, min_fraction=0.5):
+def pair_channel_order(best_channels):
+    """Return the channels on which to compare two clusters, by decreasing priority: the best
+    channels of the two clusters in turn, so that neither cluster decides alone.
+
+    Parameters
+    ----------
+
+    best_channels : dict
+        Maps the ids of the two clusters to their channels, the best first. The cluster of the
+        smallest id gives the first channel, whatever the order of the dictionary: the channels,
+        and therefore d′, do not depend on which cluster is selected first.
+
+    Returns
+    -------
+
+    channels : list
+
+    """
+    in_turn = zip_longest(*(best_channels[c] for c in sorted(best_channels)))
+    return list(dict.fromkeys(int(c) for pair in in_turn for c in pair if c is not None))
+
+
+def select_shared_channels(groups, max_channels=None, min_fraction=0.5, order=None):
     """Return the indices of the channels on which most spikes of every group have features.
 
     A sorter saves the features of a spike on a few channels, which differ between clusters and
@@ -90,6 +116,9 @@ def select_shared_channels(groups, max_channels=None, min_fraction=0.5):
         Largest number of channels to return. By default, no limit.
     min_fraction : float
         Smallest fraction of the spikes of every group with features on all returned channels.
+    order : list
+        Indices of the channels to choose from, by decreasing priority: among channels that as
+        many spikes have, the first one is taken. By default, all the channels, in index order.
 
     Returns
     -------
@@ -107,7 +136,7 @@ def select_shared_channels(groups, max_channels=None, min_fraction=0.5):
     limit = n_channels if max_channels is None else min(int(max_channels), n_channels)
     complete = [np.ones(len(k), dtype=bool) for k in known]
     chosen = []
-    remaining = list(range(n_channels))
+    remaining = list(range(n_channels)) if order is None else [int(c) for c in order]
     while remaining and len(chosen) < limit:
         # The smallest fraction, among the groups, of spikes that would still have all
         # features with this channel.
@@ -163,9 +192,9 @@ class Separability:
     """How well two groups of spikes separate on their Fisher linear discriminant: see
     `fisher_separability()`."""
 
-    # The spikes of each group projected on the discriminant, in units of the pooled standard
-    # deviation of the two groups on it, 0 being halfway between their means. The first group
-    # is on the negative side.
+    # The spikes of each group projected on the discriminant, in units of the root mean square of
+    # the standard deviations of the two groups on it, 0 being halfway between their means. The
+    # first group is on the negative side.
     projection_a: np.ndarray
     projection_b: np.ndarray
     # Distance between the means of the projections, over the root mean square of their
@@ -190,9 +219,13 @@ class Separability:
 def fisher_axis(a, b, regularization=DISCRIMINANT_REGULARIZATION):
     """Return the Fisher linear discriminant between two groups of spikes.
 
-    The axis is `w = S⁻¹ (mean_b - mean_a)` with `S` the pooled covariance of the two groups
-    plus `regularization` times its mean variance on the diagonal. It is scaled so that the
-    pooled standard deviation of the projections is 1.
+    The axis is `w = (cov_a + cov_b)⁻¹ (mean_b - mean_a)`, as in Hill et al. (2011), figure 3.
+    Both groups have the same weight, however many spikes they have. Only the length and the sign
+    of `w` differ from the paper: it is scaled so that the root mean square of the standard
+    deviations of the two projections is 1, which makes the difference of their means d′.
+
+    `regularization` times the mean variance is added to the diagonal of the covariance, only so
+    that it can be inverted.
 
     Parameters
     ----------
@@ -220,18 +253,20 @@ def fisher_axis(a, b, regularization=DISCRIMINANT_REGULARIZATION):
         return None
     mean_a, mean_b = a.mean(axis=0), b.mean(axis=0)
     xa, xb = a - mean_a, b - mean_b
-    pooled = (xa.T @ xa + xb.T @ xb) / (n_a + n_b - 2)
-    scale = float(np.mean(np.diag(pooled)))
+    # The sum of the covariances, not of the scatter matrices, which would give more weight to the
+    # group with more spikes.
+    covariance = xa.T @ xa / (n_a - 1) + xb.T @ xb / (n_b - 1)
+    scale = float(np.mean(np.diag(covariance)))
     if not np.isfinite(scale) or scale <= 0:
         return None
-    pooled = pooled + regularization * scale * np.eye(n_dims)
+    covariance = covariance + regularization * scale * np.eye(n_dims)
     delta = mean_b - mean_a
     try:
-        w = np.linalg.solve(pooled, delta)
+        w = np.linalg.solve(covariance, delta)
     except np.linalg.LinAlgError:  # pragma: no cover
         return None
-    # Pooled variance of the projections.
-    variance = (np.sum((xa @ w) ** 2) + np.sum((xb @ w) ** 2)) / (n_a + n_b - 2)
+    # Mean of the variances of the two projections, as in `d_prime()`.
+    variance = 0.5 * (np.sum((xa @ w) ** 2) / (n_a - 1) + np.sum((xb @ w) ** 2) / (n_b - 1))
     if not np.isfinite(variance) or variance <= 0:
         return None
     w = w / np.sqrt(variance)
@@ -253,6 +288,17 @@ def d_prime(projection_a, projection_b):
     return float(abs(pb.mean() - pa.mean()) / spread)
 
 
+def d_prime_overlap(d):
+    """Return a similarity between 0 and 1 from a d′: the overlap of two Gaussian distributions
+    of the same width whose means are `d` standard deviations apart, `2 Φ(-d′/2)`.
+
+    It is 1 for a d′ of 0 and decreases to 0. It is twice the fraction of spikes on the wrong side
+    of the midpoint: 0.32 for a d′ of 2, 0.05 for a d′ of 4.
+
+    """
+    return erfc(d / (2 * sqrt(2)))
+
+
 def _folds(n):
     """Two halves of `n` spikes in order: the even and the odd ones."""
     index = np.arange(n)
@@ -262,7 +308,8 @@ def _folds(n):
 def fisher_separability(
     a, b, cross_validate=True, regularization=DISCRIMINANT_REGULARIZATION, min_spikes=MIN_SPIKES
 ):
-    """Return how well two groups of spikes separate on their Fisher linear discriminant.
+    """Return how well two groups of spikes separate on their Fisher linear discriminant, the
+    axis of Hill et al. (2011): see `fisher_axis()`.
 
     d′ is the distance between the means of the two groups on the discriminant, over the root
     mean square of their standard deviations. Two Gaussian clusters of the same covariance have
@@ -325,6 +372,41 @@ def fisher_separability(
         n_dims=a.shape[1],
         cross_validated=bool(cross_validate),
     )
+
+
+def pair_d_prime(a, b, max_channels=4, min_spikes=MIN_SPIKES):
+    """Return the cross-validated d′ of two clusters on the channels where both have features.
+
+    Parameters
+    ----------
+
+    a, b : arrays
+        The features `(n_spikes, n_channels, n_pcs)` of the two clusters on the same channels, by
+        decreasing priority, with NaN where a spike has no features.
+    max_channels : int
+        Largest number of channels to compare: see `select_shared_channels()`.
+    min_spikes : int
+        Fewest spikes of a cluster with features on these channels.
+
+    Returns
+    -------
+
+    d : float or None
+        See `fisher_separability()`. None if the clusters share no channel or have too few
+        spikes.
+
+    """
+    channels = select_shared_channels([a, b], max_channels=max_channels)
+    if not len(channels):
+        return None
+    separability = fisher_separability(
+        complete_features(a, channels)[0],
+        complete_features(b, channels)[0],
+        min_spikes=min_spikes,
+    )
+    if separability is None or not np.isfinite(separability.d_prime):
+        return None
+    return separability.d_prime
 
 
 # -----------------------------------------------------------------------------

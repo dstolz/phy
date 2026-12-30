@@ -25,6 +25,19 @@ behavior they verify rather than listed separately.
   one view. The view menus of the cluster tables, empty until now, have the actions about each
   table. Plugins give their view actions an icon and a tooltip with `Actions.add()` and
   `Actions.add_view_submenu()`. See [Button bars](gui.md#button-bars).
+- **Good only color scheme**: **Change color scheme > Good only** colors the clusters labeled good,
+  each in its own color, and leaves the others gray, or uncolored in the Trace View. While it is on,
+  `Ctrl+click` and `Ctrl+drag` in the view select good clusters only. Plugins can do the same with
+  the `cluster_filter` argument of `add_color_scheme()`. See [Color schemes](visualization.md#color-schemes).
+- **Joint principal components in the Feature View**: **Joint PCs of several channels**, in the
+  button bar and the menu of the view, shows the principal components of up to 8 channels taken
+  together instead of those of single channels, to look for units that differ a little on many
+  channels. The lasso, its preview, the k-means seeds and the split work on these plots too. See
+  [Joint principal components](visualization.md#joint-principal-components).
+- **d′ similarity**: **Select > Similarity metric > d'** ranks the clusters by how hard they are to
+  tell apart in the space of the sorter's PC features, with d′ in a `d_prime` column of the Similarity
+  View. The Similarity Matrix View also offers it (`X`): its cells contain d′, and are brighter for
+  the pairs that are less separable. See [d′ similarity](similarity.md#d-similarity).
 - **Select clusters in the Trace View**: hovering a spike highlights it, and its waveform in the
   Waveform View and point in the Feature View; clicking it selects its cluster and keeps the spike
   highlighted. `Ctrl+drag` draws a temporary box that selects every cluster with a spike in it.
@@ -76,7 +89,8 @@ behavior they verify rather than listed separately.
   can be moved until the spikes of the current search are shown. See
   [Removing double-counted spikes and synchronous artifacts](clustering.md#removing-double-counted-spikes-and-synchronous-artifacts).
 - **Separability View** (**Quality > Separability of the selected clusters**): with two or more clusters
-  selected, the histograms of their spikes on the Fisher linear discriminant of their PC features,
+  selected, the histograms of their spikes on the Fisher linear discriminant of their PC features
+  (the axis of Hill et al., 2011, which gives both clusters the same weight whatever their sizes),
   with d′ and the percentage of misclassified spikes, both cross-validated; with one cluster, its
   isolation distance, L-ratio and nearest-neighbour hit rate against the spikes of the neighbouring
   clusters, with the histograms of their Mahalanobis distances. It previews lasso, split-box and
@@ -514,6 +528,16 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- The text of the Missed Spikes and Separability Views no longer covers their histograms. It is
+  smaller, has its own space above each histogram, and is shortened to the main numbers where the
+  subplots are small; enlarge the view to see all of it. The numbers of the axes are below the last
+  histogram and on the right of the histograms instead of over them, also in the ISI and Firing Rate
+  Views. The axis labels of the Cluster Scatter, Cell Type Scatter and Unit Map Views are smaller,
+  drawn under the markers, and no longer cut.
+- The time axis of the Feature View shows the time of each spike. For a cluster with more spikes than
+  the view displays (2,500 by default), a point had the feature of one spike and the time of another.
+  This also misplaced the lasso preview, the k-means seeds and the spike under the mouse cursor in
+  the subplots with time; a split with the lasso was right.
 - **Preview merge** no longer fails with an error when **Toggle show primary channel** is on in the
   Waveform View, nor when a Waveform View is hidden behind another tab.
 - The title bar of every view shows the name of the view again. It had no width since docks can be
@@ -696,6 +720,15 @@ behavior they verify rather than listed separately.
 
 ### Changed
 
+- `Esc` clears what is drawn in the views to split clusters: lassos, waveform boxes, the amplitude
+  threshold and the k-means seeds. It also leaves the outlier preview and the spike cleanup. It
+  clears the Cluster View filter, as before, only when there is nothing else to clear. The buttons
+  of the k-means seeds are now the first ones in the button bar of the Feature View, with
+  **Clear k-means seeds** next to **Place k-means seeds**, so that a narrow view shows them. See
+  [Splitting clusters](clustering.md#splitting-clusters).
+- **Shorter view menus**: the items of the **Change color scheme**, **Change x_axis**, **Change
+  y_axis**, **Change size** and **Change amplitudes type** submenus show only the choice, such as
+  **Depth** instead of **Change color scheme to depth**. Their names and snippets are the same.
 - The Waveform View draws highlighted waveforms in front of the others, those of all the selected
   clusters included: the outliers of the outlier preview, the spikes inside a lasso, those passing
   through the split boxes, and those below the split threshold of the Amplitude View. The usual

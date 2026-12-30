@@ -14,6 +14,7 @@ from phy.gui.widgets import view_settings_dialog
 from phy.plot.visuals import HistogramVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
+from ._text import leave_room_for_ticks, stacked_data_bounds
 from .base import ManualClusteringView, RecordingTimeAxisMixin, ScalingMixin
 
 logger = logging.getLogger(__name__)
@@ -101,6 +102,10 @@ class HistogramView(ScalingMixin, ManualClusteringView):
     _state_attrs = ('n_bins', 'x_min', 'x_max')
     _local_state_attrs = ()
 
+    # Height of the tallest histogram, and range of the histograms, once the view has been plotted.
+    _ylim = None
+    _x_bounds = None
+
     def __init__(self, cluster_stat=None):
         super().__init__()
         self.state_attrs += self._state_attrs
@@ -180,16 +185,29 @@ class HistogramView(ScalingMixin, ManualClusteringView):
         return bunchs
 
     def _get_data_bounds(self, bunchs):
-        # Get the axes data bounds (the last subplot's extended n_cluster times on the y axis).
-        ylim = max(bunch.ylim for bunch in bunchs) if bunchs else 1
-        return (self.x_min, 0, self.x_max, ylim * len(self.cluster_ids))
+        # Get the axes data bounds (the lowest subplot's extended to the whole canvas).
+        self._ylim = max(bunch.ylim for bunch in bunchs) if bunchs else 1
+        # The ticks of the axes are below the last histogram, and on the right of all of them.
+        leave_room_for_ticks(self.canvas, self._ylim)
+        self._x_bounds = (self.x_min, self.x_max)
+        return stacked_data_bounds(self.canvas.stacked, *self._x_bounds, self._ylim)
+
+    def on_resize(self, e):
+        """The room for the ticks of the axes, whose size is fixed, depends on the size of the
+        view. The histograms do not change."""
+        if self._ylim is None:
+            return
+        stacked = self.canvas.stacked
+        leave_room_for_ticks(self.canvas, self._ylim)
+        stacked.update()
+        self.data_bounds = stacked_data_bounds(stacked, *self._x_bounds, self._ylim)
+        self._update_axes()
 
     def plot(self, **kwargs):
         """Update the view with the selected clusters."""
         bunchs = self.get_clusters_data()
-        self.data_bounds = self._get_data_bounds(bunchs)
-
         self.canvas.stacked.n_boxes = len(self.cluster_ids)
+        self.data_bounds = self._get_data_bounds(bunchs)
 
         self.visual.reset_batch()
         # self.plot_visual.reset_batch()

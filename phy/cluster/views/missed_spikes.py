@@ -20,9 +20,16 @@ from scipy.optimize import minimize
 from scipy.stats import norm
 
 from phy.cluster._utils import RotatingProperty
+from phy.gui.actions import _action_text
 from phy.plot.visuals import HistogramVisual, LineVisual, PatchVisual, PlotVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
+from ._text import (
+    SUBPLOT_FONT_SIZE,
+    SUBPLOT_TEXT_COLOR,
+    fit_stacked_text,
+    stacked_data_bounds,
+)
 from .base import ManualClusteringView, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -182,16 +189,21 @@ def _format_count(n):
     return f'{int(round(n)):,}'
 
 
-def _format_estimate(estimate, prefix=''):
-    """Return a line of text with the missed spikes of an estimate."""
+def _format_estimate(estimate, prefix='', short=False):
+    """Return a line of text with the missed spikes of an estimate, or only their percentage if
+    it must be `short`."""
     if estimate.fraction is None:
-        return f'{prefix}too few spikes to fit ({estimate.n_fit})'
-    text = (
-        f'{prefix}missed ~{_format_count(estimate.n_missed)} of '
-        f'{_format_count(estimate.n_total)} ({100 * estimate.fraction:.1f}%)'
-    )
+        return f'{prefix}too few spikes' + ('' if short else f' to fit ({estimate.n_fit})')
+    percent = f'{100 * estimate.fraction:.1f}%'
+    if short:
+        text = f'{prefix}missed {percent}'
+    else:
+        text = (
+            f'{prefix}missed ~{_format_count(estimate.n_missed)} of '
+            f'{_format_count(estimate.n_total)} ({percent})'
+        )
     if not estimate.reliable:
-        text += ', uncertain fit'
+        text += ', uncertain' if short else ', uncertain fit'
     return text
 
 
@@ -215,7 +227,8 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
     Each subplot shows the histogram of a cluster's amplitudes, in numbers of spikes per bin,
     the detection threshold as a vertical line, and the fitted Gaussian distribution of the
     unit, whose shaded area below the threshold is the number of missed spikes. The text gives
-    the number of missed spikes out of the estimated total, and their percentage.
+    the number of missed spikes out of the estimated total, and their percentage. It is above
+    the histogram, and is shortened to the percentage where the subplots are small.
 
     The detection threshold is the lowest amplitude of each cluster unless a threshold is set
     for the current amplitude type (`set_detection_threshold`). Amplitudes that are mostly
@@ -255,13 +268,10 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
     missed_color = (1.0, 1.0, 1.0, 0.3)
     threshold_color = (1.0, 1.0, 0.0, 0.9)
     split_preview_color = (1.0, 0.4, 0.1, 1.0)
-    text_color = (1.0, 1.0, 1.0, 1.0)
+    text_color = SUBPLOT_TEXT_COLOR
 
     # Number of points of the fitted curves.
     n_curve_points = 200
-
-    # Space above the histograms for the text, as a factor of their height.
-    _ylim_factor = 1.6
 
     default_shortcuts = {}
 
@@ -293,6 +303,9 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
         self._amplitude_threshold = None
         self._threshold_amplitudes_cache = {}
         self._bunchs = ()
+        # The lines of text of every subplot, and the top of their y axis.
+        self._shown_text = []
+        self._ylim = 1.0
         self.cluster_ids = ()
         self.data_bounds = None
 
@@ -312,7 +325,7 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
         self.canvas.add_visual(self.curve_visual)
         self.line_visual = LineVisual()
         self.canvas.add_visual(self.line_visual)
-        self.text_visual = TextVisual(color=self.text_color)
+        self.text_visual = TextVisual(color=self.text_color, font_size=SUBPLOT_FONT_SIZE)
         self.canvas.add_visual(self.text_visual)
 
     # Amplitude type and threshold
@@ -586,6 +599,7 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
         return tri.reshape((-1, 2))
 
     def _text(self, bunch):
+        """Return all the lines of text about a cluster."""
         lines = [f'{bunch.cluster_id}: {bunch.n_spikes:,} spikes']
         lines.append(_format_estimate(bunch.estimate))
         if bunch.preview is not None:
@@ -593,11 +607,36 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
             lines.append(_format_estimate(estimate, prefix='kept: '))
         return lines
 
-    def _draw(self):
+    def _text_candidates(self, bunchs):
+        """Return the versions of the text of all clusters, the preferred one first, for
+        `StackedText.choose()`."""
+        full = [self._text(bunch) for bunch in bunchs]
+        one_line = [[', '.join(lines[:2]), *lines[2:]] for lines in full]
+        short = []
+        for bunch in bunchs:
+            lines = [_format_estimate(bunch.estimate, prefix=f'{bunch.cluster_id}: ', short=True)]
+            if bunch.preview is not None:
+                lines.append(_format_estimate(bunch.preview[1], prefix='kept: ', short=True))
+            short.append(lines)
+        # The number of spikes, and only the percentage of missed spikes.
+        with_count = [
+            [f'{lines[0]}, {_format_estimate(bunch.estimate, short=True)}', *short_lines[1:]]
+            for bunch, lines, short_lines in zip(bunchs, full, short)
+        ]
+        shortest = [[', '.join(lines)] for lines in short]
+        return [one_line, full, with_count, short, shortest]
+
+    def on_resize(self, e):
+        """The room for the text, whose size is fixed, depends on the size of the view."""
+        if self._bunchs:
+            self._draw(update_preview=False)
+
+    def _draw(self, update_preview=True):
         """Draw the histograms, fits, thresholds and text of the loaded clusters."""
         bunchs = self._bunchs
-        for bunch in bunchs:
-            bunch.preview = self._preview_estimate(bunch)
+        if update_preview:
+            for bunch in bunchs:
+                bunch.preview = self._preview_estimate(bunch)
         n_boxes = max(1, len(bunchs))
         self.canvas.stacked.n_boxes = n_boxes
         x_min, x_max = self._x_range(bunchs)
@@ -624,7 +663,20 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
             ymax = max(ymax, bunch.histogram.max() if len(bunch.histogram) else 0)
             for _, (_, y) in bunch.curves:
                 ymax = max(ymax, float(y.max()))
-        ylim = ymax * self._ylim_factor
+        candidates = self._text_candidates(bunchs)
+
+        def choose(text):
+            texts = text.choose(candidates)
+            return texts, text.ylim_factor(texts)
+
+        # The y axis gives numbers of spikes per bin with one subplot only.
+        show_y = n_boxes == 1
+        text, texts, ylim = fit_stacked_text(
+            self.canvas, self.text_visual, ymax, choose, y_ticks=show_y
+        )
+        self._ylim = ylim
+        self._x_bounds = (x_min, x_max)
+        self._shown_text = texts
         data_bounds = (x_min, 0, x_max, ylim)
 
         for visual in (
@@ -700,13 +752,11 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
                     data_bounds=data_bounds,
                     box_index=box,
                 )
-            lines = self._text(bunch)
             add(
                 self.text_visual,
-                text=lines,
-                pos=[(-1, 1)] * len(lines),
-                anchor=[(1, -1 - 2.5 * i) for i in range(len(lines))],
+                color=self.text_color,
                 box_index=box,
+                **text.batch_data(texts[box]),
             )
 
         for visual in (
@@ -723,15 +773,14 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
             else:
                 visual.hide()
 
-        self.data_bounds = (x_min, 0, x_max, ylim * n_boxes)
+        self.data_bounds = stacked_data_bounds(self.canvas.stacked, x_min, x_max, ylim)
         self._update_axes()
-        # The y axis gives numbers of spikes per bin with one subplot only.
         axes = getattr(self.canvas, 'axes', None)
         for name in ('yvisual', 'tyvisual'):
             visual = getattr(axes, name, None)
             if visual is None:
                 continue
-            if n_boxes == 1:
+            if show_y:
                 visual.show()
             else:
                 visual.hide()
@@ -763,12 +812,15 @@ class MissedSpikesView(SplitSelectionMixin, ManualClusteringView):
             'Change amplitudes type', icon='f012', tooltip='Choose the type of amplitude'
         )
         for a in self.amplitudes_types.keys():
+            name = f'Change amplitudes type to {a}'
             self.actions.add(
                 _make_amplitude_action(a),
                 show_shortcut=False,
-                name=f'Change amplitudes type to {a}',
+                name=name,
                 view_submenu='Change amplitudes type',
             )
+            # The submenu already says what its items change.
+            self.actions.get(name).setText(_action_text(a))
         self.actions.add(
             self.previous_amplitudes_type,
             set_busy=True,

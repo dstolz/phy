@@ -373,6 +373,8 @@ class Stacked(Boxed):
 
     margin = 0
     _origin = 'bottom'
+    _bottom_margin = 0.0
+    _right_margin = 0.0
 
     def __init__(self, n_boxes, box_var=None, origin=None):
         self._origin = origin or self._origin
@@ -399,6 +401,37 @@ class Stacked(Boxed):
             b = b[::-1, :]
         return b
 
+    def update_boxes(self, box_pos):
+        """Update the box positions and automatically-computed size."""
+        super().update_boxes(box_pos)
+        right, bottom = self._right_margin, self._bottom_margin
+        if right or bottom:
+            scale = np.array([1.0 - right, 1.0 - bottom])
+            self.box_pos = self.box_pos * scale + np.array([-right, bottom])
+            self.box_size = tuple(np.array(self.box_size) * scale)
+
+    @property
+    def bottom_margin(self):
+        """Fraction of the height of the canvas left free below the boxes, for example for the
+        ticks of the x axis (0 by default). It applies to the visuals updated afterwards."""
+        return self._bottom_margin
+
+    @bottom_margin.setter
+    def bottom_margin(self, value):
+        self._bottom_margin = float(np.clip(value, 0.0, 0.9))
+        self.update_boxes(self.get_box_pos(self.n_boxes))
+
+    @property
+    def right_margin(self):
+        """Fraction of the width of the canvas left free on the right of the boxes, for example for
+        the ticks of the y axis (0 by default). It applies to the visuals updated afterwards."""
+        return self._right_margin
+
+    @right_margin.setter
+    def right_margin(self, value):
+        self._right_margin = float(np.clip(value, 0.0, 0.9))
+        self.update_boxes(self.get_box_pos(self.n_boxes))
+
     @property
     def origin(self):
         """Whether to show the channels from top to bottom (`top` option, the default), or from
@@ -421,6 +454,8 @@ class Stacked(Boxed):
             attribute float {self.box_var};
             uniform float n_boxes;
             uniform bool u_top_origin;
+            uniform float u_bottom_margin;
+            uniform float u_right_margin;
             uniform vec2 u_box_size;
             """,
             'header',
@@ -438,7 +473,9 @@ class Stacked(Boxed):
             float yh = u_box_size.y * (y1 - ym);
             y0 = ym - yh;
             y1 = ym + yh;
-            vec4 box_bounds = vec4(-1., y0, +1., y1);
+            y0 = y0 * (1. - u_bottom_margin) + u_bottom_margin;
+            y1 = y1 * (1. - u_bottom_margin) + u_bottom_margin;
+            vec4 box_bounds = vec4(-1., y0, 1. - 2. * u_right_margin, y1);
         """,
             'before_transforms',
             origin=self,
@@ -451,6 +488,8 @@ class Stacked(Boxed):
             visual.program['n_boxes'] = self.n_boxes
             visual.program['u_box_size'] = self._box_scaling
             visual.program['u_top_origin'] = self._origin == 'top'
+            visual.program['u_bottom_margin'] = self._bottom_margin
+            visual.program['u_right_margin'] = self._right_margin
 
 
 # ------------------------------------------------------------------------------

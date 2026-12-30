@@ -51,6 +51,14 @@ def similarity_color(value, vmin=0.0, vmax=1.0):
     return tuple(int(round(c)) for c in rgb)
 
 
+def similarity_label(name, capitalize=False):
+    """Return the name of a similarity function as shown to the user."""
+    if name == 'd_prime':
+        return "d'"
+    label = name.replace('_', ' ')
+    return label.capitalize() if capitalize else label
+
+
 def _text_color(rgb):
     r, g, b = rgb
     return QColor(0, 0, 0) if 0.299 * r + 0.587 * g + 0.114 * b > 140 else QColor(255, 255, 255)
@@ -159,7 +167,9 @@ class SimilarityMatrixView(ManualClusteringView):
     similarities : function
         Maps a list of cluster ids to a `Bunch(values, name)`, `values` being an array of shape
         `(n_clusters, n_clusters)` with NaN where there is no value, and `name` the name of the
-        similarity function. To step through the metrics, it must also accept the name of a
+        similarity function. The Bunch can also have `shown`, an array of the same shape with the
+        numbers to write in the cells instead of the similarities, which still give the colors
+        and the order. To step through the metrics, the function must also accept the name of a
         similarity function as a keyword argument `name`.
     cluster_shank : function (optional)
         Maps a cluster id to the sortable key of its shank, `(probe, shank)` or `(shank,)`.
@@ -246,7 +256,9 @@ class SimilarityMatrixView(ManualClusteringView):
             ids = [cluster_ids[i] for i in indices]
             b = self._get_similarities(ids)
             values = np.array(b.values, dtype=np.float64)
-            assert values.shape == (len(ids), len(ids))
+            shown = b.get('shown', None)
+            shown = values if shown is None else np.array(shown, dtype=np.float64)
+            assert values.shape == shown.shape == (len(ids), len(ids))
             self.similarity_name = b.name
             finite.extend(values[~np.eye(len(ids), dtype=bool) & np.isfinite(values)])
             order = list(range(len(ids)))
@@ -257,6 +269,7 @@ class SimilarityMatrixView(ManualClusteringView):
                     title=title,
                     cluster_ids=[ids[i] for i in order],
                     values=values[np.ix_(order, order)],
+                    shown=shown[np.ix_(order, order)],
                     colors=[colors[indices[i]] for i in order],
                 )
             )
@@ -401,12 +414,18 @@ class SimilarityMatrixView(ManualClusteringView):
             painter.setFont(font)
             for i in range(n):
                 for j in range(n):
-                    self._draw_cell(painter, matrix.values[i, j], i == j, self.cell_rect(k, i, j))
+                    self._draw_cell(
+                        painter,
+                        matrix.values[i, j],
+                        matrix.shown[i, j],
+                        i == j,
+                        self.cell_rect(k, i, j),
+                    )
             if hover is not None and hover[1] >= 0 and hover[2] >= 0:
                 painter.setPen(QPen(QColor(255, 255, 255), 2))
                 painter.drawRect(self.cell_rect(k, hover[1], hover[2]).adjusted(1, 1, -1, -1))
 
-    def _draw_cell(self, painter, value, diagonal, rect):
+    def _draw_cell(self, painter, value, shown, diagonal, rect):
         inner = rect.adjusted(0.5, 0.5, -0.5, -0.5)
         if diagonal or not np.isfinite(value):
             painter.fillRect(inner, QColor(64, 64, 64) if diagonal else QColor(24, 24, 24))
@@ -415,7 +434,9 @@ class SimilarityMatrixView(ManualClusteringView):
         painter.fillRect(inner, QColor(*rgb))
         if rect.width() >= self._min_text_cell_size:
             painter.setPen(_text_color(rgb))
-            painter.drawText(rect, Qt.AlignCenter, f'{value:.2f}')
+            # Values of 10 and more, such as a large d′, have one decimal to fit in the cell.
+            text = f'{shown:.2f}' if abs(shown) < 9.995 else f'{shown:.1f}'
+            painter.drawText(rect, Qt.AlignCenter, text)
 
     # Hover
     # -------------------------------------------------------------------------
@@ -485,12 +506,12 @@ class SimilarityMatrixView(ManualClusteringView):
 
     @property
     def status(self):
-        name = self.similarity_name.replace('_', ' ')
+        name = similarity_label(self.similarity_name)
         if self._hover is not None and min(self._hover[1:]) >= 0:
             k, row, col = self._hover
             matrix = self.matrices[k]
             a, b = matrix.cluster_ids[row], matrix.cluster_ids[col]
-            value = matrix.values[row, col]
+            value = matrix.shown[row, col]
             text = 'no value' if not np.isfinite(value) else f'{value:.3f}'
             return f'{a} vs {b}: {text} ({name})' if row != col else f'cluster {a}'
         names = self._metric_names()

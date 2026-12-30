@@ -565,7 +565,9 @@ class SeededSplitMixin:
             (actions.enable if self._seeds else actions.disable)(_CLEAR_ACTION)
 
     def _add_seed_actions(self):
-        self.actions.add(
+        # First in the button bar: the last buttons do not fit in a narrow view.
+        add = partial(self.actions.add, button_order=-1)
+        add(
             self.toggle_place_seeds,
             name=_PLACE_ACTION,
             alias='place_seeds',
@@ -576,7 +578,15 @@ class SeededSplitMixin:
             tooltip='Click on groups of spikes to split them apart (k-means seeds; Shift+click '
             'works at any time)',
         )
-        self.actions.add(
+        add(
+            self.clear_seeds,
+            name=_CLEAR_ACTION,
+            alias='clear_seeds',
+            show_shortcut=False,
+            icon='f140+f00d',
+            tooltip='Remove all the k-means seeds (Esc)',
+        )
+        add(
             self.toggle_refine_seeds,
             name=_REFINE_ACTION,
             alias='refine_seeds',
@@ -587,15 +597,7 @@ class SeededSplitMixin:
             tooltip='On: k-means adjusts the groups, starting from the seeds. Off: every spike '
             'joins the nearest seed',
         )
-        self.actions.add(
-            self.clear_seeds,
-            name=_CLEAR_ACTION,
-            alias='clear_seeds',
-            show_shortcut=False,
-            icon='f140+f00d',
-            tooltip='Remove all the k-means seeds',
-        )
-        self.actions.add(
+        add(
             self.toggle_preview_split,
             name=_PREVIEW_ACTION,
             alias='preview_split',

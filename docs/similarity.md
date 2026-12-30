@@ -11,9 +11,9 @@ violations before merging.
 **Select > Similarity metric** lists the available similarities. Choosing one
 re-ranks the Similarity View for the current selection, clears the Similarity
 View selection, and is remembered across sessions. The Template GUI offers
-**Primary channel** (the default), **Merge evidence**, **Peak channel**, and
-**Template**; plugins can add more. A similarity can add columns to the
-Similarity View, after `similarity`: merge evidence does.
+**Primary channel** (the default), **Merge evidence**, **Peak channel**, **d'**,
+and **Template**; plugins can add more. A similarity can add columns to the
+Similarity View, after `similarity`: merge evidence and d′ do.
 
 ## Primary channel similarity (Template GUI default)
 
@@ -142,6 +142,61 @@ What merge evidence cannot do:
   spikes detected twice, or two halves of a contaminated cluster, can show as
   different neurons; two units that never fire close together can show as the
   same. Check the waveforms, amplitudes, and correlograms before merging.
+
+## d′ similarity
+
+d′ tells how far apart two clusters are in the space of the principal
+components that the sorter saved for every spike (`pc_features.npy`), in
+standard deviations. The spikes of the two clusters are projected on the axis
+that separates them best, their Fisher linear discriminant, and d′ is the
+distance between the two means divided by the root mean square of the two
+standard deviations. It is measured on spikes that were not used to find the
+axis. It is the same measure as in the
+[Separability View](visualization.md#separability-view), which also shows the
+two distributions.
+
+A small d′ means that the two clusters are hard to tell apart, so the ranking
+puts the smallest d′ first:
+
+| Column | Meaning |
+| --- | --- |
+| `similarity` | The overlap of two Gaussian distributions that far apart, `2 Φ(−d′/2)`: 1 for a d′ of 0, 0.62 for 1, 0.32 for 2, 0.05 for 4. |
+| `d_prime` | d′, rounded to 2 decimals. |
+
+The [similarity matrix](visualization.md#similarity-matrix-view) writes d′ in
+its cells, and colors them by `similarity`.
+
+The candidates are the clusters whose best channels include the best channel of
+the selected cluster, or whose own best channel is among its best channels. Two
+clusters are compared on at most 4 channels where at least half of the sampled
+spikes of both have features, taking the best channels of the two clusters in
+turn. d′ is therefore the same whichever cluster comes first. A candidate that
+shares no such channel with the selected cluster, or with fewer than 10 spikes
+with features on them, is not listed.
+
+The numbers come from a sample of 1,000 spikes of each cluster, evenly spaced
+and always the same, and are kept during the session. The settings are
+controller attributes:
+
+| Attribute | Default | Meaning |
+| --- | --- | --- |
+| `d_prime_n_spikes` | `1000` | Number of spikes sampled in each cluster. |
+| `d_prime_n_channels` | `4` | Largest number of channels on which two clusters are compared. |
+
+What to keep in mind:
+
+- d′ is relative: it depends on the sorter's features and on the channels. Use it
+  to compare pairs of clusters within one recording, not against a fixed
+  threshold.
+- A low d′ is not enough to merge: two neurons can have the same features. Check
+  the correlograms.
+- Two parts of one neuron that drifted, or that a sorter split by amplitude, can
+  have a high d′.
+- The Separability View gives the same d′ for the same pair, unless you change its
+  numbers of spikes and channels: it has its own settings.
+
+This similarity needs the features that the sorter saved; it is not offered
+without them.
 
 ## Template similarity
 

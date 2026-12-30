@@ -607,6 +607,36 @@ point in every subplot of the Feature View. A spike that the Feature View does
 not display, as the two views sample different spikes, is placed from its
 features.
 
+#### Joint principal components
+
+The subplots show two channels and two principal components at a time. Two units that differ a
+little on many channels can overlap in all of them. **Joint PCs of several channels**, in the button
+bar and the menu of the Feature View, shows the principal components of several channels taken
+together instead: J1 to J4, the first four joint components, with time on the diagonal. The choice is remembered across
+sessions.
+
+* phy finds the joint components from the features that the sorter saved, not from the raw data. It
+  uses the displayed spikes of the selected clusters, and up to 8 channels
+  (`FeatureView.max_joint_channels`) on which most spikes of every selected cluster have features.
+* The status bar of the view gives these channels, and the part of the variance along each component.
+  Low values are common: most of the variance of the features is noise.
+* The components are those of the selected clusters. They change with the selection, so do not compare
+  the plots of different selections. They stay the same when you change the scaling or select
+  a channel in another view.
+* Every component has its own range, so a cloud that looks as wide along J4 as along J1 can be much
+  narrower.
+* A spike without features on all these channels is not drawn, and a lasso does not take it. The
+  status bar counts these spikes. If the selected clusters share no channel, the plots are empty.
+* The lasso and its preview work as in the other subplots, and `K` splits every spike of the clusters
+  on the components that are displayed. Turning the joint components on or off clears the lasso.
+  The k-means seeds stay: their groups never depend on what the subplots show.
+* **Alt+click** does not select a feature for the Amplitude View, as a joint component has no channel.
+
+The first components are the directions in which the spikes vary the most, not those that separate
+units best. They can follow the amplitude, a drift, or a few large artifacts: clean these first, for
+example with the [outlier preview](clustering.md#previewing-outlier-spikes). To tell if two clusters
+are separate units, use the [Separability View](#separability-view).
+
 #### Lasso preview
 
 Draw a lasso with `ctrl+click` in one subplot to select spikes for a split (`K`).
@@ -646,7 +676,8 @@ To split clusters into two or more groups at once, place a seed on each group of
 2. From the second seed, the spikes of the selected clusters take the color of their group, in every
    subplot, and the status bar of the view gives the number of displayed spikes next to each color.
    A right click (`Shift+right click` without the button) removes the nearest seed, and
-   **Clear k-means seeds** removes them all.
+   **Clear k-means seeds**, next to **Place k-means seeds** in the button bar, or `Esc` removes them
+   all.
 3. Look at the proposed units in the other views, which show them in the same colors: see
    [Preview of the split](#preview-of-the-split).
 4. Press `K` to make one cluster of each group. This is one undo step.
@@ -916,6 +947,10 @@ spikes are the largest. All this works for the spikes of every cluster, includin
 noise clusters and clusters whose spikes are not colored; press `alt+s` to color
 them all.
 
+To work with the good clusters only, press `alt+s` and choose **Change color
+scheme > Good only**: the spikes of the other clusters are not colored, unless
+they are selected, and `Ctrl+click` and `Ctrl+drag` select good clusters only.
+
 To inspect short interspike intervals, open a Correlogram View and press
 `shift+alt+pgdown` in the Trace View, or choose **Go to next short isi** from
 its menu. This jumps to the first spike of the next pair whose interval is
@@ -1169,7 +1204,8 @@ the amplitudes above the threshold by maximum likelihood, taking into account th
 below the threshold is missing. The white curve is that fit, extended below the threshold:
 the shaded area under it, left of the threshold, is the estimated number of missed spikes.
 The text gives the cluster's number of spikes, then the missed spikes out of the estimated
-total and their percentage, for example `missed ~3,995 of 23,995 (16.6%)`.
+total and their percentage, for example `missed ~3,995 of 23,995 (16.6%)`. It stays above the
+histogram: where the subplots are small, it is shortened, down to the percentage.
 
 * The amplitudes are those of the Amplitude View (`template` by default; switch with
   **View > Change amplitudes type**). `raw` amplitudes are not offered, as they would load
@@ -1229,9 +1265,19 @@ bar repeats this next to the numbers.
 
 Each subplot compares the first selected cluster with one of the others (at most four). The
 spikes of both clusters are projected on their **Fisher linear discriminant**, the axis of
-feature space that separates the two clusters best given their pooled covariance, and the two
+feature space that separates the two clusters best given their covariances, and the two
 histograms are drawn over each other in the colors of the clusters. The x axis is in pooled
-standard deviations, with 0 (white line) halfway between the two means.
+standard deviations (the root mean square of those of the two clusters), with 0 (white line)
+halfway between the two means.
+
+The axis is the one of Hill, Mehta and Kleinfeld (2011), [Quality metrics to accompany spike
+sorting of extracellular signals](https://doi.org/10.1523/JNEUROSCI.0971-11.2011), *J Neurosci*
+31(24):8699–8705, figure 3C: `H = (Σₙ + Σₘ)⁻¹ (μₙ − μₘ)`, with the mean `μ` and the covariance
+`Σ` of each cluster. Both clusters have the same weight, however many spikes they have. Three
+things differ from that figure: the clusters are described by their PC features rather than by
+their waveforms, every spike is projected on an axis found without it (see below), and each
+histogram has an area of 1 unless **Normalize histograms** is off, which gives numbers of
+spikes.
 
 * **Two humps** are two separable clusters; **one lump** is a candidate for merging. Check the
   correlograms before merging: two neurons can have the same features.
@@ -1245,7 +1291,10 @@ standard deviations, with 0 (white line) halfway between the two means.
   many dimensions would separate even two random halves of one cluster.
 * The clusters are compared on the channels where at least half of the sampled spikes of both
   have features, at most 4 by default, and only spikes with features on all of them are used.
-  The second line of text gives the numbers of spikes and the channels. Clusters without such
+  The best channels of the two clusters are taken in turn, so the numbers do not depend on which
+  cluster was selected first, nor on the other selected clusters.
+  The second line of text gives the numbers of spikes and the channels; where the subplots are
+  too small for it, only the first line is shown, so enlarge the view to see it. Clusters without such
   a channel, or with fewer than 10 such spikes, get a message instead of a number.
 
 #### One cluster: how well is it isolated?
@@ -1269,6 +1318,8 @@ other spikes (gray). The text gives:
   spikes there are for every other spike, so the larger of the two samples is thinned until
   both are the same fraction of their spikes; the text gives the numbers compared. Thinning
   lowers the rate somewhat, more so for a small cluster among many other spikes.
+
+In a small view, the text is shortened to these three numbers, as `ID`, `L` and `NN`.
 
 Isolation distance and L-ratio follow Schmitzer-Torbert, Jackson, Henze, Harris and Redish
 (2005), [Quantitative measures of cluster quality for use in extracellular recordings](https://doi.org/10.1016/j.neuroscience.2004.09.066),
@@ -1331,11 +1382,17 @@ clusters. Choosing a metric in the **Select** menu applies it to the matrix agai
 
 The matrix does not offer the peak channel metric, which gives 1 to every cluster it lists. While
 the similarity view uses that metric, the matrix shows the first of the others, primary channel in
-the Template GUI. Only a GUI with no other metric, such as the Kwik GUI, shows it in the matrix.
+the Template GUI. Only a GUI with no other metric shows it in the matrix.
+
+With the [d′ metric](similarity.md#d-similarity), the cells contain d′ itself, the number of
+standard deviations between the two clusters in feature space, where a **smaller** number means more
+similar clusters. The colors keep their meaning: yellow for a d′ of 0, dark purple for well separated
+clusters. **Toggle sort by similarity** puts clusters with a small d′ next to each other.
 
 The cell of a row and a column is the similarity of the cluster of the column to the cluster of
-the row. The built-in metrics compare every pair. A metric added by a plugin leaves a cell empty when it does not list
-the pair. All matrices share one color scale, from 0 (dark purple) to 1 (yellow); negative values
+the row. The built-in metrics compare every pair, except that d′ leaves a cell empty when the two
+clusters share no channel with features or have too few spikes. A metric added by a plugin leaves a
+cell empty when it does not list the pair. All matrices share one color scale, from 0 (dark purple) to 1 (yellow); negative values
 are drawn as 0. The view shows at most 50 clusters.
 
 Rows and columns follow the selection order, the order in which the other views draw the
@@ -1529,8 +1586,11 @@ The default color schemes are:
 * blank: uniform color for all clusters
 * random: random color for each cluster
 * cluster_group: good clusters are in green, others are in different levels of gray
+* good_only: good clusters have the same colors as with random, others are gray
 * depth: the cluster color depends on the probe depth
 * firing_rate: the cluster color depends on the firing rate
+
+With **Good only**, `Ctrl` selects good clusters only: `Ctrl+click` and `Ctrl+drag` in the Trace View, `Ctrl+click` in the Raster and Template Views, and the lasso in the Cluster Scatter, Unit Map and Cell Type Scatter Views. A click without `Ctrl` in the Trace View and the scatter views still selects any cluster. The selected clusters keep their selection colors, whatever their group.
 
 A color scheme is defined by:
 
@@ -1539,6 +1599,7 @@ A color scheme is defined by:
 * a colormap, either the name of one of the builtin colormaps (see below), or a `N*3` array,
 * (optional) categorical, a boolean indicating whether the color map is categorical (one value = one color), or continuous (interpolation)
 * (optional) logarithmic, a boolean indicating wwhether the values used to compute the color map should be logarithmically transformed.
+* (optional) cluster_filter, a function `cluster_id => bool` for a color scheme that highlights some of the clusters only: `Ctrl` selects these clusters only, as with good_only.
 
 The builtin colormaps are:
 

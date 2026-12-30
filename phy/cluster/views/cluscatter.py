@@ -10,11 +10,13 @@ import logging
 import numpy as np
 from phylib.utils import connect, emit, unconnect
 
+from phy.gui.actions import _action_text
 from phy.plot.transform import NDC, range_transform
 from phy.plot.visuals import ScatterVisual, TextVisual
 from phy.utils.color import _add_selected_clusters_colors
 
 from ._hover import HoverViewMixin, HoverWaveformMixin
+from ._text import SUBPLOT_FONT_SIZE, SUBPLOT_TEXT_COLOR, TEXT_MARGIN, char_size, line_anchor
 from .base import BaseColorView, BaseGlobalView, ManualClusteringView, MarkerSizeMixin
 
 logger = logging.getLogger(__name__)
@@ -178,11 +180,12 @@ class ClusterScatterView(
         # Full list of clusters.
         self.all_cluster_ids = cluster_ids
 
+        # The labels of the axes, under the markers so that they never hide a cluster.
+        self.label_visual = TextVisual(font_size=SUBPLOT_FONT_SIZE)
+        self.canvas.add_visual(self.label_visual, exclude_origins=(self.canvas.panzoom,))
+
         self.visual = ScatterVisual()
         self.canvas.add_visual(self.visual)
-
-        self.label_visual = TextVisual()
-        self.canvas.add_visual(self.label_visual, exclude_origins=(self.canvas.panzoom,))
 
         self.marker_positions = self.marker_colors = self.marker_sizes = None
         # Clusters that have a position, among `all_cluster_ids`. The others are not drawn.
@@ -203,10 +206,20 @@ class ClusterScatterView(
         return label
 
     def _update_labels(self):
-        self.label_visual.set_data(
-            pos=[[-1, -1], [1, 1]],
-            text=[self.axis_label('x_axis'), self.axis_label('y_axis')],
-            anchor=[[1.25, 3], [-3, -1.25]],
+        """Write the labels of the axes on the left, where they are not cut: the y axis at the
+        top, and the x axis at the bottom, above the ticks."""
+        visual = self.label_visual
+        x_label = f'x: {self.axis_label("x_axis")}'
+        y_label = f'y: {self.axis_label("y_axis")}'
+        above_ticks = char_size(self.canvas.axes.txvisual)[1] + TEXT_MARGIN
+        visual.set_data(
+            pos=[[-1, -1], [-1, 1]],
+            text=[x_label, y_label],
+            anchor=[
+                line_anchor(x_label, visual, y_margin=above_ticks, top=False),
+                line_anchor(y_label, visual),
+            ],
+            color=SUBPLOT_TEXT_COLOR,
         )
 
     # Data access
@@ -475,6 +488,8 @@ class ClusterScatterView(
                     name=f'Change {dim} to {name}',
                     view_submenu=view_submenu,
                 )
+                # The submenu already says what its items change.
+                self.actions.get(f'Change {dim} to {name}').setText(_action_text(name))
 
             # Toggle logarithmic scale.
             self.actions.separator(view_submenu=view_submenu)
@@ -486,6 +501,7 @@ class ClusterScatterView(
                 show_shortcut=False,
                 checked=getattr(self, f'{dim}_log_scale'),
             )
+            self.actions.get(f'Toggle log scale for {dim}').setText('Toggle log scale')
 
         self.actions.separator()
         # Typed equivalents of the submenus, which have the buttons.
@@ -519,9 +535,10 @@ class ClusterScatterView(
             ind = self.canvas.lasso.in_polygon(pos)
             if self.marker_valid is not None:
                 ind = ind & self.marker_valid
-            cluster_ids = np.asarray(self.all_cluster_ids)[ind]
-            if len(cluster_ids):
-                emit('request_select', self, [int(c) for c in cluster_ids])
+            cluster_ids = [int(c) for c in np.asarray(self.all_cluster_ids)[ind]]
+            cluster_ids = [c for c in cluster_ids if self.is_cluster_highlighted(c)]
+            if cluster_ids:
+                emit('request_select', self, cluster_ids)
 
         @connect(sender=self)
         def on_close_view(view_, gui):

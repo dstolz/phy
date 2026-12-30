@@ -159,7 +159,8 @@ n_spikes > 10000
 group != 'noise' && depth >= 1000
 ```
 
-Press Escape to clear the filter. The `:s` and `:f` snippets provide keyboard-driven sorting and
+Press Escape to clear the filter (if spikes are being selected for a split, the first press clears
+that selection instead: see [Splitting clusters](clustering.md#splitting-clusters)). The `:s` and `:f` snippets provide keyboard-driven sorting and
 filtering. Filtering and sorting also control the order and contents of global views such as the
 Raster and Template views.
 

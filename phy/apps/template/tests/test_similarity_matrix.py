@@ -41,7 +41,9 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
                 assert view.similarity_name == 'primary_channel'
             else:
                 assert view.similarity_name == name
-                assert np.isfinite(b.values[off_diagonal]).all()
+                # The clusters of this dataset have too few spikes for a d'.
+                if name != 'd_prime':
+                    assert np.isfinite(b.values[off_diagonal]).all()
         controller.set_similarity('primary_channel')
         self.supervisor.block()
         self.supervisor.select(cluster_ids)
@@ -115,7 +117,7 @@ class SimilarityMatrixTests(MinimalControllerTests, unittest.TestCase):
         controller, supervisor = self.controller, self.supervisor
         view = self.gui.create_and_add_view(SimilarityMatrixView.__name__)
         names = [name for name in controller.similarity_functions if name != 'peak_channel']
-        assert names == ['primary_channel', 'merge_evidence', 'template']
+        assert names == ['primary_channel', 'merge_evidence', 'd_prime', 'template']
         assert controller.similarity == names[0]
 
         # Select clusters in both tables.

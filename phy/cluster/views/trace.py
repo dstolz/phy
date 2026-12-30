@@ -403,7 +403,8 @@ class TraceView(
     that have a spike in it, or `select_more` with `Ctrl+Shift+drag`. A spike is in the box when
     its time is, and its waveform on the best channel of its cluster passes through the box.
     With `all_spikes`, this works for every spike of the interval, including those that the view
-    does not color.
+    does not color. While the view shows all spikes with a color scheme that highlights some of
+    the clusters only, the other spikes are not colored, and `Ctrl` selects these clusters only.
 
     Constructor
     -----------
@@ -814,6 +815,31 @@ class TraceView(
     # The traces show the spikes of the whole selection: a preview dims the other ones.
     previews_clusters = False
 
+    def _can_ctrl_select(self, cluster_id):
+        """Whether `Ctrl+click` and `Ctrl+drag` can select a cluster: those that the color scheme
+        highlights, when the view shows the spikes of all clusters in its colors."""
+        return not self.show_all_spikes or self.is_cluster_highlighted(cluster_id)
+
+    def _drawn_waveforms(self):
+        """Return the loaded spikes that are drawn in color: the selected ones, those of the split
+        preview, and the ones of the clusters that the color scheme highlights."""
+        previewed = set(self._split_preview_spike_ids.tolist())
+        highlighted = {
+            c: self.is_cluster_highlighted(c)
+            for c in {w.spike_cluster for w in self._displayed_waveforms}
+        }
+        return [
+            w
+            for w in self._displayed_waveforms
+            if w.get('select_index', None) is not None
+            or w.spike_id in previewed
+            or highlighted[w.spike_cluster]
+        ]
+
+    def on_cluster_filter_changed(self):
+        # The loaded spikes are filtered when they are drawn: do not read the data again.
+        self._update_cluster_highlight()
+
     def _update_cluster_highlight(self):
         # Redraw the loaded spikes, as waveforms or as blocks, without reading the data again.
         if self._displayed_waveforms:
@@ -876,13 +902,14 @@ class TraceView(
         previewed = set(self._split_preview_spike_ids.tolist())
         self._draw_preview_bands(previewed)
         self._draw_spike_blocks(previewed)
-        if not self._displayed_waveforms or self._do_show_spike_blocks:
+        waveforms = self._drawn_waveforms()
+        if not waveforms or self._do_show_spike_blocks:
             self.waveform_visual.hide()
             return
         self.waveform_visual.show()
         self.waveform_visual.reset_batch()
         # The spikes of the split preview come last, over the waveforms that overlap them.
-        for w in sorted(self._displayed_waveforms, key=lambda w: w.spike_id in previewed):
+        for w in sorted(waveforms, key=lambda w: w.spike_id in previewed):
             self._plot_spike(
                 w, color=self.split_preview_color if w.spike_id in previewed else None
             )
@@ -897,12 +924,13 @@ class TraceView(
         """
         visual = self.spike_block_visual
         db = getattr(self, 'data_bounds', None)
-        if not self._do_show_spike_blocks or not self._displayed_waveforms or db is None:
+        waveforms = self._drawn_waveforms() if self._do_show_spike_blocks else []
+        if not waveforms or db is None:
             visual.hide()
             return
         pos, colors = [], []
         # The same order as the waveforms, the spikes of the split preview last.
-        for w in sorted(self._displayed_waveforms, key=lambda w: w.spike_id in previewed):
+        for w in sorted(waveforms, key=lambda w: w.spike_id in previewed):
             color = self.split_preview_color if w.spike_id in previewed else self._spike_color(w)
             t0, t1 = w.start_time, w.start_time + self.dt * (len(w.data) - 1)
             x0, x1 = self._band_x(t0, t1, 0.5 * (t0 + t1), min_width=self.spike_block_min_width)
@@ -1092,6 +1120,10 @@ class TraceView(
 
     def clear_split_selection(self):
         """This view has no split selection of its own to clear."""
+
+    def clear_drawn_selection(self):
+        """Cancel the selection box being drawn. Return whether there was one."""
+        return self._end_selection_box() is not None
 
     def _displayed_spikes_by_cluster(self):
         # Only the spikes of the selected clusters can be split off.
@@ -1997,14 +2029,15 @@ class TraceView(
         centers = sum(self._group_extent(ranks, 1)) / 2
         return centers, self.scaling * 0.95 / self.n_channels
 
-    def _spike_at(self, pos):
+    def _spike_at(self, pos, cluster_filter=None):
         """Return the spike under a mouse position, a Bunch with `spike_id`, `spike_time`,
         `channel_ids`, `cluster_id` and `channel_id`, the channel under the cursor, or None.
 
         A spike is under the cursor when its waveform passes within `hover_distance` pixels of
         it, or when the cursor is in its block (see `toggle_spike_blocks`). The displayed spikes
         are found first. Among spikes equally near, such as overlapping ones, the spike of the
-        cluster with the highest relative amplitude on that channel is chosen.
+        cluster with the highest relative amplitude on that channel is chosen. `cluster_filter`, a
+        function `cluster_id => bool`, leaves out the spikes of some clusters.
 
         """
         data, db = self._traces_data, getattr(self, 'data_bounds', None)
@@ -2020,7 +2053,10 @@ class TraceView(
         margin = self.hover_distance * spp + self.hovered_waveform_duration
         spikes = self._spikes_between(time - margin, time + margin)
         order = np.argsort(np.abs(spikes.spike_times - time), kind='stable')
-        displayed = {w.spike_id for w in self._displayed_waveforms}
+        if cluster_filter is not None:
+            kept = [c for c in np.unique(spikes.spike_clusters) if cluster_filter(int(c))]
+            order = order[np.isin(spikes.spike_clusters[order], kept)]
+        displayed = {w.spike_id for w in self._drawn_waveforms()}
         channels = {}
         best = None
         for i in order[: self.max_hover_candidates]:
@@ -2156,6 +2192,8 @@ class TraceView(
         first, last = (int(s) for s in self._spike_samples([t0, t1]))
         out, cluster_ids = [], []
         for cluster_id in np.unique(spikes.spike_clusters):
+            if not self._can_ctrl_select(int(cluster_id)):
+                continue
             channel_ids, amplitudes = self._channels_of_cluster(cluster_id)
             if not len(channel_ids):
                 continue
@@ -2372,7 +2410,11 @@ class TraceView(
     def _nearest_displayed_spike(self, pos, channel_id):
         """Return the displayed spike nearest in time to a mouse position on a channel, as in
         `_spike_at()`, or None."""
-        wt = [w for w in self._waveform_times if w[3] is not None and channel_id in w[3]]
+        wt = [
+            w
+            for w in self._waveform_times
+            if w[3] is not None and channel_id in w[3] and self._can_ctrl_select(int(w[2]))
+        ]
         if not wt:
             return None
         mouse_pos = self.canvas.panzoom.window_to_ndc(pos)
@@ -2447,7 +2489,7 @@ class TraceView(
             return
         if not control and (e.button != 'Left' or e.modifiers):
             return
-        h = self._spike_at(e.pos)
+        h = self._spike_at(e.pos, cluster_filter=self._can_ctrl_select if control else None)
         if h is None and control and not shift:
             h = self._nearest_displayed_spike(e.pos, self._channel_at(e.pos))
         if h is None:

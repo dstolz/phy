@@ -225,6 +225,39 @@ def test_stacked_closest_box():
     stacked.n_boxes = 3
 
 
+def test_stacked_bottom_margin():
+    stacked = Stacked(n_boxes=4, origin='top')
+    bounds = stacked.box_bounds.copy()
+    stacked.bottom_margin = 0.25
+    # The lowest quarter of the canvas, y < -0.5, is free, and the top does not move.
+    ac(stacked.box_bounds[:, [1, 3]], 0.75 * bounds[:, [1, 3]] + 0.25)
+    ac(stacked.box_bounds[:, [0, 2]], bounds[:, [0, 2]])
+    assert stacked.box_bounds[:, 1].min() >= -0.5
+    ac(stacked.get_closest_box((0, -0.45)), 3)
+    # The margin is kept with another number of boxes.
+    stacked.n_boxes = 2
+    assert stacked.box_bounds[:, 1].min() >= -0.5
+    stacked.bottom_margin = 0
+    stacked.n_boxes = 4
+    ac(stacked.box_bounds, bounds)
+
+
+def test_stacked_right_margin():
+    stacked = Stacked(n_boxes=4)
+    bounds = stacked.box_bounds.copy()
+    stacked.right_margin = 0.25
+    # The right quarter of the canvas, x > 0.5, is free, and the left side does not move.
+    ac(stacked.box_bounds[:, [0, 2]], 0.75 * bounds[:, [0, 2]] - 0.25)
+    ac(stacked.box_bounds[:, [1, 3]], bounds[:, [1, 3]])
+    assert stacked.box_bounds[:, 2].max() <= 0.5
+    # Both margins.
+    stacked.bottom_margin = 0.25
+    ac(stacked.box_bounds[:, [0, 2]], 0.75 * bounds[:, [0, 2]] - 0.25)
+    ac(stacked.box_bounds[:, [1, 3]], 0.75 * bounds[:, [1, 3]] + 0.25)
+    stacked.bottom_margin = stacked.right_margin = 0
+    ac(stacked.box_bounds, bounds)
+
+
 # ------------------------------------------------------------------------------
 # Test lasso
 # ------------------------------------------------------------------------------

@@ -15,8 +15,9 @@ from phy.plot.transform import Range
 from phy.plot.visuals import LineVisual, ScatterVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
+from .._joint_pcs import fit_joint_pcs
 from ._hover import HoverSpikeMixin, HoverViewMixin
-from ._seeds import SeededSplitMixin
+from ._seeds import SeededSplitMixin, _features_on_channels
 from .base import ManualClusteringView, MarkerSizeMixin, ScalingMixin, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -37,6 +38,17 @@ def _get_default_grid():
     0A,1B   1A,1B   0B,1B   time,1B
     """.strip()
     return [[_ for _ in re.split(' +', line.strip())] for line in s.splitlines()]
+
+
+# The dimensions of the grid of the joint principal components.
+_JOINT_DIMS = ('J1', 'J2', 'J3', 'J4')
+_JOINT_ACTION = 'Joint PCs of several channels'
+
+
+def _get_joint_grid():
+    """The grid of the joint principal components, with time on the diagonal like the default grid.
+    J1, J2... refer to the joint components."""
+    return [[f'{"time" if x == y else x},{y}' for x in _JOINT_DIMS] for y in _JOINT_DIMS]
 
 
 def _get_point_color(clu_idx=None):
@@ -93,6 +105,12 @@ class FeatureView(
     k-means algorithm, on all the principal components of the channels that the clusters share, and
     the split action makes one cluster per group (see `SeededSplitMixin`).
 
+    With `joint_pcs`, the subplots show the principal components of the features of several channels
+    taken together, instead of those of single channels. These joint components are found with the
+    displayed spikes of the selected clusters, on the channels that these clusters share, and stay
+    the same until other clusters are selected: a split projects every spike of the clusters on
+    the components that are displayed.
+
     Constructor
     -----------
 
@@ -117,7 +135,8 @@ class FeatureView(
         spikes without features, or None.
     spike_attributes : dict
         Optional, maps an attribute name to a function `spike_ids => array (n_spikes,)`, the
-        values of the attribute for any spikes.
+        values of the attribute for any spikes. It is needed when `attributes` and `features` may
+        take different spikes of a cluster, for example at random.
 
     """
 
@@ -137,6 +156,15 @@ class FeatureView(
     fixed_channels = False
     feature_scaling = 1.0
 
+    # The joint principal components are found on this many channels at most.
+    max_joint_channels = 8
+    _joint_pcs = False
+    # The displayed joint components: a Bunch with `cluster_ids`, the clusters that they were found
+    # with, `channel_ids`, and `pcs`, a `JointPCs` instance, or None if there are none.
+    _joint_fit = None
+    # The largest displayed absolute value of every joint component.
+    _joint_lims = (1.0,) * len(_JOINT_DIMS)
+
     default_shortcuts = {
         'change_marker_size': 'alt+wheel',
         'increase': 'ctrl++',
@@ -152,7 +180,7 @@ class FeatureView(
         self, features=None, attributes=None, spike_features=None, spike_attributes=None, **kwargs
     ):
         super().__init__(**kwargs)
-        self.state_attrs += ('fixed_channels', 'feature_scaling')
+        self.state_attrs += ('fixed_channels', 'feature_scaling', 'joint_pcs')
 
         assert features
         self.features = features
@@ -163,6 +191,8 @@ class FeatureView(
         self._lim = 1
 
         self.grid_dim = _get_default_grid()  # 2D array where every item a string like `0A,1B`
+        # The grid to show without the joint components.
+        self._channel_grid_dim = self.grid_dim
         self.n_rows, self.n_cols = np.array(self.grid_dim).shape
         self.canvas.set_layout('grid', shape=(self.n_rows, self.n_cols))
         self.canvas.enable_lasso()
@@ -217,10 +247,113 @@ class FeatureView(
             `grid_dim[row, col] = 0B,1A`. Each value can also be an attribute name, for example
             `time`. For example, `grid_dim[row, col] = time,2C`.
 
+        With `joint_pcs`, this grid is shown once the joint components are turned off.
+
         """
-        self.grid_dim = grid_dim
-        self.n_rows, self.n_cols = np.array(grid_dim).shape
+        self._channel_grid_dim = grid_dim
+        self._update_grid_dim()
+
+    def _update_grid_dim(self):
+        """Show the grid of the joint components, or the one of the channels."""
+        self.grid_dim = _get_joint_grid() if self.joint_pcs else self._channel_grid_dim
+        self.n_rows, self.n_cols = np.array(self.grid_dim).shape
         self.canvas.grid.shape = (self.n_rows, self.n_cols)
+
+    # Joint principal components
+    # -------------------------------------------------------------------------
+
+    @property
+    def joint_pcs(self):
+        """Whether the subplots show the joint principal components of several channels, instead of
+        the principal components of single channels."""
+        return self._joint_pcs
+
+    @joint_pcs.setter
+    def joint_pcs(self, value):
+        value = bool(value)
+        if value == self._joint_pcs:
+            return
+        self._joint_pcs = value
+        self._joint_fit = None
+        # The lasso was drawn on other dimensions.
+        self.canvas.lasso.clear()
+        self._update_grid_dim()
+        actions = getattr(self, 'actions', None)
+        action = actions.get(_JOINT_ACTION) if actions is not None else None
+        if action is not None:
+            action.setChecked(value)
+        if self.cluster_ids:
+            self.plot(fixed_channels=True)
+            self.update_status()
+
+    def toggle_joint_pcs(self, checked):
+        """Show the principal components of several channels taken together, instead of those of
+        single channels. They are found with the displayed spikes of the selected clusters."""
+        self.joint_pcs = checked
+
+    def _update_joint_fit(self, bunchs):
+        """Find the joint components of the displayed features of the selected clusters, unless
+        they are already known: they do not change with the scaling or the displayed channels."""
+        cluster_ids = frozenset(self.cluster_ids)
+        if self._joint_fit is not None and self._joint_fit.cluster_ids == cluster_ids:
+            return
+        features = [_features_on_channels(b, self.channel_ids) for b in bunchs]
+        pcs = fit_joint_pcs(
+            features, n_components=len(_JOINT_DIMS), max_channels=self.max_joint_channels
+        )
+        channel_ids = [] if pcs is None else [int(self.channel_ids[k]) for k in pcs.channels]
+        self._joint_fit = Bunch(
+            cluster_ids=cluster_ids,
+            channel_ids=channel_ids,
+            channel_labels=[self.channel_labels[c] for c in channel_ids],
+            pcs=pcs,
+            n_missing=0,
+        )
+
+    def _get_joint_bunch(self, cluster_id=None, load_all=False):
+        """Return the joint components of the spikes of a cluster, or of the background spikes, in a
+        Bunch with `scores`, an `(n_spikes, n_components)` array with NaN for the spikes without
+        features on all the channels, and `spike_ids`."""
+        fit = self._joint_fit
+        channel_ids = fit.channel_ids or list(self.channel_ids)
+        bunch = self.features(cluster_id, channel_ids=channel_ids, load_all=load_all)
+        return self._project_joint_bunch(bunch, cluster_id=cluster_id)
+
+    def _project_joint_bunch(self, bunch, cluster_id=None):
+        """Return the joint components of spikes whose features are already loaded, like
+        `_get_joint_bunch()`."""
+        fit = self._joint_fit
+        if not bunch:
+            return Bunch()
+        if fit.pcs is None:
+            scores = np.full((len(bunch.data), len(_JOINT_DIMS)), np.nan)
+        else:
+            scores = fit.pcs.transform(_features_on_channels(bunch, fit.channel_ids))
+        return Bunch(scores=scores, spike_ids=bunch.get('spike_ids', None), cluster_id=cluster_id)
+
+    def _load_joint_channels(self, bunchs):
+        """Return the features of the selected clusters on the channels of the joint components
+        too, which the displayed channels may no longer include.
+
+        `features()` may return other spikes of a cluster every time: the points and the groups
+        around the seeds must both come from the Bunches returned here."""
+        channel_ids = _uniq([*self.channel_ids, *self._joint_fit.channel_ids])
+        out = []
+        for bunch in bunchs:
+            if not np.isin(self._joint_fit.channel_ids, bunch.channel_ids).all():
+                cluster_id = bunch.cluster_id
+                bunch = self.features(cluster_id, channel_ids=channel_ids)
+                bunch.cluster_id = cluster_id
+            out.append(bunch)
+        return out
+
+    def _update_joint_lims(self, bunchs):
+        """Find the range of every joint component: the last ones vary much less than the first."""
+        scores = np.concatenate([b.scores for b in bunchs if b])
+        scores = np.abs(scores[np.isfinite(scores[:, 0])])
+        lims = np.nan_to_num(scores.max(axis=0)) if len(scores) else np.zeros(len(_JOINT_DIMS))
+        self._joint_lims = tuple(float(lim) if lim > 0 else 1.0 for lim in lims)
+        self._joint_fit.n_missing = sum(np.isnan(b.scores[:, 0]).sum() for b in bunchs if b)
 
     # Internal methods
     # -------------------------------------------------------------------------
@@ -264,7 +397,19 @@ class FeatureView(
 
         """
         if dim in self.attributes:
-            return self.attributes[dim](cluster_id, load_all=load_all)
+            attribute = self.attributes[dim](cluster_id, load_all=load_all)
+            spike_ids = bunch.get('spike_ids', None)
+            if not attribute or spike_ids is None:
+                return attribute
+            # The attribute may be that of other random spikes of the cluster than the features:
+            # take its values for the same spikes, and only its limits from there.
+            values = self._spike_axis_data(spike_ids, dim)
+            if values is None:
+                return attribute
+            return Bunch(data=values, spike_ids=spike_ids, lim=attribute.get('lim', (0, 0)))
+        if dim in _JOINT_DIMS:
+            # The Bunch comes from `_get_joint_bunch()`.
+            return Bunch(data=self.feature_scaling * bunch.scores[:, _JOINT_DIMS.index(dim)])
         masks = bunch.get('masks', None)
         channel_id, pc = self._get_channel_and_pc(dim)
         # Skip the plot if the channel id is not displayed.
@@ -288,7 +433,8 @@ class FeatureView(
             assert vmin is not None
             assert vmax is not None
             return vmin, vmax
-        return (-self._lim, +self._lim)
+        lim = self._joint_lims[_JOINT_DIMS.index(dim)] if dim in _JOINT_DIMS else self._lim
+        return (-lim, +lim)
 
     def _plot_points(self, bunch, clu_idx=None):
         if not bunch:
@@ -410,6 +556,8 @@ class FeatureView(
     def clear_channels(self):
         """Reset the current channels."""
         self.channel_ids = None
+        # The joint components are found again on the best channels.
+        self._joint_fit = None
         self.plot()
 
     def get_clusters_data(self, fixed_channels=None, load_all=None):
@@ -477,8 +625,16 @@ class FeatureView(
             return
         self._lim = self._get_lim(bunchs)
 
-        # Get the background data.
-        background = self.features(channel_ids=self.channel_ids)
+        # Get the background data, and the joint components.
+        if self.joint_pcs:
+            self._update_joint_fit(bunchs)
+            bunchs = self._load_joint_channels(bunchs)
+            displayed = [self._project_joint_bunch(b, cluster_id=b.cluster_id) for b in bunchs]
+            self._update_joint_lims(displayed)
+            background = self._get_joint_bunch()
+        else:
+            displayed = bunchs
+            background = self.features(channel_ids=self.channel_ids)
 
         # Plot all features.
         self._plot_axes()
@@ -496,7 +652,7 @@ class FeatureView(
         self._plot_points(background)  # background spikes
 
         # Plot each cluster.
-        for clu_idx, bunch in enumerate(bunchs):
+        for clu_idx, bunch in enumerate(displayed):
             self._plot_points(bunch, clu_idx=clu_idx)
 
         # The groups around the seeds, with the features on the displayed channels.
@@ -529,6 +685,17 @@ class FeatureView(
             tooltip='Choose the channels automatically for every selection',
         )
         self.actions.add(self.clear_channels, icon='f12d', tooltip='Go back to the best channels')
+        self.actions.add(
+            self.toggle_joint_pcs,
+            name=_JOINT_ACTION,
+            alias='joint_pcs',
+            checkable=True,
+            checked=self.joint_pcs,
+            show_shortcut=False,
+            icon='f5fd',
+            tooltip='On: the plots show the principal components of several channels taken '
+            'together. Off: those of single channels',
+        )
         self.actions.separator()
         self._add_seed_actions()
         self.actions.separator()
@@ -542,8 +709,30 @@ class FeatureView(
     def status(self):
         if self.channel_ids is None:  # pragma: no cover
             return ''
+        if self.joint_pcs and self._joint_fit is not None:
+            return self._joint_status()
         channel_labels = [self.channel_labels[ch] for ch in self.channel_ids[:2]]
         return f'channels: {", ".join(channel_labels)}'
+
+    def _joint_status(self):
+        """Describe the joint components: their channels, and what they do not show."""
+        fit = self._joint_fit
+        if fit.pcs is None:
+            return 'joint PCs: none, too few spikes have features on the same channels'
+        n = len(fit.channel_labels)
+        variance = ', '.join(
+            f'{dim} {ratio:.0%}'
+            for dim, ratio in zip(_JOINT_DIMS, fit.pcs.variance_ratio)
+            if np.isfinite(ratio)
+        )
+        status = (
+            f'joint PCs of {n} channel{"s" if n != 1 else ""}: {", ".join(fit.channel_labels)}; '
+            f'variance: {variance}'
+        )
+        if fit.n_missing:
+            s = 's' if fit.n_missing != 1 else ''
+            status += f'; {fit.n_missing:,} spike{s} without features on them'
+        return status
 
     # Dimension selection
     # -------------------------------------------------------------------------
@@ -589,6 +778,12 @@ class FeatureView(
             (i, j), _ = self.canvas.grid.box_map(e.pos)
             dim = self.grid_dim[i][j]
             dim_x, dim_y = dim.split(',')
+            if self.joint_pcs:
+                # There is no channel to select.
+                self._show_seed_message(
+                    f'Turn off "{_JOINT_ACTION}" to select the feature of a channel.'
+                )
+                return
             dim = dim_x if b == 'Left' else dim_y
             other_dim = dim_y if b == 'Left' else dim_x
             if dim not in self.attributes:
@@ -901,9 +1096,19 @@ class FeatureView(
         else:
             if self.spike_features is None:
                 return None
-            channel_id, pc = self._get_channel_and_pc(dim)
-            data = self.spike_features(spike_ids, [channel_id])
-            values = None if data is None else self.feature_scaling * np.asarray(data)[:, 0, pc]
+            if dim in _JOINT_DIMS:
+                fit = self._joint_fit
+                if fit is None or fit.pcs is None:
+                    return None
+                data = self.spike_features(spike_ids, fit.channel_ids)
+                if data is not None:
+                    data = fit.pcs.transform(data)[:, _JOINT_DIMS.index(dim)]
+            else:
+                channel_id, pc = self._get_channel_and_pc(dim)
+                data = self.spike_features(spike_ids, [channel_id])
+                if data is not None:
+                    data = np.asarray(data)[:, 0, pc]
+            values = None if data is None else self.feature_scaling * data
         if values is None:
             return None
         values = np.asarray(values, dtype=np.float64).ravel()
@@ -948,6 +1153,13 @@ class FeatureView(
         if self.canvas.lasso.count < 3 or not len(self.cluster_ids):  # pragma: no cover
             return np.array([], dtype=np.int64)
         assert len(self.channel_ids)
+        if self.joint_pcs and (
+            self._joint_fit is None or self._joint_fit.cluster_ids != frozenset(self.cluster_ids)
+        ):
+            # The view is not updated while it is hidden: the lasso is on the joint components of
+            # other clusters.
+            self.canvas.lasso.clear()
+            return np.array([], dtype=np.int64)
 
         # Get the dimensions of the lassoed subplot, the same as in the preview.
         i, j = self._lasso_box()
@@ -960,7 +1172,10 @@ class FeatureView(
 
         for cluster_id in self.cluster_ids:
             # Load all spikes.
-            bunch = self.features(cluster_id, channel_ids=self.channel_ids, load_all=True)
+            if self.joint_pcs:
+                bunch = self._get_joint_bunch(cluster_id, load_all=True)
+            else:
+                bunch = self.features(cluster_id, channel_ids=self.channel_ids, load_all=True)
             if not bunch:
                 continue
             px = self._get_axis_data(bunch, dim_x, cluster_id=cluster_id, load_all=True)

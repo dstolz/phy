@@ -15,7 +15,7 @@ import numpy as np
 from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy.gui.widgets import view_settings_dialog
-from phy.plot.visuals import FONT_MAP_CHARS, HistogramVisual, LineVisual, TextVisual
+from phy.plot.visuals import HistogramVisual, LineVisual, TextVisual
 from phy.utils.color import selected_cluster_color
 
 from .._separability import (
@@ -23,9 +23,18 @@ from .._separability import (
     cluster_isolation,
     complete_features,
     fisher_separability,
+    pair_channel_order,
     select_shared_channels,
 )
 from ._hover import _MouseOverFilter
+from ._text import (
+    SUBPLOT_FONT_SIZE,
+    SUBPLOT_TEXT_COLOR,
+    cut_line,
+    fit_stacked_text,
+    stacked_data_bounds,
+    wrap_lines,
+)
 from .base import ManualClusteringView, SplitSelectionMixin
 
 logger = logging.getLogger(__name__)
@@ -90,6 +99,9 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
     that the split would split off, in `split_preview_color`, with the spikes that the cluster
     would keep. During a merge preview it shows the isolation of the merged cluster.
 
+    The text is above the histograms. Where the subplots are small, it is shortened to the main
+    numbers: enlarge the view to see all of it.
+
     Hovering a histogram names its cluster in the status bar and emits `highlight_clusters`
     with the keyword argument `cluster_ids`.
 
@@ -101,7 +113,10 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
         where `clusters` is a list with, for every cluster, a `Bunch(cluster_id, spike_ids,
         data, n_spikes)`: a sample of at most `n_spikes` spikes of the cluster, their features
         `(n, n_channels, n_pcs)` on `channel_ids` with NaN where a spike has no features, and
-        the number of spikes of the cluster. Or to None without features.
+        the number of spikes of the cluster. The Bunch of a cluster can also have
+        `best_channels`, the indices of its channels in `channel_ids`, the best first: two
+        clusters are then compared on their best channels taken in turn, whichever was selected
+        first. Or to None without features.
     other_features : function
         Maps `(cluster_id, channel_ids, n_spikes)` to a `Bunch(data, n_spikes, n_clusters)`: the
         features on `channel_ids` of a sample of at most `n_spikes` spikes of the neighbouring
@@ -134,10 +149,7 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
     line_color = (1.0, 1.0, 1.0, 0.6)
     other_color = (0.55, 0.55, 0.55, 1.0)
     split_preview_color = (1.0, 0.4, 0.1, 1.0)
-    text_color = (1.0, 1.0, 1.0, 1.0)
-
-    # Space above the histograms for the text, as a factor of their height.
-    _ylim_factor = 1.7
+    text_color = SUBPLOT_TEXT_COLOR
 
     _no_channel_message = 'no channel with features for most spikes'
 
@@ -173,6 +185,8 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
         # The histogram under the mouse cursor, `(panel index, histogram index, bin)`.
         self._hover = None
         self._ylim = 1.0
+        # The lines of text of every subplot.
+        self._shown_text = []
         self.data_bounds = None
 
         self.canvas.set_layout(layout='stacked', origin='top', n_plots=1)
@@ -184,7 +198,7 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             self.canvas.add_visual(visual)
         self.line_visual = LineVisual()
         self.canvas.add_visual(self.line_visual)
-        self.text_visual = TextVisual(color=self.text_color)
+        self.text_visual = TextVisual(color=self.text_color, font_size=SUBPLOT_FONT_SIZE)
         self.canvas.add_visual(self.text_visual)
 
         self._mouse_over_filter = _MouseOverFilter(self._on_mouse_over)
@@ -335,6 +349,10 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             kind='pair',
             separability=separability,
             lines=[headline, f'{sample}, {_format_channels(channel_labels)}'],
+            short=(
+                f"{title}: d' {_format_value(separability.d_prime, '{:.2f}')}, "
+                f'{_format_percent(separability.misclassified)}'
+            ),
             summary=f'{headline} ({sample})',
             histograms=(
                 Bunch(
@@ -359,7 +377,12 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
 
     def _cluster_pair_panel(self, loaded, first, other):
         title = f'{first.cluster_id} vs {other.cluster_id}'
-        channels = select_shared_channels([first.data, other.data], max_channels=self.n_channels)
+        order = None
+        if 'best_channels' in first and 'best_channels' in other:
+            order = pair_channel_order({c.cluster_id: c.best_channels for c in (first, other)})
+        channels = select_shared_channels(
+            [first.data, other.data], max_channels=self.n_channels, order=order
+        )
         if not len(channels):
             return self._message_panel(title, 'no shared channels with features')
         a, _ = complete_features(first.data, channels)
@@ -450,6 +473,11 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             kind='isolation',
             isolation=isolation,
             lines=lines,
+            short=(
+                f'{title}: ID {_format_value(isolation.isolation_distance)}, '
+                f'L {_format_value(isolation.l_ratio)}, '
+                f'NN {_format_percent(isolation.nn_hit_rate)}'
+            ),
             summary=f'{headline} ({sample})',
             histograms=(
                 Bunch(
@@ -623,6 +651,40 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
         """What the heights of the histograms are."""
         return 'density' if self.normalize else 'spikes per bin (estimated)'
 
+    def _choose_text(self, panels, text):
+        """Return the lines of text of every subplot: as many as leave enough room for the
+        histograms, with a `StackedText`."""
+        # A message has its subplot for itself.
+        n_lines = max(1, int(text.box_height / text.text_height(1)))
+        messages = {
+            box: wrap_lines(panel.lines, text.n_chars)[:n_lines]
+            for box, panel in enumerate(panels)
+            if not panel.histograms
+        }
+        shown = [box for box in range(len(panels)) if box not in messages]
+        full = [list(panels[box].lines) for box in shown]
+        candidates = []
+        if shown:
+            # The subplots share their axes: label them once.
+            axes = f'x: {panels[shown[0]].x_label}; y: {self.y_label}'
+            candidates.append([full[0] + [axes], *full[1:]])
+        for n in range(max(map(len, full), default=0), 0, -1):
+            candidates.append([lines[:n] for lines in full])
+        candidates = [[wrap_lines(ls, text.n_chars) for ls in lines] for lines in candidates]
+        candidates.append([[panels[box].short] for box in shown])
+        chosen = dict(zip(shown, text.choose(candidates)))
+        return [
+            chosen[box]
+            if box in chosen
+            else [cut_line(line, text.n_chars) for line in messages[box]]
+            for box in range(len(panels))
+        ], text.ylim_factor(list(chosen.values()))
+
+    def on_resize(self, e):
+        """The room for the text, whose size is fixed, depends on the size of the view."""
+        if self._panels:
+            self._draw()
+
     def _draw(self):
         """Draw the histograms, lines and text of the subplots."""
         panels = self._panels
@@ -637,7 +699,15 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
                 histogram.hist = self._histogram(histogram, x_min, x_max)
                 ymax = max(ymax, float(histogram.hist.max()))
         ymax = ymax or 1.0
-        ylim = ymax * self._ylim_factor
+        # The y axis is that of the histograms with one subplot only.
+        show_y = n_boxes == 1
+        text, self._shown_text, ylim = fit_stacked_text(
+            self.canvas,
+            self.text_visual,
+            ymax,
+            lambda text: self._choose_text(panels, text),
+            y_ticks=show_y,
+        )
         self._ylim = ylim
         self._x_bounds = (x_min, x_max)
         data_bounds = (x_min, 0, x_max, ylim)
@@ -651,7 +721,6 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             visual.add_batch_data(**kwargs)
             drawn.add(visual)
 
-        labelled = False
         for box, panel in enumerate(panels):
             for visual, histogram in zip(self.hist_visuals, panel.histograms):
                 add(visual, hist=histogram.hist, ylim=ylim, color=histogram.color, box_index=box)
@@ -663,19 +732,11 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
                     data_bounds=data_bounds,
                     box_index=box,
                 )
-            lines = list(panel.lines)
-            # The subplots share their axes: label them once.
-            if panel.x_label and not labelled:
-                labelled = True
-                lines.append(f'x: {panel.x_label}; y: {self.y_label}')
-            # The font of the canvas has no other characters.
-            lines = [''.join(c if c in FONT_MAP_CHARS else '?' for c in line) for line in lines]
             add(
                 self.text_visual,
-                text=lines,
-                pos=[(-1, 1)] * len(lines),
-                anchor=[(1, -1 - 2.5 * i) for i in range(len(lines))],
+                color=self.text_color,
                 box_index=box,
+                **text.batch_data(self._shown_text[box]),
             )
 
         for visual in visuals:
@@ -685,15 +746,14 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             else:
                 visual.hide()
 
-        self.data_bounds = (x_min, 0, x_max, ylim * n_boxes)
+        self.data_bounds = stacked_data_bounds(self.canvas.stacked, x_min, x_max, ylim)
         self._update_axes()
-        # The y axis is that of the histograms with one subplot only.
         axes = getattr(self.canvas, 'axes', None)
         for name in ('yvisual', 'tyvisual'):
             visual = getattr(axes, name, None)
             if visual is None:
                 continue
-            if n_boxes == 1:
+            if show_y:
                 visual.show()
             else:
                 visual.hide()

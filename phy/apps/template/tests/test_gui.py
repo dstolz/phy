@@ -294,6 +294,7 @@ def test_primary_channel_similarity(tempdir):
             'primary_channel',
             'merge_evidence',
             'peak_channel',
+            'd_prime',
             'template',
         ]
 
@@ -358,11 +359,18 @@ def test_similarity_metric_menu(qtbot, tempdir):
     supervisor = controller.supervisor
     try:
         actions = controller._similarity_actions
-        assert list(actions) == ['primary_channel', 'merge_evidence', 'peak_channel', 'template']
+        assert list(actions) == [
+            'primary_channel',
+            'merge_evidence',
+            'peak_channel',
+            'd_prime',
+            'template',
+        ]
         assert [action.text() for action in actions.values()] == [
             'Primary channel',
             'Merge evidence',
             'Peak channel',
+            "d'",
             'Template',
         ]
         assert actions['primary_channel'].isChecked()

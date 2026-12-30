@@ -12,6 +12,7 @@ from phylib.utils._types import _as_array
 from phylib.utils.event import connect, emit, unconnect
 
 from phy.cluster._utils import RotatingProperty
+from phy.gui.actions import _action_text
 from phy.plot.transform import NDC, Range, Rotate, Scale, Translate
 from phy.plot.visuals import HistogramVisual, LineVisual, PatchVisual, ScatterVisual
 from phy.utils.color import add_alpha, selected_cluster_color
@@ -405,6 +406,8 @@ class AmplitudeView(
                 name=name,
                 view_submenu='Change amplitudes type',
             )
+            # The submenu already says what its items change.
+            self.actions.get(name).setText(_action_text(a))
 
         self.actions.add(
             self.previous_amplitudes_type,

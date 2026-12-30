@@ -317,6 +317,10 @@ class OutlierPreview:
             if sender is not self and getattr(sender, 'gui', None) is self.gui:
                 self.exit('Outlier preview left: a view started its own split selection.')
 
+        @connect(event='clear_split_previews', sender=supervisor)
+        def on_clear_split_previews(sender):
+            return self.exit('Outlier preview left.')
+
         @connect(event='raw_data_filter_changed')
         def on_raw_data_filter_changed(sender, *args):
             # The waveforms are loaded with the filter of the Waveform View.
@@ -336,6 +340,7 @@ class OutlierPreview:
             on_select,
             on_cluster,
             on_split_selection_activated,
+            on_clear_split_previews,
             on_raw_data_filter_changed,
             on_request_split,
             on_view_attached,

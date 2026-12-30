@@ -821,7 +821,7 @@ class ActionCreator:
         # Misc.
         'undo': 'ctrl+z',
         'redo': ('ctrl+shift+z', 'ctrl+y'),
-        'clear_filter': 'esc',
+        'clear_split_or_filter': 'esc',
     }
 
     default_snippets = {
@@ -1111,6 +1111,14 @@ class ActionCreator:
         )
         self.add(w, 'sort', prompt=True, n_args=1)
         self.add(w, 'clear_filter', tooltip='Show all clusters again')
+        if self.supervisor is not None:
+            # Clearing what is drawn is not a curation action: only the filter goes through the
+            # TaskLogger.
+            self.select_actions.add(
+                self.supervisor.clear_split_or_filter, name='clear_split_or_filter'
+            )
+            # Holding the key down must not clear the filter after the split selection.
+            self.select_actions.get('clear_split_or_filter').setAutoRepeat(False)
         self.add(
             w,
             'cycle_group_filter',
@@ -2277,6 +2285,7 @@ class Supervisor:
                 'next',
                 'previous',
                 'skip_noise_and_mua',
+                'clear_split_or_filter',
                 'next_merge_proposition',
                 'previous_merge_proposition',
                 'reject_merge_proposition',
@@ -2803,6 +2812,28 @@ class Supervisor:
         if self._reject_cluster_action_in_merge_mode('clear_filter'):
             return
         self.cluster_view.filter('')
+
+    def clear_split_selections(self):
+        """Clear everything drawn in the views to split clusters or select them: the k-means seeds,
+        lassos, waveform boxes and amplitude threshold. This also leaves the outlier preview and the
+        spike cleanup. Return whether there was something to clear."""
+        if self.gui is None:
+            return False
+        # The previews answer this event while they are on.
+        cleared = emit('clear_split_previews', self)
+        for view in self.gui.views:
+            clear = getattr(view, 'clear_drawn_selection', None)
+            if clear is not None:
+                cleared.append(clear())
+        return any(cleared)
+
+    def clear_split_or_filter(self):
+        """Clear everything drawn in the views to split clusters: the k-means seeds, lassos,
+        waveform boxes and amplitude threshold, and leave the outlier preview and the spike cleanup.
+        If there is nothing to clear, clear the filter of the cluster view instead."""
+        if not self.clear_split_selections():
+            # Not in Merge mode, where the action is disabled.
+            self.select_actions.get('clear_filter').trigger()
 
     def cycle_group_filter(self):
         """Show all units in the cluster view, then good units only, then unclassified units

@@ -1093,7 +1093,16 @@ class SpikeCleanup:
             if sender is not self and getattr(sender, 'gui', None) is self.gui:
                 self.exit('Spike cleanup left: another split selection started.')
 
-        self._handlers = (on_select, on_cluster, on_split_selection_activated)
+        @connect(event='clear_split_previews', sender=supervisor)
+        def on_clear_split_previews(sender):
+            return self.exit('Spike cleanup left.')
+
+        self._handlers = (
+            on_select,
+            on_cluster,
+            on_split_selection_activated,
+            on_clear_split_previews,
+        )
 
     def _disconnect(self):
         for handler in self._handlers:

@@ -6479,6 +6479,16 @@ Clear the amplitude split threshold.
 
 ---
 
+#### AmplitudeView.clear_drawn_selection
+
+
+**`AmplitudeView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
 #### AmplitudeView.clear_split_selection
 
 
@@ -6833,7 +6843,7 @@ Same as `ClusterScatterView`. The GUI gives `trough_to_peak_ms` and `half_width_
 #### CellTypeScatterView.add_color_scheme
 
 
-**`CellTypeScatterView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+**`CellTypeScatterView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None, cluster_filter=None)`**
 
 Add a color scheme to the view. Can be used as follows:
 
@@ -6842,6 +6852,10 @@ Add a color scheme to the view. Can be used as follows:
 def on_view_attached(gui, view):
     view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
 ```
+
+A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+`cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+view select these clusters only.
 
 ---
 
@@ -6870,6 +6884,25 @@ scale if it is logarithmic.
 **`CellTypeScatterView.change_bindings(self, **kwargs)`**
 
 Change the bindings.
+
+---
+
+#### CellTypeScatterView.clear_drawn_selection
+
+
+**`CellTypeScatterView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### CellTypeScatterView.clear_split_selection
+
+
+**`CellTypeScatterView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -6955,6 +6988,16 @@ Increase the scaling parameter.
 
 ---
 
+#### CellTypeScatterView.is_cluster_highlighted
+
+
+**`CellTypeScatterView.is_cluster_highlighted(self, cluster_id)`**
+
+Whether the current color scheme highlights a cluster: every cluster, unless the
+scheme has a `cluster_filter`.
+
+---
+
 #### CellTypeScatterView.next_color_scheme
 
 
@@ -6976,6 +7019,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### CellTypeScatterView.on_cluster_filter_changed
+
+
+**`CellTypeScatterView.on_cluster_filter_changed(self)`**
+
+Update the colors after the clusters that the color scheme highlights changed.
 
 ---
 
@@ -7502,7 +7554,7 @@ which.
 #### ClusterScatterView.add_color_scheme
 
 
-**`ClusterScatterView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+**`ClusterScatterView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None, cluster_filter=None)`**
 
 Add a color scheme to the view. Can be used as follows:
 
@@ -7511,6 +7563,10 @@ Add a color scheme to the view. Can be used as follows:
 def on_view_attached(gui, view):
     view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
 ```
+
+A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+`cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+view select these clusters only.
 
 ---
 
@@ -7539,6 +7595,25 @@ scale if it is logarithmic.
 **`ClusterScatterView.change_bindings(self, **kwargs)`**
 
 Change the bindings.
+
+---
+
+#### ClusterScatterView.clear_drawn_selection
+
+
+**`ClusterScatterView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### ClusterScatterView.clear_split_selection
+
+
+**`ClusterScatterView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -7624,6 +7699,16 @@ Increase the scaling parameter.
 
 ---
 
+#### ClusterScatterView.is_cluster_highlighted
+
+
+**`ClusterScatterView.is_cluster_highlighted(self, cluster_id)`**
+
+Whether the current color scheme highlights a cluster: every cluster, unless the
+scheme has a `cluster_filter`.
+
+---
+
 #### ClusterScatterView.next_color_scheme
 
 
@@ -7645,6 +7730,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### ClusterScatterView.on_cluster_filter_changed
+
+
+**`ClusterScatterView.on_cluster_filter_changed(self)`**
+
+Update the colors after the clusters that the color scheme highlights changed.
 
 ---
 
@@ -8885,6 +8979,25 @@ Attach the view to the GUI.
 
 ---
 
+#### CorrelogramView.clear_drawn_selection
+
+
+**`CorrelogramView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### CorrelogramView.clear_split_selection
+
+
+**`CorrelogramView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
+
+---
+
 #### CorrelogramView.close
 
 
@@ -9163,6 +9276,12 @@ Seeds placed with `Shift+click` divide the spikes of the selected clusters into 
 k-means algorithm, on all the principal components of the channels that the clusters share, and
 the split action makes one cluster per group (see `SeededSplitMixin`).
 
+With `joint_pcs`, the subplots show the principal components of the features of several channels
+taken together, instead of those of single channels. These joint components are found with the
+displayed spikes of the selected clusters, on the channels that these clusters share, and stay
+the same until other clusters are selected: a split projects every spike of the clusters on
+the components that are displayed.
+
 **Constructor**
 
 
@@ -9190,7 +9309,8 @@ the split action makes one cluster per group (see `SeededSplitMixin`).
 
 * `spike_attributes : dict`
     Optional, maps an attribute name to a function `spike_ids => array (n_spikes,)`, the
-    values of the attribute for any spikes.
+    values of the attribute for any spikes. It is needed when `attributes` and `features` may
+    take different spikes of a cluster, for example at random.
 
 ---
 
@@ -9227,6 +9347,16 @@ Attach the view to the GUI.
 **`FeatureView.clear_channels(self)`**
 
 Reset the current channels.
+
+---
+
+#### FeatureView.clear_drawn_selection
+
+
+**`FeatureView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
 
 ---
 
@@ -9468,6 +9598,8 @@ Change the grid dim dynamically.
     `grid_dim[row, col] = 0B,1A`. Each value can also be an attribute name, for example
     `time`. For example, `grid_dim[row, col] = time,2C`.
 
+With `joint_pcs`, this grid is shown once the joint components are turned off.
+
 ---
 
 #### FeatureView.set_highlighted_clusters
@@ -9559,6 +9691,16 @@ Highlight the spike under the mouse cursor, and its waveform in the Waveform Vie
 
 ---
 
+#### FeatureView.toggle_joint_pcs
+
+
+**`FeatureView.toggle_joint_pcs(self, checked)`**
+
+Show the principal components of several channels taken together, instead of those of
+single channels. They are found with the displayed spikes of the selected clusters.
+
+---
+
 #### FeatureView.toggle_place_seeds
 
 
@@ -9596,6 +9738,16 @@ spike in the group of the nearest seed.
 **`FeatureView.update_status(self)`**
 
 Show the status of the view, with the colors of the groups around the seeds.
+
+---
+
+#### FeatureView.joint_pcs
+
+
+**`FeatureView.joint_pcs`**
+
+Whether the subplots show the joint principal components of several channels, instead of
+the principal components of single channels.
 
 ---
 
@@ -9648,6 +9800,25 @@ Histogram view showing the time-dependent firing rate.
 **`FiringRateView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### FiringRateView.clear_drawn_selection
+
+
+**`FiringRateView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### FiringRateView.clear_split_selection
+
+
+**`FiringRateView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -9728,6 +9899,16 @@ selected clusters (template view, raster view).
 **`FiringRateView.on_mouse_wheel(self, e)`**
 
 Change the scaling with the wheel.
+
+---
+
+#### FiringRateView.on_resize
+
+
+**`FiringRateView.on_resize(self, e)`**
+
+The room for the ticks of the axes, whose size is fixed, depends on the size of the
+view. The histograms do not change.
 
 ---
 
@@ -9926,6 +10107,25 @@ Attach the view to the GUI.
 
 ---
 
+#### HistogramView.clear_drawn_selection
+
+
+**`HistogramView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### HistogramView.clear_split_selection
+
+
+**`HistogramView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
+
+---
+
 #### HistogramView.close
 
 
@@ -10003,6 +10203,16 @@ selected clusters (template view, raster view).
 **`HistogramView.on_mouse_wheel(self, e)`**
 
 Change the scaling with the wheel.
+
+---
+
+#### HistogramView.on_resize
+
+
+**`HistogramView.on_resize(self, e)`**
+
+The room for the ticks of the axes, whose size is fixed, depends on the size of the
+view. The histograms do not change.
 
 ---
 
@@ -10194,6 +10404,25 @@ Attach the view to the GUI.
 
 ---
 
+#### ISIView.clear_drawn_selection
+
+
+**`ISIView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### ISIView.clear_split_selection
+
+
+**`ISIView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
+
+---
+
 #### ISIView.close
 
 
@@ -10271,6 +10500,16 @@ selected clusters (template view, raster view).
 **`ISIView.on_mouse_wheel(self, e)`**
 
 Change the scaling with the wheel.
+
+---
+
+#### ISIView.on_resize
+
+
+**`ISIView.on_resize(self, e)`**
+
+The room for the ticks of the axes, whose size is fixed, depends on the size of the
+view. The histograms do not change.
 
 ---
 
@@ -10486,6 +10725,25 @@ Perform the following:
 
 ---
 
+#### ManualClusteringView.clear_drawn_selection
+
+
+**`ManualClusteringView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### ManualClusteringView.clear_split_selection
+
+
+**`ManualClusteringView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
+
+---
+
 #### ManualClusteringView.close
 
 
@@ -10658,7 +10916,8 @@ amplitudes (see `estimate_missed_spikes()`).
 Each subplot shows the histogram of a cluster's amplitudes, in numbers of spikes per bin,
 the detection threshold as a vertical line, and the fitted Gaussian distribution of the
 unit, whose shaded area below the threshold is the number of missed spikes. The text gives
-the number of missed spikes out of the estimated total, and their percentage.
+the number of missed spikes out of the estimated total, and their percentage. It is above
+the histogram, and is shortened to the percentage where the subplots are small.
 
 The detection threshold is the lowest amplitude of each cluster unless a threshold is set
 for the current amplitude type (`set_detection_threshold`). Amplitudes that are mostly
@@ -10703,6 +10962,16 @@ Make this view's transient split selection the active built-in one.
 **`MissedSpikesView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### MissedSpikesView.clear_drawn_selection
+
+
+**`MissedSpikesView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
 
 ---
 
@@ -10773,6 +11042,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### MissedSpikesView.on_resize
+
+
+**`MissedSpikesView.on_resize(self, e)`**
+
+The room for the text, whose size is fixed, depends on the size of the view.
 
 ---
 
@@ -11019,6 +11297,25 @@ on the probe (`toggle_show_unit_positions()`).
 **`ProbeView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### ProbeView.clear_drawn_selection
+
+
+**`ProbeView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### ProbeView.clear_split_selection
+
+
+**`ProbeView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -11271,7 +11568,7 @@ This view shows a raster plot of all clusters.
 #### RasterView.add_color_scheme
 
 
-**`RasterView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+**`RasterView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None, cluster_filter=None)`**
 
 Add a color scheme to the view. Can be used as follows:
 
@@ -11281,6 +11578,10 @@ def on_view_attached(gui, view):
     view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
 ```
 
+A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+`cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+view select these clusters only.
+
 ---
 
 #### RasterView.attach
@@ -11289,6 +11590,25 @@ def on_view_attached(gui, view):
 **`RasterView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### RasterView.clear_drawn_selection
+
+
+**`RasterView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### RasterView.clear_split_selection
+
+
+**`RasterView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -11348,6 +11668,16 @@ Increase the scaling parameter.
 
 ---
 
+#### RasterView.is_cluster_highlighted
+
+
+**`RasterView.is_cluster_highlighted(self, cluster_id)`**
+
+Whether the current color scheme highlights a cluster: every cluster, unless the
+scheme has a `cluster_filter`.
+
+---
+
 #### RasterView.next_color_scheme
 
 
@@ -11369,6 +11699,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### RasterView.on_cluster_filter_changed
+
+
+**`RasterView.on_cluster_filter_changed(self)`**
+
+Update the colors after the clusters that the color scheme highlights changed.
 
 ---
 
@@ -11630,6 +11969,16 @@ Make this view's transient split selection the active built-in one.
 **`ScatterView.attach(self, gui)`**
 
 
+
+---
+
+#### ScatterView.clear_drawn_selection
+
+
+**`ScatterView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
 
 ---
 
@@ -11903,6 +12252,9 @@ Waveform View, or the amplitude threshold of the Amplitude View, it compares the
 that the split would split off, in `split_preview_color`, with the spikes that the cluster
 would keep. During a merge preview it shows the isolation of the merged cluster.
 
+The text is above the histograms. Where the subplots are small, it is shortened to the main
+numbers: enlarge the view to see all of it.
+
 Hovering a histogram names its cluster in the status bar and emits `highlight_clusters`
 with the keyword argument `cluster_ids`.
 
@@ -11914,7 +12266,10 @@ with the keyword argument `cluster_ids`.
     where `clusters` is a list with, for every cluster, a `Bunch(cluster_id, spike_ids,
     data, n_spikes)`: a sample of at most `n_spikes` spikes of the cluster, their features
     `(n, n_channels, n_pcs)` on `channel_ids` with NaN where a spike has no features, and
-    the number of spikes of the cluster. Or to None without features.
+    the number of spikes of the cluster. The Bunch of a cluster can also have
+    `best_channels`, the indices of its channels in `channel_ids`, the best first: two
+    clusters are then compared on their best channels taken in turn, whichever was selected
+    first. Or to None without features.
 
 * `other_features : function`
     Maps `(cluster_id, channel_ids, n_spikes)` to a `Bunch(data, n_spikes, n_clusters)`: the
@@ -11943,6 +12298,16 @@ Make this view's transient split selection the active built-in one.
 **`SeparabilityView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### SeparabilityView.clear_drawn_selection
+
+
+**`SeparabilityView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
 
 ---
 
@@ -12024,6 +12389,15 @@ selected clusters (template view, raster view).
 
 Name the histogram under the mouse cursor in the status bar, and highlight its
 cluster in the cluster tables.
+
+---
+
+#### SeparabilityView.on_resize
+
+
+**`SeparabilityView.on_resize(self, e)`**
+
+The room for the text, whose size is fixed, depends on the size of the view.
 
 ---
 
@@ -12245,7 +12619,9 @@ view only. Choosing the function of the similarity view makes the view follow it
 * `similarities : function`
     Maps a list of cluster ids to a `Bunch(values, name)`, `values` being an array of shape
     `(n_clusters, n_clusters)` with NaN where there is no value, and `name` the name of the
-    similarity function. To step through the metrics, it must also accept the name of a
+    similarity function. The Bunch can also have `shown`, an array of the same shape with the
+    numbers to write in the cells instead of the similarities, which still give the colors
+    and the order. To step through the metrics, the function must also accept the name of a
     similarity function as a keyword argument `name`.
 
 * `cluster_shank : function (optional)`
@@ -12271,6 +12647,25 @@ Attach the view to the GUI.
 **`SimilarityMatrixView.cell_rect(self, matrix_index, row, col)`**
 
 Return the rectangle of a cell, in pixels. A row or column of -1 is its labels.
+
+---
+
+#### SimilarityMatrixView.clear_drawn_selection
+
+
+**`SimilarityMatrixView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### SimilarityMatrixView.clear_split_selection
+
+
+**`SimilarityMatrixView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -13151,6 +13546,28 @@ Only used in the automated testing suite.
 
 ---
 
+#### Supervisor.clear_split_or_filter
+
+
+**`Supervisor.clear_split_or_filter(self)`**
+
+Clear everything drawn in the views to split clusters: the k-means seeds, lassos,
+waveform boxes and amplitude threshold, and leave the outlier preview and the spike cleanup.
+If there is nothing to clear, clear the filter of the cluster view instead.
+
+---
+
+#### Supervisor.clear_split_selections
+
+
+**`Supervisor.clear_split_selections(self)`**
+
+Clear everything drawn in the views to split clusters or select them: the k-means seeds,
+lassos, waveform boxes and amplitude threshold. This also leaves the outlier preview and the
+spike cleanup. Return whether there was something to clear.
+
+---
+
 #### Supervisor.cycle_group_filter
 
 
@@ -13809,7 +14226,7 @@ This view shows all template waveforms of all clusters in a large grid of shape
 #### TemplateView.add_color_scheme
 
 
-**`TemplateView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+**`TemplateView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None, cluster_filter=None)`**
 
 Add a color scheme to the view. Can be used as follows:
 
@@ -13819,6 +14236,10 @@ def on_view_attached(gui, view):
     view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
 ```
 
+A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+`cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+view select these clusters only.
+
 ---
 
 #### TemplateView.attach
@@ -13827,6 +14248,25 @@ def on_view_attached(gui, view):
 **`TemplateView.attach(self, gui)`**
 
 
+
+---
+
+#### TemplateView.clear_drawn_selection
+
+
+**`TemplateView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### TemplateView.clear_split_selection
+
+
+**`TemplateView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -13884,6 +14324,16 @@ Increase the scaling parameter.
 
 ---
 
+#### TemplateView.is_cluster_highlighted
+
+
+**`TemplateView.is_cluster_highlighted(self, cluster_id)`**
+
+Whether the current color scheme highlights a cluster: every cluster, unless the
+scheme has a `cluster_filter`.
+
+---
+
 #### TemplateView.next_color_scheme
 
 
@@ -13905,6 +14355,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### TemplateView.on_cluster_filter_changed
+
+
+**`TemplateView.on_cluster_filter_changed(self)`**
+
+Update the colors after the clusters that the color scheme highlights changed.
 
 ---
 
@@ -14169,7 +14628,7 @@ Make this view's transient split selection the active built-in one.
 #### TraceImageView.add_color_scheme
 
 
-**`TraceImageView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+**`TraceImageView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None, cluster_filter=None)`**
 
 Add a color scheme to the view. Can be used as follows:
 
@@ -14178,6 +14637,10 @@ Add a color scheme to the view. Can be used as follows:
 def on_view_attached(gui, view):
     view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
 ```
+
+A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+`cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+view select these clusters only.
 
 ---
 
@@ -14196,6 +14659,15 @@ Attach the view to the GUI.
 **`TraceImageView.clear_clicked_spike(self)`**
 
 Stop highlighting the clicked spike in every view.
+
+---
+
+#### TraceImageView.clear_drawn_selection
+
+
+**`TraceImageView.clear_drawn_selection(self)`**
+
+Cancel the selection box being drawn. Return whether there was one.
 
 ---
 
@@ -14339,6 +14811,16 @@ Increase the scaling parameter.
 
 ---
 
+#### TraceImageView.is_cluster_highlighted
+
+
+**`TraceImageView.is_cluster_highlighted(self, cluster_id)`**
+
+Whether the current color scheme highlights a cluster: every cluster, unless the
+scheme has a `cluster_filter`.
+
+---
+
 #### TraceImageView.jump_left
 
 
@@ -14387,6 +14869,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### TraceImageView.on_cluster_filter_changed
+
+
+**`TraceImageView.on_cluster_filter_changed(self)`**
+
+Update the colors after the clusters that the color scheme highlights changed.
 
 ---
 
@@ -14931,7 +15422,8 @@ selection. `Ctrl+drag` draws a temporary box and emits `request_select` with the
 that have a spike in it, or `select_more` with `Ctrl+Shift+drag`. A spike is in the box when
 its time is, and its waveform on the best channel of its cluster passes through the box.
 With `all_spikes`, this works for every spike of the interval, including those that the view
-does not color.
+does not color. While the view shows all spikes with a color scheme that highlights some of
+the clusters only, the other spikes are not colored, and `Ctrl` selects these clusters only.
 
 **Constructor**
 
@@ -15008,7 +15500,7 @@ Make this view's transient split selection the active built-in one.
 #### TraceView.add_color_scheme
 
 
-**`TraceView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+**`TraceView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None, cluster_filter=None)`**
 
 Add a color scheme to the view. Can be used as follows:
 
@@ -15017,6 +15509,10 @@ Add a color scheme to the view. Can be used as follows:
 def on_view_attached(gui, view):
     view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
 ```
+
+A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+`cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+view select these clusters only.
 
 ---
 
@@ -15035,6 +15531,15 @@ Attach the view to the GUI.
 **`TraceView.clear_clicked_spike(self)`**
 
 Stop highlighting the clicked spike in every view.
+
+---
+
+#### TraceView.clear_drawn_selection
+
+
+**`TraceView.clear_drawn_selection(self)`**
+
+Cancel the selection box being drawn. Return whether there was one.
 
 ---
 
@@ -15178,6 +15683,16 @@ Increase the scaling parameter.
 
 ---
 
+#### TraceView.is_cluster_highlighted
+
+
+**`TraceView.is_cluster_highlighted(self, cluster_id)`**
+
+Whether the current color scheme highlights a cluster: every cluster, unless the
+scheme has a `cluster_filter`.
+
+---
+
 #### TraceView.jump_left
 
 
@@ -15226,6 +15741,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### TraceView.on_cluster_filter_changed
+
+
+**`TraceView.on_cluster_filter_changed(self)`**
+
+Update the colors after the clusters that the color scheme highlights changed.
 
 ---
 
@@ -15774,7 +16298,7 @@ spread on a small circle around it (`toggle_spread_coincident_units`).
 #### UnitMapView.add_color_scheme
 
 
-**`UnitMapView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None)`**
+**`UnitMapView.add_color_scheme(self, fun=None, name=None, cluster_ids=None, colormap=None, categorical=None, logarithmic=None, cluster_filter=None)`**
 
 Add a color scheme to the view. Can be used as follows:
 
@@ -15783,6 +16307,10 @@ Add a color scheme to the view. Can be used as follows:
 def on_view_attached(gui, view):
     view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
 ```
+
+A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+`cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+view select these clusters only.
 
 ---
 
@@ -15810,6 +16338,25 @@ Return the label of an axis.
 **`UnitMapView.change_bindings(self, **kwargs)`**
 
 Change the bindings.
+
+---
+
+#### UnitMapView.clear_drawn_selection
+
+
+**`UnitMapView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
+
+---
+
+#### UnitMapView.clear_split_selection
+
+
+**`UnitMapView.clear_split_selection(self)`**
+
+Clear the lasso of this view, if it has one.
 
 ---
 
@@ -15894,6 +16441,16 @@ Increase the scaling parameter.
 
 ---
 
+#### UnitMapView.is_cluster_highlighted
+
+
+**`UnitMapView.is_cluster_highlighted(self, cluster_id)`**
+
+Whether the current color scheme highlights a cluster: every cluster, unless the
+scheme has a `cluster_filter`.
+
+---
+
 #### UnitMapView.next_color_scheme
 
 
@@ -15915,6 +16472,15 @@ to update itself before the selection of the new clusters.
 
 This method is mostly only useful to views that show all clusters and not just the
 selected clusters (template view, raster view).
+
+---
+
+#### UnitMapView.on_cluster_filter_changed
+
+
+**`UnitMapView.on_cluster_filter_changed(self)`**
+
+Update the colors after the clusters that the color scheme highlights changed.
 
 ---
 
@@ -16521,6 +17087,16 @@ and split off by the split action (`K`). Return the index of the new box.
 **`WaveformView.attach(self, gui)`**
 
 Attach the view to the GUI.
+
+---
+
+#### WaveformView.clear_drawn_selection
+
+
+**`WaveformView.clear_drawn_selection(self)`**
+
+Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+pressed. Return whether there was something to clear.
 
 ---
 
@@ -17527,6 +18103,15 @@ The choice is remembered across sessions.
 
 ---
 
+#### FeatureMixin.close
+
+
+**`FeatureMixin.close(self, close_model=True)`**
+
+Release files owned by the controller, and the d′ caches.
+
+---
+
 #### FeatureMixin.create_amplitude_view
 
 
@@ -17552,6 +18137,60 @@ The choice is remembered across sessions.
 
 Create the view telling whether the selected clusters are separable in feature
 space, and how well isolated a cluster is.
+
+---
+
+#### FeatureMixin.d_prime_similarity
+
+
+**`FeatureMixin.d_prime_similarity(self, cluster_id)`**
+
+Return the clusters that are the least separable from a given cluster in the space of
+the features that the sorter saved.
+
+The candidates are the clusters whose best channels include the cluster's best channel, or
+whose best channel is among the cluster's. The similarity is 1 for a d′ of 0 and decreases
+to 0 when d′ increases: the overlap of two Gaussian distributions that far apart, see
+`phy.cluster._separability.d_prime_overlap()`.
+
+**Parameters**
+
+* `cluster_id : int`
+
+**Returns**
+
+* `similarities : list`
+    List of tuples `(other_cluster_id, similarity_value, info)` sorted by increasing d′,
+    at most 100. `info` holds `d_prime`, rounded to 2 decimals: see `get_d_prime()`.
+    Clusters without a d′ are left out.
+
+---
+
+#### FeatureMixin.get_d_prime
+
+
+**`FeatureMixin.get_d_prime(self, cluster_id, other)`**
+
+Return d′ between two clusters in the space of the features that the sorter saved, or
+None.
+
+This is the distance between the means of the two clusters on their Fisher linear
+discriminant, in standard deviations, measured on spikes that were not used to find the
+discriminant: see `phy.cluster._separability.fisher_separability()`. At most
+`d_prime_n_spikes` spikes of each cluster are compared, on at most `d_prime_n_channels`
+channels where most of these spikes have features. The best channels of both clusters come
+first, in turn, so that the order of the two clusters does not matter.
+
+**Parameters**
+
+* `cluster_id : int`
+
+* `other : int`
+
+**Returns**
+
+* `d_prime : float or None`
+    None if the clusters share no channel with features or have too few spikes.
 
 ---
 
@@ -17946,7 +18585,7 @@ To be called before creating a GUI.
 
 **`TemplateController.close(self, close_model=True)`**
 
-Release files owned by the controller, and the merge evidence caches.
+Release files owned by the controller, and the d′ caches.
 
 ---
 
@@ -18139,6 +18778,32 @@ session of the same probe.
 
 ---
 
+#### TemplateController.d_prime_similarity
+
+
+**`TemplateController.d_prime_similarity(self, cluster_id)`**
+
+Return the clusters that are the least separable from a given cluster in the space of
+the features that the sorter saved.
+
+The candidates are the clusters whose best channels include the cluster's best channel, or
+whose best channel is among the cluster's. The similarity is 1 for a d′ of 0 and decreases
+to 0 when d′ increases: the overlap of two Gaussian distributions that far apart, see
+`phy.cluster._separability.d_prime_overlap()`.
+
+**Parameters**
+
+* `cluster_id : int`
+
+**Returns**
+
+* `similarities : list`
+    List of tuples `(other_cluster_id, similarity_value, info)` sorted by increasing d′,
+    at most 100. `info` holds `d_prime`, rounded to 2 decimals: see `get_d_prime()`.
+    Clusters without a d′ are left out.
+
+---
+
 #### TemplateController.get_amplitudes
 
 
@@ -18241,6 +18906,34 @@ template's peak channel, in the same channel group.
 **`TemplateController.get_clusters_on_channel(self, channel_id)`**
 
 Return all clusters which have the specified channel among their best channels.
+
+---
+
+#### TemplateController.get_d_prime
+
+
+**`TemplateController.get_d_prime(self, cluster_id, other)`**
+
+Return d′ between two clusters in the space of the features that the sorter saved, or
+None.
+
+This is the distance between the means of the two clusters on their Fisher linear
+discriminant, in standard deviations, measured on spikes that were not used to find the
+discriminant: see `phy.cluster._separability.fisher_separability()`. At most
+`d_prime_n_spikes` spikes of each cluster are compared, on at most `d_prime_n_channels`
+channels where most of these spikes have features. The best channels of both clusters come
+first, in turn, so that the order of the two clusters does not matter.
+
+**Parameters**
+
+* `cluster_id : int`
+
+* `other : int`
+
+**Returns**
+
+* `d_prime : float or None`
+    None if the clusters share no channel with features or have too few spikes.
 
 ---
 
@@ -18912,10 +19605,7 @@ To be called before creating a GUI.
 
 **`KwikController.close(self, close_model=True)`**
 
-Release files owned by the controller.
-
-Closing a GUI does not necessarily end a controller's lifetime: callers may
-recreate a GUI around the same model. Resource cleanup is therefore explicit.
+Release files owned by the controller, and the d′ caches.
 
 ---
 
@@ -19062,6 +19752,32 @@ Create a trace view.
 
 ---
 
+#### KwikController.d_prime_similarity
+
+
+**`KwikController.d_prime_similarity(self, cluster_id)`**
+
+Return the clusters that are the least separable from a given cluster in the space of
+the features that the sorter saved.
+
+The candidates are the clusters whose best channels include the cluster's best channel, or
+whose best channel is among the cluster's. The similarity is 1 for a d′ of 0 and decreases
+to 0 when d′ increases: the overlap of two Gaussian distributions that far apart, see
+`phy.cluster._separability.d_prime_overlap()`.
+
+**Parameters**
+
+* `cluster_id : int`
+
+**Returns**
+
+* `similarities : list`
+    List of tuples `(other_cluster_id, similarity_value, info)` sorted by increasing d′,
+    at most 100. `info` holds `d_prime`, rounded to 2 decimals: see `get_d_prime()`.
+    Clusters without a d′ are left out.
+
+---
+
 #### KwikController.get_background_spike_ids
 
 
@@ -19123,6 +19839,34 @@ Return the shank of a cluster's best channel, if the channel_shanks array is ava
 **`KwikController.get_clusters_on_channel(self, channel_id)`**
 
 Return all clusters which have the specified channel among their best channels.
+
+---
+
+#### KwikController.get_d_prime
+
+
+**`KwikController.get_d_prime(self, cluster_id, other)`**
+
+Return d′ between two clusters in the space of the features that the sorter saved, or
+None.
+
+This is the distance between the means of the two clusters on their Fisher linear
+discriminant, in standard deviations, measured on spikes that were not used to find the
+discriminant: see `phy.cluster._separability.fisher_separability()`. At most
+`d_prime_n_spikes` spikes of each cluster are compared, on at most `d_prime_n_channels`
+channels where most of these spikes have features. The best channels of both clusters come
+first, in turn, so that the order of the two clusters does not matter.
+
+**Parameters**
+
+* `cluster_id : int`
+
+* `other : int`
+
+**Returns**
+
+* `d_prime : float or None`
+    None if the clusters share no channel with features or have too few spikes.
 
 ---
 

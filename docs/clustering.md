@@ -184,6 +184,11 @@ View to place k-means seeds. The spikes take the color of their group, the other
 group as a cluster so that you can judge the split before you make it, and `K` makes one cluster per
 group. See [Splitting with k-means seeds](visualization.md#splitting-with-k-means-seeds).
 
+Press `Esc` in any view to start over. It clears the lassos, the amplitude threshold, the waveform
+boxes and the k-means seeds, and leaves the [outlier preview](#previewing-outlier-spikes) and the
+spike cleanup. No cluster changes. If there is nothing to clear, `Esc` clears the Cluster View
+filter instead.
+
 
 ## Wizard
 
@@ -247,7 +252,8 @@ Cluster View between all units, good units only, and unclassified units only (no
 `unsorted`), in that order. The button names what Cluster View shows. Each press sets the Cluster
 View filter, replacing any filter you typed; the button then reads *Custom filter* until the next
 press. A unit whose group changes joins or leaves the filtered table at once, so in *Unclassified
-only* each unit you label leaves the list. `Esc` shows all units again. The action is unavailable in
+only* each unit you label leaves the list. `Esc` shows all units again, unless it has a
+[split selection to clear](#splitting-clusters) first. The action is unavailable in
 Merge mode.
 
 On macOS, both batch shortcuts use the physical Control key. If `Control+Space` is assigned to
@@ -413,7 +419,7 @@ selected clusters before anything changes. While the preview is on:
 The thresholds are those of the Noise rules dialog: changing them in one place changes them in the
 other, and they are remembered between sessions. The spikes of large clusters are tested in the
 background, and the window shows the progress. Clusters with fewer than 30 spikes are not tested.
-Starting a lasso or split boxes in a view leaves the preview, as does Merge mode.
+`Esc` leaves the preview, as does starting a lasso or split boxes in a view, or Merge mode.
 
 #### Moving outliers without the preview
 
@@ -466,7 +472,7 @@ While a search is on, the spikes it found are drawn in orange in every view, as 
 preview, and the window shows the numbers behind them. Every parameter is a slider: drag it, or
 scroll the mouse wheel over it, and the orange spikes and the numbers follow. The values are
 remembered between sessions. The search follows the selection and the changes of the clusters.
-Close the window, or press **Leave the preview**, to leave; starting a lasso, split boxes, the
+Close the window, press `Esc` or press **Leave the preview**, to leave; starting a lasso, split boxes, the
 outlier preview, the merge preview or Merge mode leaves it too. The window never takes the
 keyboard.
 

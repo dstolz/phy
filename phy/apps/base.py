@@ -41,6 +41,7 @@ from phy.cluster._propositions import (
     decode_curation_mapping,
     decode_review_mapping,
 )
+from phy.cluster._separability import d_prime_overlap, pair_channel_order, pair_d_prime
 from phy.cluster._spike_cleanup import attach_spike_cleanup
 from phy.cluster._utils import RotatingProperty
 from phy.cluster.supervisor import Supervisor
@@ -65,6 +66,7 @@ from phy.cluster.views import (
     waveform_error_bands,
 )
 from phy.cluster.views.base import BaseColorView, ManualClusteringView, RecordingTimeAxisMixin
+from phy.cluster.views.similarity_matrix import similarity_label
 from phy.cluster.views.trace import _iter_spike_waveforms
 from phy.gui import GUI
 from phy.gui.button_bar import set_button
@@ -72,6 +74,7 @@ from phy.gui.gui import _prompt_save
 from phy.gui.qt import AsyncCaller, QActionGroup, QLabel, QSize, Qt, QToolBar
 from phy.gui.state import _gui_state_path
 from phy.gui.widgets import IPythonView, view_settings_dialog
+from phy.utils.color import colormaps
 from phy.utils.context import Context, _cache_methods
 from phy.utils.plugin import attach_plugins
 
@@ -1056,6 +1059,28 @@ class FeatureMixin:
         'get_spike_feature_amplitudes',
     )
 
+    # d′ similarity: the number of spikes sampled in every cluster, and the largest number of
+    # channels on which two clusters are compared. The defaults are those of the Separability
+    # View.
+    d_prime_n_spikes = 1000
+    d_prime_n_channels = 4
+
+    # Numbers of d′ of pairs of clusters, and of samples of the features of a cluster (about
+    # 300 kB each), kept in memory.
+    _d_prime_cache_size = 20_000
+    _d_prime_features_cache_size = 200
+
+    def __init__(self, *args, **kwargs):
+        self._d_primes = OrderedDict()
+        self._d_prime_features = OrderedDict()
+        super().__init__(*args, **kwargs)
+
+    def close(self, close_model=True):
+        """Release files owned by the controller, and the d′ caches."""
+        self._d_primes.clear()
+        self._d_prime_features.clear()
+        super().close(close_model=close_model)
+
     def get_spike_feature_amplitudes(
         self, spike_ids, channel_id=None, channel_ids=None, pc=None, **kwargs
     ):
@@ -1315,6 +1340,7 @@ class FeatureMixin:
             )
         if not channel_ids:
             return None
+        index = {c: i for i, c in enumerate(channel_ids)}
         channel_ids = np.array(channel_ids, dtype=np.int64)
         spikes_per_cluster = self.supervisor.clustering.spikes_per_cluster
         clusters = []
@@ -1333,6 +1359,7 @@ class FeatureMixin:
                     spike_ids=spike_ids,
                     data=data,
                     n_spikes=len(all_spike_ids),
+                    best_channels=[index[int(c)] for c in self.get_best_channels(cluster_id)],
                 )
             )
         return Bunch(
@@ -1411,6 +1438,163 @@ class FeatureMixin:
             unconnect(on_close_view)
 
         return view
+
+    # d′ similarity
+    # -------------------------------------------------------------------------
+
+    def _set_similarity_functions(self):
+        """Add the d′ similarity. The default similarity remains the same."""
+        super()._set_similarity_functions()
+        # The features computed from the waveforms of a subset of spikes are not comparable
+        # between clusters.
+        if self.model.features is None:
+            return
+        self.similarity_functions['d_prime'] = self.d_prime_similarity
+        self.similarity_columns['d_prime'] = ('d_prime',)
+
+    def _load_d_prime_features(self, cluster_id):
+        """Return the features of an evenly spaced sample of the spikes of a cluster, as a Bunch
+        with `data`, `(n_spikes, n_channels, n_pcs)` with NaN where a spike has no features, on
+        `channel_ids`, the channels where at least half of these spikes have features. None
+        without such a channel."""
+        spike_ids = self.supervisor.clustering.spikes_per_cluster.get(cluster_id, ())
+        spike_ids = _sample_spikes_evenly(spike_ids, self.d_prime_n_spikes)
+        if not len(spike_ids):
+            return None
+        # A few spikes tell which channels to load: a probe can have hundreds of them.
+        channel_ids = np.arange(self.model.n_channels)
+        data = self._get_lasso_spike_features(_sample_spikes_evenly(spike_ids, 50), channel_ids)
+        channel_ids = channel_ids[np.isfinite(data).all(axis=2).any(axis=0)]
+        if not len(channel_ids):
+            return None
+        data = self._get_lasso_spike_features(spike_ids, channel_ids)
+        keep = np.isfinite(data).all(axis=2).mean(axis=0) >= 0.5
+        if not keep.any():
+            return None
+        return Bunch(data=data[:, keep].astype(np.float32), channel_ids=channel_ids[keep])
+
+    def _get_d_prime_cache_key(self, cluster_id):
+        """Return a key that always designates the spikes of a cluster, or None when nothing must
+        be kept for it: for the merged cluster of a merge preview, whose id may go to other
+        spikes, and the clusters that the preview hides. See `_uncached_in_merge_preview()`."""
+        clustering = self.supervisor.clustering
+        key = clustering.cluster_key(cluster_id)
+        if isinstance(key, tuple):
+            # A unit that the seeds of the Feature View propose.
+            return key
+        preview = clustering.merge_preview
+        hidden = preview.cluster_ids if preview is not None else ()
+        if cluster_id >= clustering.new_cluster_id() or cluster_id in hidden:
+            return None
+        return key
+
+    def _get_d_prime_features(self, cluster_id):
+        def load():
+            return self._load_d_prime_features(cluster_id)
+
+        key = self._get_d_prime_cache_key(cluster_id)
+        if key is None:
+            return load()
+        key = (key, self.d_prime_n_spikes)
+        return _get_cached(self._d_prime_features, key, load, self._d_prime_features_cache_size)
+
+    def get_d_prime(self, cluster_id, other):
+        """Return d′ between two clusters in the space of the features that the sorter saved, or
+        None.
+
+        This is the distance between the means of the two clusters on their Fisher linear
+        discriminant, in standard deviations, measured on spikes that were not used to find the
+        discriminant: see `phy.cluster._separability.fisher_separability()`. At most
+        `d_prime_n_spikes` spikes of each cluster are compared, on at most `d_prime_n_channels`
+        channels where most of these spikes have features. The best channels of both clusters come
+        first, in turn, so that the order of the two clusters does not matter.
+
+        Parameters
+        ----------
+        cluster_id : int
+        other : int
+
+        Returns
+        -------
+        d_prime : float or None
+            None if the clusters share no channel with features or have too few spikes.
+
+        """
+        pair = (min(cluster_id, other), max(cluster_id, other))
+
+        def compute():
+            a, b = (self._get_d_prime_features(c) for c in pair)
+            if a is None or b is None:
+                return None
+            shared = set(np.intersect1d(a.channel_ids, b.channel_ids).tolist())
+            order = pair_channel_order({c: self.get_best_channels(c) for c in pair})
+            channel_ids = [c for c in order if c in shared]
+            return pair_d_prime(
+                *(x.data[:, np.searchsorted(x.channel_ids, channel_ids)] for x in (a, b)),
+                max_channels=self.d_prime_n_channels,
+            )
+
+        keys = [self._get_d_prime_cache_key(c) for c in pair]
+        if None in keys:
+            return compute()
+        # The settings are in the key, in case a plugin or the IPython view changes them.
+        key = (*keys, self.d_prime_n_spikes, self.d_prime_n_channels)
+        return _get_cached(self._d_primes, key, compute, self._d_prime_cache_size)
+
+    def d_prime_similarity(self, cluster_id):
+        """Return the clusters that are the least separable from a given cluster in the space of
+        the features that the sorter saved.
+
+        The candidates are the clusters whose best channels include the cluster's best channel, or
+        whose best channel is among the cluster's. The similarity is 1 for a d′ of 0 and decreases
+        to 0 when d′ increases: the overlap of two Gaussian distributions that far apart, see
+        `phy.cluster._separability.d_prime_overlap()`.
+
+        Parameters
+        ----------
+        cluster_id : int
+
+        Returns
+        -------
+        similarities : list
+            List of tuples `(other_cluster_id, similarity_value, info)` sorted by increasing d′,
+            at most 100. `info` holds `d_prime`, rounded to 2 decimals: see `get_d_prime()`.
+            Clusters without a d′ are left out.
+
+        """
+        nearby = [int(c) for c in self.get_best_channels(cluster_id)]
+        clustering = self.supervisor.clustering
+        out = []
+        for other in self._other_clusters(cluster_id, clustering.cluster_ids):
+            if other == cluster_id:
+                continue
+            channels = [int(c) for c in self.get_best_channels(other)]
+            if not nearby or not channels:
+                continue
+            if nearby[0] not in channels and channels[0] not in nearby:
+                continue
+            d = self.get_d_prime(cluster_id, other)
+            if d is not None:
+                out.append((other, d))
+        out.sort(key=itemgetter(1))
+        return [(other, d_prime_overlap(d), {'d_prime': round(d, 2)}) for other, d in out[:100]]
+
+    def _get_pair_similarity_function(self, function):
+        """Compare any pair of clusters with the d′ similarity."""
+        if function != self.d_prime_similarity:
+            return super()._get_pair_similarity_function(function)
+
+        def pair_similarity(cluster_id, other):
+            d = self.get_d_prime(cluster_id, other)
+            return None if d is None else d_prime_overlap(d)
+
+        return pair_similarity
+
+    def _get_pair_text_function(self, function):
+        """Show d′ in the similarity matrix, rather than the similarity computed from it."""
+        if function == self.d_prime_similarity:
+            return self.get_d_prime
+        return super()._get_pair_text_function(function)
 
     def _set_view_creator(self):
         super()._set_view_creator()
@@ -3358,6 +3542,11 @@ class BaseController:
         similarity function computes, for any pair of clusters, or None."""
         return None
 
+    def _get_pair_text_function(self, function):
+        """Return a function `(cluster_id, other_cluster_id) => value` giving the number that the
+        similarity matrix view shows for a pair instead of its similarity, or None."""
+        return None
+
     def get_pairwise_similarities(self, cluster_ids, name=None):
         """Return the similarities between some clusters, with a similarity function.
 
@@ -3419,12 +3608,18 @@ class BaseController:
 
     def _get_matrix_similarities(self, cluster_ids, name=None):
         """Return the similarities that the similarity matrix view shows: by default, those of
-        the current similarity function, or of the first one that the view offers."""
+        the current similarity function, or of the first one that the view offers. `shown` holds
+        the numbers to show in the cells, when they are not the similarities."""
         name = name or self.similarity
         names = self._get_matrix_similarity_names()
-        return self.get_pairwise_similarities(
-            cluster_ids, name=name if name in names else names[0]
-        )
+        name = name if name in names else names[0]
+        b = self.get_pairwise_similarities(cluster_ids, name=name)
+        pair_text = self._get_pair_text_function(self.similarity_functions[name])
+        if pair_text is not None:
+            b.shown = np.full(b.values.shape, np.nan)
+            for i, j in np.argwhere(np.isfinite(b.values)):
+                b.shown[i, j] = pair_text(cluster_ids[i], cluster_ids[j])
+        return b
 
     def create_similarity_matrix_view(self):
         """Create a view of the similarities between the selected clusters."""
@@ -4323,7 +4518,7 @@ class BaseController:
         self._similarity_action_group = QActionGroup(gui)
         self._similarity_action_group.setExclusive(True)
         for name in self.similarity_functions:
-            label = name.replace('_', ' ').capitalize()
+            label = similarity_label(name, capitalize=True)
 
             def set_similarity(checked, name=name):
                 if checked:
@@ -4362,7 +4557,7 @@ class BaseController:
         gui = self.supervisor.gui
         if gui is not None:
             gui.state['similarity'] = name
-        logger.info('Rank similar clusters by %s similarity.', name.replace('_', ' '))
+        logger.info('Rank similar clusters by %s similarity.', similarity_label(name))
         self.supervisor.set_similarity(
             self.similarity_functions[name], columns=self._get_similarity_columns(name)
         )
@@ -4383,12 +4578,23 @@ class BaseController:
             group = self.supervisor.cluster_meta.get('group', cluster_id)
             return group_colors.get(group, 0)  # TODO: better handling of colors for custom groups
 
+        def is_good(cluster_id):
+            return self.supervisor.cluster_meta.get('group', cluster_id) == 'good'
+
+        # Gray, then the colors of the `random` scheme.
+        n_colors = len(colormaps.categorical)
+        good_colormap = np.r_[colormaps.cluster_group[:1], colormaps.categorical]
+
+        def good_index(cluster_id):
+            return 1 + int(cluster_id) % n_colors if is_good(cluster_id) else 0
+
         depth = self.supervisor.cluster_metrics['depth']
         fr = self.supervisor.cluster_metrics['fr']
         schemes = [
             # ('blank', 'blank', 0, False, False),
             ('random', 'categorical', lambda cl: cl, True, False),
             ('cluster_group', 'cluster_group', group_index, True, False),
+            ('good_only', good_colormap, good_index, True, False),
             ('depth', 'linear', depth, False, False),
             ('firing_rate', 'linear', fr, False, True),
         ]
@@ -4400,6 +4606,7 @@ class BaseController:
                 colormap=colormap,
                 categorical=categorical,
                 logarithmic=logarithmic,
+                cluster_filter=is_good if name == 'good_only' else None,
             )
         # Default color scheme.
         if not hasattr(view, 'color_scheme_name'):
@@ -4529,6 +4736,14 @@ class BaseController:
                 if isinstance(view, ManualClusteringView):
                     view.on_select_threaded(self.supervisor, cluster_ids, gui=gui)
 
+        @connect(sender=self.supervisor)
+        def on_cluster(sender, up):
+            # The `good_only` color scheme depends on the groups of the clusters.
+            if up.description == 'metadata_group':
+                for view in gui.views:
+                    if isinstance(view, BaseColorView) and view.auto_update:
+                        view.on_cluster_filter_changed()
+
         # Bind the `select_more` event to add clusters to the existing selection.
         @connect
         def on_select_more(sender, cluster_ids):
@@ -4549,6 +4764,7 @@ class BaseController:
             unconnect(on_select_more, self)
             unconnect(on_request_select, self)
             unconnect(on_layout_changed)
+            unconnect(on_cluster)
             # Show save prompt if an action was done.
             do_prompt_save = kwargs.get('do_prompt_save', True)
             if do_prompt_save and self.supervisor.is_dirty():  # pragma: no cover

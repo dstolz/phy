@@ -19,6 +19,7 @@ from phylib.utils.geometry import range_transform
 from phy.cluster._unit_preview import units_legend
 from phy.cluster._utils import RotatingProperty
 from phy.gui import Actions
+from phy.gui.actions import _action_text
 from phy.gui.qt import AsyncCaller, Worker, screenshot, screenshot_default_path, thread_pool
 from phy.plot import NDC, PlotCanvas, extend_bounds
 from phy.plot.axes import format_time_ticks
@@ -356,6 +357,20 @@ class ManualClusteringView:
         lasso = getattr(self.canvas, 'lasso', None)
         return lasso is not None and len(lasso.polygon) > 0
 
+    def clear_split_selection(self):
+        """Clear the lasso of this view, if it has one."""
+        lasso = getattr(self.canvas, 'lasso', None)
+        if lasso is not None:
+            lasso.clear()
+
+    def clear_drawn_selection(self):
+        """Clear what the user has drawn in this view to select spikes or clusters, when `Esc` is
+        pressed. Return whether there was something to clear."""
+        if not self._has_split_selection():
+            return False
+        self.clear_split_selection()
+        return True
+
     def set_highlighted_clusters(self, cluster_ids=()):
         """Emphasize some of the displayed clusters by dimming the others, or restore them all
         with no cluster."""
@@ -688,6 +703,8 @@ class BaseColorView(BaseWheelMixin):
 
         # Color schemes.
         self.color_schemes = RotatingProperty()
+        # The schemes that color some of the clusters only, {name: function cluster_id => bool}.
+        self._color_scheme_filters = {}
         self.add_color_scheme(fun=0, name='blank', colormap='blank', categorical=True)
 
     def add_color_scheme(
@@ -698,6 +715,7 @@ class BaseColorView(BaseWheelMixin):
         colormap=None,
         categorical=None,
         logarithmic=None,
+        cluster_filter=None,
     ):
         """Add a color scheme to the view. Can be used as follows:
 
@@ -706,6 +724,10 @@ class BaseColorView(BaseWheelMixin):
         def on_view_attached(gui, view):
             view.add_color_scheme(c.get_depth, name='depth', colormap='linear')
         ```
+
+        A scheme that highlights some of the clusters only has a `cluster_filter`, a function
+        `cluster_id => bool`. While it is the current scheme, `Ctrl+click` and `Ctrl+drag` in the
+        view select these clusters only.
 
         """
         if fun is None:
@@ -716,6 +738,7 @@ class BaseColorView(BaseWheelMixin):
                 colormap=colormap,
                 categorical=categorical,
                 logarithmic=logarithmic,
+                cluster_filter=cluster_filter,
             )
         field = name or fun.__name__
         cs = ClusterColorSelector(
@@ -726,6 +749,19 @@ class BaseColorView(BaseWheelMixin):
             logarithmic=logarithmic,
         )
         self.color_schemes.add(field, cs)
+        self._color_scheme_filters[field] = cluster_filter
+
+    def is_cluster_highlighted(self, cluster_id):
+        """Whether the current color scheme highlights a cluster: every cluster, unless the
+        scheme has a `cluster_filter`."""
+        cluster_filter = self._color_scheme_filters.get(self.color_scheme, None)
+        return cluster_filter is None or bool(cluster_filter(cluster_id))
+
+    def on_cluster_filter_changed(self):
+        """Update the colors after the clusters that the color scheme highlights changed."""
+        if self._color_scheme_filters.get(self.color_scheme, None) is not None:
+            self.update_color()
+            self.update_select_color()
 
     def get_cluster_colors(self, cluster_ids, alpha=1.0):
         """Return the cluster colors depending on the currently-selected color scheme."""
@@ -792,6 +828,8 @@ class BaseColorView(BaseWheelMixin):
                 name=name,
                 view_submenu='Change color scheme',
             )
+            # The submenu already says what its items change.
+            self.actions.get(name).setText(_action_text(cs))
 
         self.actions.add(
             self.previous_color_scheme, icon='f53f+f0d9', tooltip='Previous color scheme'

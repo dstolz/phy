@@ -13,12 +13,15 @@ from .._separability import (
     cluster_isolation,
     complete_features,
     d_prime,
+    d_prime_overlap,
     fisher_axis,
     fisher_separability,
     isolation_distance,
     l_ratio,
     mahalanobis_squared,
     nearest_neighbor_rates,
+    pair_channel_order,
+    pair_d_prime,
     select_shared_channels,
 )
 
@@ -155,6 +158,59 @@ def test_fisher_axis_is_scaled_to_the_pooled_sd():
     assert d_prime(pa, pb) == approx(pb.mean() - pa.mean(), rel=1e-6)
 
 
+def test_fisher_axis_is_that_of_hill_2011():
+    # H = (cov_n + cov_m)^-1 (mean_n - mean_m), Hill et al. (2011), figure 3, with groups of very
+    # different sizes and covariances.
+    n_dims = 5
+    cov_a = 0.1 * _covariance(n_dims, 1) + np.diag([10, 1, 1, 1, 1])
+    cov_b = 0.1 * _covariance(n_dims, 2) + np.diag([1, 1, 1, 1, 10])
+    a = _gaussian(4000, np.zeros(n_dims), 0, cov_a)
+    b = _gaussian(60, np.ones(n_dims), 1, cov_b)
+    delta = a.mean(axis=0) - b.mean(axis=0)
+    hill = np.linalg.inv(np.cov(a.T) + np.cov(b.T)) @ delta
+    w, _ = fisher_axis(a, b)
+    # The same axis, with another length and sign.
+    np.testing.assert_allclose(w / np.linalg.norm(w), -hill / np.linalg.norm(hill), atol=1e-7)
+    # d′ does not depend on them.
+    s = fisher_separability(a, b, cross_validate=False)
+    assert s.d_prime == approx(d_prime(a @ hill, b @ hill), rel=1e-7)
+    np.testing.assert_allclose(
+        np.corrcoef(s.projection_a, a @ hill), [[1, -1], [-1, 1]], atol=1e-7
+    )
+
+    # Not the axis of the scatter matrices, where the larger group counts more.
+    scatter = 3999 * np.cov(a.T) + 59 * np.cov(b.T)
+    weighted = np.linalg.solve(scatter, delta)
+    cosine = abs(w @ weighted) / (np.linalg.norm(w) * np.linalg.norm(weighted))
+    assert cosine < 0.99
+
+
+def test_fisher_axis_does_not_depend_on_the_numbers_of_spikes():
+    a = _gaussian(500, np.zeros(3), 0, _covariance(3, 1))
+    b = _gaussian(500, [2, 1, 0], 1, 0.1 * _covariance(3, 2))
+    w, offset = fisher_axis(a, b)
+    # The same distribution of `a`, with 20 times as many spikes.
+    w_more, offset_more = fisher_axis(np.tile(a, (20, 1)), b)
+    np.testing.assert_allclose(w_more, w, rtol=0.005)
+    assert offset_more == approx(offset, rel=0.005)
+
+
+def test_fisher_axis_does_not_depend_on_the_scale_of_the_features():
+    # A feature that hardly varies can be the one that separates the clusters.
+    a = _gaussian(2000, [0, 0], 0) * [1000, 1]
+    b = _gaussian(2000, [0, 4], 1) * [1000, 1]
+    assert fisher_separability(a, b).d_prime == approx(4, abs=0.15)
+
+
+def test_fisher_separability_with_a_constant_feature_and_few_spikes():
+    a = np.c_[_gaussian(100, [0, 0], 0), np.ones(100)]
+    b = np.c_[_gaussian(100, [3, 0], 1), np.ones(100)]
+    assert fisher_separability(a, b).d_prime == approx(3, abs=0.4)
+    # Fewer spikes than features.
+    s = fisher_separability(_gaussian(10, np.zeros(32), 0), _gaussian(10, np.zeros(32), 1))
+    assert np.isfinite(s.d_prime) and s.d_prime < 2
+
+
 # ------------------------------------------------------------------------------
 # Isolation
 # ------------------------------------------------------------------------------
@@ -283,3 +339,42 @@ def test_nearest_neighbor_rates_density_matching():
     hit, miss, k_own, k_other = nearest_neighbor_rates(own, other, max_spikes=500)
     assert (k_own, k_other) == (250, 250)
     assert hit == approx(0.5, abs=0.08)
+
+
+def test_d_prime_overlap():
+    assert d_prime_overlap(0) == 1
+    # Twice the fraction of a Gaussian beyond half of d'.
+    assert d_prime_overlap(2) == approx(2 * 0.158655, abs=1e-5)
+    values = [d_prime_overlap(d) for d in (0, 0.5, 1, 2, 4, 8, 100)]
+    assert values == sorted(values, reverse=True) and values[-1] >= 0
+
+
+def test_pair_d_prime():
+    rng = np.random.default_rng(0)
+    a, b = rng.normal(size=(2, 1000, 3, 2))
+    b[:, 1, 0] += 3
+    assert pair_d_prime(a, b) == approx(3, abs=0.2)
+    # Only the channels where both have features count.
+    a[:, 1] = np.nan
+    assert pair_d_prime(a, b) < 0.3
+    a[:, [0, 2]] = np.nan
+    assert pair_d_prime(a, b) is None
+    assert pair_d_prime(b[:5], b) is None
+
+
+def test_pair_channel_order():
+    best = {7: [4, 5, 6], 3: [5, 8]}
+    # The best channels in turn, those of the smallest cluster id first, without duplicates.
+    assert pair_channel_order(best) == [5, 4, 8, 6]
+    assert pair_channel_order(dict(reversed(best.items()))) == [5, 4, 8, 6]
+    assert pair_channel_order({3: [], 7: [1, 0]}) == [1, 0]
+
+
+def test_select_shared_channels_order():
+    groups = [np.zeros((20, 5, 1)) for _ in range(2)]
+    assert select_shared_channels(groups, max_channels=2).tolist() == [0, 1]
+    # Only among the given channels, the first ones when as many spikes have them.
+    assert select_shared_channels(groups, max_channels=2, order=[4, 2, 0]).tolist() == [2, 4]
+    # A channel with more spikes still comes first.
+    groups[0][:5, 4] = np.nan
+    assert select_shared_channels(groups, max_channels=2, order=[4, 2, 0]).tolist() == [0, 2]
