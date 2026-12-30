@@ -335,14 +335,22 @@ class UnitOverviewMixin:
         )
         actions.separator()
 
-        @actions.add(name='Unit map (clusters on the probe)', alias='unit_map')
+        @actions.add(
+            name='Unit map (clusters on the probe)',
+            alias='unit_map',
+            icon='f279',
+            tooltip='Show every cluster on the probe',
+        )
         def show_unit_map():
             """Show every cluster at its estimated position on the probe, sized by amplitude
             and colored by group (opens the Unit Map View)."""
             self._show_overview_view(gui, 'UnitMapView')
 
         @actions.add(
-            name='Cell-type scatter (trough-to-peak vs firing rate)', alias='cell_type_scatter'
+            name='Cell-type scatter (trough-to-peak vs firing rate)',
+            alias='cell_type_scatter',
+            icon='f2a1',
+            tooltip='Plot trough-to-peak duration against firing rate',
         )
         def show_cell_type_scatter():
             """Plot the trough-to-peak duration (ms) of every cluster against its firing rate
@@ -353,7 +361,12 @@ class UnitOverviewMixin:
 
         if self.model.features is not None:
 
-            @actions.add(name='Separability of the selected clusters', alias='separability')
+            @actions.add(
+                name='Separability of the selected clusters',
+                alias='separability',
+                icon='f248',
+                tooltip='Show how separable the selected clusters are',
+            )
             def show_separability():
                 """Show whether the selected clusters are separable in feature space, or how
                 well isolated the selected cluster is (opens the Separability View)."""

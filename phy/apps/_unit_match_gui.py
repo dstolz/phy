@@ -781,8 +781,8 @@ class UnitMatchMixin:
         view.choose_session()
         return view
 
-    def create_gui(self, *args, **kwargs):
-        gui = super().create_gui(*args, **kwargs)
+    def _create_quality_actions(self, gui):
+        super()._create_quality_actions(gui)
         actions = Actions(gui, name='Unit matching', menu=QUALITY_MENU, insert_menu_before='&Help')
 
         def match_units_with_another_session():
@@ -795,5 +795,6 @@ class UnitMatchMixin:
             match_units_with_another_session,
             name='Match units with another session…',
             alias='mu',
+            icon='f362',
+            tooltip='Match units with another session',
         )
-        return gui

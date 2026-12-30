@@ -66,6 +66,10 @@ _BUTTON_BAR_HIDE_MS = 250
 # Width of the arrow that opens and closes the button bar, in pixels.
 _BUTTON_BAR_ARROW_WIDTH = 18
 
+# Size of the toolbar icons, and their size with View > Small toolbar icons, in pixels.
+_TOOLBAR_ICON_SIZE = 24
+_SMALL_TOOLBAR_ICON_SIZE = 16
+
 
 # -----------------------------------------------------------------------------
 # GUI utils
@@ -946,11 +950,12 @@ class GUI(QMainWindow):
         # Toolbar.
         self._toolbar = QToolBar('Toolbar', self)
         self._toolbar.setObjectName('Toolbar')
-        self._toolbar.setIconSize(QSize(24, 24))
         self._toolbar.hide()
         self.addToolBar(self._toolbar)
         # The main toolbar, then the toolbars added in rows below it.
         self._toolbars = [self._toolbar]
+        self._small_toolbar_icons = bool(self.state.get('small_toolbar_icons', False))
+        self._update_toolbar_icon_size()
 
         # Create and attach snippets.
         self.snippets = Snippets(self)
@@ -1017,6 +1022,14 @@ class GUI(QMainWindow):
             self.view_actions.separator()
 
         self._create_button_bar_actions()
+
+        @self.view_actions.add(
+            checkable=True, checked=self._small_toolbar_icons, show_shortcut=False
+        )
+        def small_toolbar_icons(checked):
+            """Make the icons of the toolbars smaller."""
+            self.set_small_toolbar_icons(checked)
+
         self.view_actions.separator()
 
         # Help menu.
@@ -1066,6 +1079,26 @@ class GUI(QMainWindow):
         self.addToolBar(toolbar)
         self._toolbars.append(toolbar)
         return toolbar
+
+    @property
+    def small_toolbar_icons(self):
+        """Whether the icons of the toolbars are small."""
+        return self._small_toolbar_icons
+
+    def set_small_toolbar_icons(self, small):
+        """Set whether the icons of all toolbars are small. The choice is remembered across
+        sessions."""
+        self._small_toolbar_icons = bool(small)
+        self._update_toolbar_icon_size()
+        action = self.view_actions.get('small_toolbar_icons')
+        if action is not None:
+            action.setChecked(self._small_toolbar_icons)
+        self.state['small_toolbar_icons'] = self._small_toolbar_icons
+
+    def _update_toolbar_icon_size(self):
+        size = _SMALL_TOOLBAR_ICON_SIZE if self._small_toolbar_icons else _TOOLBAR_ICON_SIZE
+        for toolbar in self._toolbars:
+            toolbar.setIconSize(QSize(size, size))
 
     # Events
     # -------------------------------------------------------------------------

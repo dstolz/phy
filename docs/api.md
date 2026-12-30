@@ -1544,6 +1544,16 @@ Create the default actions (file, views, help...).
 
 ---
 
+#### GUI.set_small_toolbar_icons
+
+
+**`GUI.set_small_toolbar_icons(self, small)`**
+
+Set whether the icons of all toolbars are small. The choice is remembered across
+sessions.
+
+---
+
 #### GUI.show
 
 
@@ -1586,6 +1596,15 @@ Unlock the status bar.
 **`GUI.button_bar_mode`**
 
 When the button bars of the views are shown: `always`, `hover` or `hidden`.
+
+---
+
+#### GUI.small_toolbar_icons
+
+
+**`GUI.small_toolbar_icons`**
+
+Whether the icons of the toolbars are small.
 
 ---
 
@@ -17962,9 +17981,16 @@ Create a correlogram view.
 #### TemplateController.create_gui
 
 
-**`TemplateController.create_gui(self, *args, **kwargs)`**
+**`TemplateController.create_gui(self, default_views=None, **kwargs)`**
+
+Create the GUI.
+
+**Constructor**
 
 
+* `default_views : list`
+    List of views to add in the GUI, optional. By default, all views from the view
+    count are added.
 
 ---
 

@@ -558,6 +558,8 @@ class QualityMetricsSession:
             alias='qcols',
             checkable=True,
             checked=self.visible,
+            icon='f0db',
+            tooltip='Show the refractory period and bimodality columns',
         )
         self._show_action = actions.get(SHOW_ACTION)
 
@@ -566,7 +568,13 @@ class QualityMetricsSession:
             selected cluster, in a window that follows the selection."""
             self.show_explanation()
 
-        actions.add(explain_quality_metrics, name=EXPLAIN_ACTION, alias='explain')
+        actions.add(
+            explain_quality_metrics,
+            name=EXPLAIN_ACTION,
+            alias='explain',
+            icon='f05a',
+            tooltip='Explain the quality metrics of the selected cluster',
+        )
 
         def set_bimodality_alpha(alpha):
             """Dip test p-value below which the split column flags a cluster (between 0 and
@@ -580,6 +588,8 @@ class QualityMetricsSession:
             prompt=True,
             n_args=1,
             prompt_default=lambda: f'{self.alpha:g}',
+            icon='f024',
+            tooltip='Set the p-value below which a cluster is flagged as bimodal',
         )
 
         connect(self._on_select, event='select', sender=supervisor)

@@ -445,7 +445,7 @@ they find until you ask to move it:
 | **Find double-counted spikes** | `:fdc` | spikes of the selected clusters detected twice |
 | **Find double-counted spikes with neighbours** | `:fdn` | the same, between the first selected cluster and the clusters on the channels around it |
 | **Find synchronous artifacts** | `:fsa` | spikes at the same time on distant parts of the probe, in all clusters |
-| **Next / Previous synchronous event** | `:nse`, `:pse` | shows an event in the Trace View and selects its clusters |
+| **Previous / Next synchronous event** | `:pse`, `:nse` | shows an event in the Trace View and selects its clusters |
 | **Move coincident spikes to noise** | `:mcn` | moves the orange spikes to one new `noise` cluster |
 
 While a search is on, the spikes it found are drawn in orange in every view, as in the outlier

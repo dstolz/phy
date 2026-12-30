@@ -69,7 +69,7 @@ from phy.cluster.views.trace import _iter_spike_waveforms
 from phy.gui import GUI
 from phy.gui.button_bar import set_button
 from phy.gui.gui import _prompt_save
-from phy.gui.qt import AsyncCaller, QActionGroup
+from phy.gui.qt import AsyncCaller, QActionGroup, QLabel, QSize, Qt, QToolBar
 from phy.gui.state import _gui_state_path
 from phy.gui.widgets import IPythonView, view_settings_dialog
 from phy.utils.context import Context, _cache_methods
@@ -96,6 +96,9 @@ from ._proposition_io import load_proposition_documents, write_review_document
 from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
 logger = logging.getLogger(__name__)
+
+# Size in pixels of the icons of the Quality buttons, smaller than the others of the main toolbar.
+_QUALITY_ICON_SIZE = QSize(16, 16)
 
 # Default view layouts after the first one. The tables are on the left in all of them.
 _TABLES = (
@@ -4402,6 +4405,41 @@ class BaseController:
         if not hasattr(view, 'color_scheme_name'):
             view.color_schemes.set('random')
 
+    def _create_quality_actions(self, gui):
+        """Add the last actions of the Quality menu, before its buttons are created."""
+        attach_spike_cleanup(self, gui)
+
+    def _add_quality_buttons(self, gui):
+        """Add a small button to the main toolbar for every action of the Quality menu that has an
+        icon, in the groups of the menu. Help stays the last button."""
+        menu = gui._menus.get('&Quality')
+        groups = [[]]
+        for action in menu.actions() if menu is not None else ():
+            if action.isSeparator():
+                groups.append([])
+            elif not action.icon().isNull():
+                groups[-1].append(action)
+        groups = [group for group in groups if group]
+        if not groups:
+            return
+        toolbar = gui._toolbar
+        help_action = gui.help_actions.get('show_all_shortcuts')
+        caption = QLabel('Quality', toolbar)
+        caption.setContentsMargins(4, 0, 2, 0)
+        toolbar.insertWidget(help_action, caption)
+        # Qt draws every button of a toolbar at the icon size of the toolbar: smaller buttons need
+        # a bar of their own.
+        bar = QToolBar(toolbar)
+        bar.setObjectName('QualityButtons')
+        bar.setIconSize(_QUALITY_ICON_SIZE)
+        bar.setToolButtonStyle(Qt.ToolButtonIconOnly)
+        for i, group in enumerate(groups):
+            if i > 0:
+                bar.addSeparator()
+            bar.addActions(group)
+        toolbar.insertWidget(help_action, bar)
+        toolbar.insertSeparator(help_action)
+
     def create_gui(self, default_views=None, **kwargs):
         """Create the GUI.
 
@@ -4479,7 +4517,8 @@ class BaseController:
         gui.set_default_actions()
         self.create_misc_actions(gui)
         self._create_similarity_actions(gui)
-        attach_spike_cleanup(self, gui)
+        self._create_quality_actions(gui)
+        self._add_quality_buttons(gui)
         gui.create_views()
 
         @connect(sender=gui)

@@ -14,13 +14,15 @@ tabbed, floated outside the main window, duplicated, or closed.
 
 The first toolbar row moves through clusters: the arrows after **Clusters** move through the
 Cluster View, and those after **Similar** through the Similarity View. The numbered buttons, such as
-**1 Overview**, switch between [view layouts](#view-layouts). The second row changes
+**1 Overview**, switch between [view layouts](#view-layouts). The small buttons after **Quality** are
+the functions of the **Quality** menu, in the same order. The second row changes
 clusters: Merge mode, Merge, Split, the cluster groups, Label, Noise rules, Preview outliers, Undo,
 Redo, and Save. A
 group button such as **Good** moves the Cluster View selection; its arrow moves the Similarity View
 selection or every selected cluster instead. Hover over a button to see what it does and its keyboard
 shortcuts.
-Right-click a toolbar to hide a row, or drag a row by its handle to move it.
+Right-click a toolbar to hide a row, or drag a row by its handle to move it. Check **View > Small
+toolbar icons** to make the icons of both rows smaller; phy remembers the choice.
 
 Each graphical view has controls for:
 
