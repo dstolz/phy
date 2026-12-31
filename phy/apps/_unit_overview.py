@@ -338,8 +338,8 @@ class UnitOverviewMixin:
         @actions.add(
             name='Unit map (clusters on the probe)',
             alias='unit_map',
-            icon='f279',
-            tooltip='Show every cluster on the probe',
+            icon='unit_map',
+            tooltip='Show where every cluster is on the probe',
         )
         def show_unit_map():
             """Show every cluster at its estimated position on the probe, sized by amplitude
@@ -349,8 +349,8 @@ class UnitOverviewMixin:
         @actions.add(
             name='Cell-type scatter (trough-to-peak vs firing rate)',
             alias='cell_type_scatter',
-            icon='f2a1',
-            tooltip='Plot trough-to-peak duration against firing rate',
+            icon='cell_types',
+            tooltip='Compare cell types by spike width and firing rate',
         )
         def show_cell_type_scatter():
             """Plot the trough-to-peak duration (ms) of every cluster against its firing rate
@@ -364,8 +364,8 @@ class UnitOverviewMixin:
             @actions.add(
                 name='Separability of the selected clusters',
                 alias='separability',
-                icon='f248',
-                tooltip='Show how separable the selected clusters are',
+                icon='separability',
+                tooltip='Show how well the selected clusters separate',
             )
             def show_separability():
                 """Show whether the selected clusters are separable in feature space, or how

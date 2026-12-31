@@ -795,6 +795,6 @@ class UnitMatchMixin:
             match_units_with_another_session,
             name='Match units with another session…',
             alias='mu',
-            icon='f362',
-            tooltip='Match units with another session',
+            icon='match_units',
+            tooltip='Find the same units in another session…',
         )

@@ -124,6 +124,13 @@ behavior they verify rather than listed separately.
   [matching units between sessions](unit_matching.md).
 - **Quality buttons**: the first toolbar row has a small icon button, with a tooltip, for every
   function of the **Quality** menu. See [Toolbars](gui.md#toolbars).
+- **Color toolbar icons**: the buttons of both toolbar rows have new icons that show what they do, in
+  colors with a meaning: the first two selected clusters are blue and red, as in the views, similar
+  clusters are purple, and the groups are green (good), amber (MUA) and red (noise). The filter
+  button shows which units the Cluster View lists. The icons stay readable with a dark desktop
+  theme, and the tooltips of these buttons are shorter and plainer. The buttons of the views have
+  not changed. Plugins can use these icons by name in `Actions.add()`. See
+  [Toolbars](gui.md#toolbars).
 - **View > Small toolbar icons** makes the icons of both toolbar rows smaller. phy remembers the
   choice. See [Toolbars](gui.md#toolbars).
 - **View layouts**: four arrangements of the views, to switch between with the numbered toolbar

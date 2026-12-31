@@ -67,7 +67,8 @@ def test_every_quality_action_has_a_small_button(controller_gui):
         help_button = toolbar.widgetForAction(help_action)
         assert button.sizeHint().width() < help_button.sizeHint().width()
         assert button.toolTip() and len(button.toolTip()) <= 60, action.text()
-        icons.add(action.property('button_icon'))
+        image = action.icon().pixmap(16).toImage()
+        icons.add(bytes(image.constBits().asarray(image.byteCount())))
     assert len(icons) == len(expected)
 
 

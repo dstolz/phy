@@ -558,8 +558,8 @@ class QualityMetricsSession:
             alias='qcols',
             checkable=True,
             checked=self.visible,
-            icon='f0db',
-            tooltip='Show the refractory period and bimodality columns',
+            icon='columns',
+            tooltip='Show the quality columns: refractory period and bimodality',
         )
         self._show_action = actions.get(SHOW_ACTION)
 
@@ -572,7 +572,7 @@ class QualityMetricsSession:
             explain_quality_metrics,
             name=EXPLAIN_ACTION,
             alias='explain',
-            icon='f05a',
+            icon='info',
             tooltip='Explain the quality metrics of the selected cluster',
         )
 
@@ -588,8 +588,8 @@ class QualityMetricsSession:
             prompt=True,
             n_args=1,
             prompt_default=lambda: f'{self.alpha:g}',
-            icon='f024',
-            tooltip='Set the p-value below which a cluster is flagged as bimodal',
+            icon='two_peaks',
+            tooltip='Set the p-value that flags a cluster as bimodal…',
         )
 
         connect(self._on_select, event='select', sender=supervisor)

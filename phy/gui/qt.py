@@ -62,6 +62,7 @@ from PyQt5.QtGui import (  # noqa
     QPainter,
     QPainterPath,
     QPen,
+    QPixmap,
     QPolygonF,
     QGuiApplication,
     QFont,

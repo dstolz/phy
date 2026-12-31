@@ -22,6 +22,12 @@ clusters: Merge mode, Merge, Split, the cluster groups, Label, Noise rules, Prev
 group button such as **Good** moves the Cluster View selection; its arrow moves the Similarity View
 selection or every selected cluster instead. Hover over a button to see what it does and its keyboard
 shortcuts.
+
+The colors of the toolbar icons have a meaning. Blue and red dots are the first and the second
+selected cluster, as in the views, and the purple dot of **Merge** is the cluster they make. Blue
+arrows move through the Cluster View, and purple ones through the Similarity View. Among the groups,
+green is good, amber multi-unit activity, red noise, and a grey question mark unsorted.
+
 Right-click a toolbar to hide a row, or drag a row by its handle to move it. Check **View > Small
 toolbar icons** to make the icons of both rows smaller; phy remembers the choice.
 

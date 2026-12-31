@@ -11,6 +11,7 @@ from dataclasses import dataclass, replace
 
 import numpy as np
 
+from phy.gui.icons import get_icon
 from phy.gui.qt import (
     QCheckBox,
     QComboBox,
@@ -27,7 +28,6 @@ from phy.gui.qt import (
     QToolButton,
     QVBoxLayout,
     QWidget,
-    _get_icon,
     _wrap_tooltip,
     pyqtSignal,
 )
@@ -1043,7 +1043,7 @@ class _RuleRow:
         self.threshold.setToolTip('Threshold. Clusters exactly at this value are not marked')
 
         self.apply = QToolButton(dialog)
-        self.apply.setIcon(_get_icon('f05e'))
+        self.apply.setIcon(get_icon('noise'))
         self.apply.setAutoRaise(True)
 
         self.widgets = (self.enabled, self.direction, self.threshold, self.apply)
@@ -1109,7 +1109,7 @@ class _TrimRow:
         )
 
         self.apply = QToolButton(dialog)
-        self.apply.setIcon(_get_icon('f0c4'))
+        self.apply.setIcon(get_icon('split'))
         self.apply.setAutoRaise(True)
 
         self.preview = QPushButton('Preview on the selected clusters', dialog)
@@ -1224,7 +1224,7 @@ class NoiseRulesDialog(QDialog):
             'Leave out the clusters that the unit classifier predicts to be good (`pred` '
             'column), whichever button applies the rules'
             if has_predictions
-            else 'Unavailable: the unit classifier has no prediction for this dataset'
+            else 'Unavailable: no classifier predictions for this dataset'
         )
         self.skip_predicted_good.toggled.connect(self._on_skip_change)
         layout.addWidget(self.skip_predicted_good)

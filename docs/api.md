@@ -852,7 +852,9 @@ Add an action with a keyboard shortcut.
 * `icon : str`
     Hexadecimal code of the font-awesome icon. The icon of a view action is the one of its
     button in the button bar of the view. It can be two codes joined by `+`, as in
-    `f53f+f0da`: the second icon is drawn small in the corner of the first one.
+    `f53f+f0da`: the second icon is drawn small in the corner of the first one. The
+    other actions, shown in the menus and the toolbars of the GUI, can also have a color
+    icon: a name in `phy.gui.icons.ICONS`, such as `merge`.
 
 * `toolbar : boolean`
     Whether to add the action to the toolbar.

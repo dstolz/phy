@@ -996,7 +996,7 @@ class GUI(QMainWindow):
         # File menu.
         if self.has_save_action:
 
-            @self.file_actions.add(icon='f0c7', toolbar=True, tooltip='Save your changes')
+            @self.file_actions.add(icon='save', toolbar=True, tooltip='Save your changes')
             def save():
                 emit('request_save', self)
 
@@ -1033,7 +1033,12 @@ class GUI(QMainWindow):
         self.view_actions.separator()
 
         # Help menu.
-        @self.help_actions.add(shortcut=('HelpContents', 'h'), icon='f128', toolbar=True)
+        @self.help_actions.add(
+            shortcut=('HelpContents', 'h'),
+            icon='keyboard+help',
+            toolbar=True,
+            tooltip='Show all keyboard shortcuts and commands',
+        )
         def show_all_shortcuts():
             """Show the active keyboard shortcuts and command aliases."""
             return self.show_shortcuts_and_commands()

@@ -768,8 +768,8 @@ class SpikeCleanup:
             docstring='Show the spikes of the selected clusters that are within a fraction '
             'of a millisecond of each other, as one spike detected twice, with the number '
             'expected by chance. Nothing changes until you move them to noise.',
-            icon='f24d',
-            tooltip='Find double-counted spikes in the selected clusters',
+            icon='double_counted',
+            tooltip='Find spikes counted twice in the selected clusters',
         )
         self.actions.add(
             self.find_double_counted_spikes_with_neighbours,
@@ -778,8 +778,8 @@ class SpikeCleanup:
             docstring='Compare the first selected cluster with the clusters on the channels '
             'around it, and show the spikes detected twice. Nothing changes until you move '
             'them to noise.',
-            icon='f1e0',
-            tooltip='Find spikes double-counted with neighboring clusters',
+            icon='double_counted_neighbors',
+            tooltip='Find spikes also counted in a neighboring cluster',
         )
         self.actions.add(
             self.find_synchronous_artifacts,
@@ -788,8 +788,8 @@ class SpikeCleanup:
             docstring='Show the spikes that occur at the same time on distant parts of the '
             'probe, in all clusters, with the number expected by chance. Nothing changes '
             'until you move them to noise.',
-            icon='f0e7',
-            tooltip='Find synchronous artifacts in all clusters',
+            icon='synchronous',
+            tooltip='Find artifacts: spikes at the same time across the probe',
         )
         self.actions.add(
             self.previous_synchronous_event,
@@ -797,16 +797,16 @@ class SpikeCleanup:
             alias='pse',
             docstring='Show the previous synchronous event in the Trace View and select its '
             'clusters.',
-            icon='f048',
-            tooltip='Previous synchronous event',
+            icon='synchronous_previous',
+            tooltip='Show the previous synchronous event in the Trace View',
         )
         self.actions.add(
             self.next_synchronous_event,
             name='Next synchronous event',
             alias='nse',
             docstring='Show the next synchronous event in the Trace View and select its clusters.',
-            icon='f051',
-            tooltip='Next synchronous event',
+            icon='synchronous_next',
+            tooltip='Show the next synchronous event in the Trace View',
         )
         self.actions.add(
             self.move_to_noise,
@@ -815,8 +815,8 @@ class SpikeCleanup:
             set_busy=True,
             docstring='Move the orange spikes of the spike cleanup to one new noise cluster, '
             'as one undo step. Of two coincident spikes, one always stays.',
-            icon='f51a',
-            tooltip='Move the coincident spikes found to noise',
+            icon='double_counted_neighbors+noise',
+            tooltip='Move the double-counted or artifact spikes found to noise',
         )
         self.actions.separator()
 

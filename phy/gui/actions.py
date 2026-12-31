@@ -15,7 +15,8 @@ from functools import partial, wraps
 from phylib.utils import Bunch
 
 from .button_bar import set_button
-from .qt import QAction, QKeySequence, _get_icon, busy_cursor, input_dialog, require_qt
+from .icons import get_icon, is_color_icon
+from .qt import QAction, QKeySequence, busy_cursor, input_dialog, require_qt
 
 logger = logging.getLogger(__name__)
 
@@ -262,11 +263,13 @@ def _create_qaction(gui, in_button_bar=False, **kwargs):
     action.setWhatsThis(docstring)
     action.setCheckable(kwargs.get('checkable'))
     action.setChecked(kwargs.get('checked'))
-    if kwargs.get('icon') and not in_button_bar:
-        action.setIcon(_get_icon(kwargs['icon']))
+    icon = kwargs.get('icon')
+    if icon and not in_button_bar:
+        action.setIcon(get_icon(icon))
     set_button(
         action,
-        icon=kwargs.get('icon'),
+        # The button bars of the views only have Font Awesome icons.
+        icon=None if is_color_icon(icon) else icon,
         visible=kwargs.get('view_button', True),
         order=kwargs.get('button_order', 0),
     )
@@ -453,7 +456,9 @@ class Actions:
         icon : str
             Hexadecimal code of the font-awesome icon. The icon of a view action is the one of its
             button in the button bar of the view. It can be two codes joined by `+`, as in
-            `f53f+f0da`: the second icon is drawn small in the corner of the first one.
+            `f53f+f0da`: the second icon is drawn small in the corner of the first one. The
+            other actions, shown in the menus and the toolbars of the GUI, can also have a color
+            icon: a name in `phy.gui.icons.ICONS`, such as `merge`.
         toolbar : boolean
             Whether to add the action to the toolbar.
         tooltip : str

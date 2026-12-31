@@ -598,7 +598,7 @@ def attach_classifier_dialog(controller, gui):
     actions.add(
         retrain_classifier,
         submenu=SUBMENU,
-        icon='f19d',
+        icon='classifier+refresh',
         tooltip='Tune the classifier that suggests the groups, and train it again',
     )
 
