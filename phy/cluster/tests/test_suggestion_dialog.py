@@ -201,6 +201,70 @@ def test_accept_predictions_remembers_the_applied_threshold(make_supervisor):
     assert _open(supervisor).threshold == 0.85
 
 
+def test_accept_predictions_remembers_the_cumulative_distributions(make_supervisor):
+    """The plot shown is kept even if no threshold is applied, in the next sessions too."""
+    supervisor = make_supervisor()
+    dialog = _open(supervisor)
+    assert not dialog.cumulative and not dialog.histogram.cumulative
+    dialog.cumulative_box.click()
+    assert dialog.histogram.cumulative
+    dialog.cancel_button.click()
+    dialog = _open(supervisor)
+    assert dialog.cumulative
+    supervisor.gui.close()
+
+    # A session that does not open the dialog keeps the choice.
+    supervisor = make_supervisor()
+    supervisor.gui.close()
+
+    supervisor = make_supervisor()
+    dialog = _open(supervisor)
+    assert dialog.cumulative and dialog.histogram.cumulative
+    dialog.cumulative_box.click()
+    supervisor.gui.close()
+    assert not _open(make_supervisor()).cumulative
+
+
+def _axis(dialog):
+    """Return the axis of the plot, which is also that of the slider."""
+    axis = (dialog.histogram.first, dialog.histogram.last)
+    assert axis == (dialog.slider.minimum(), dialog.slider.maximum())
+    return axis
+
+
+def test_accept_predictions_axis_fits_the_units(make_supervisor, qtbot):
+    supervisor = make_supervisor()
+    dialog = _open(supervisor)
+    # The confidences go from 0.80 to 0.99.
+    assert _axis(dialog) == (79, 100)
+
+    # The axis always contains the threshold.
+    dialog.spin.setValue(0.3)
+    assert dialog.threshold == 0.3
+    assert _axis(dialog) == (29, 100)
+    dialog.spin.setValue(0.9)
+    assert dialog.threshold == 0.9
+    assert _axis(dialog) == (79, 100)
+
+    # It does not move under the mouse: the units that change count when the handle is released.
+    dialog.slider.setSliderDown(True)
+    supervisor.actions.move('good', [30])
+    supervisor.block()
+    qtbot.waitUntil(lambda: _counts(dialog)[None] == (3, 0))
+    assert _axis(dialog) == (79, 100)
+    dialog.slider.setSliderDown(False)
+    assert _axis(dialog) == (89, 100)
+    assert dialog.threshold == 0.9
+
+
+def test_accept_predictions_threshold_is_never_zero(make_supervisor):
+    supervisor = make_supervisor(lambda c: ('good', 0.0))
+    dialog = _open(supervisor)
+    assert _axis(dialog) == (0, 96)
+    dialog.slider.setValue(0)
+    assert dialog.threshold == dialog.spin.value() == dialog.histogram.threshold == 0.01
+
+
 def test_valid_threshold():
     assert valid_threshold(0.5) and valid_threshold(1)
     for value in (None, 0, -1, 1.5, True, '0.5', float('nan')):
@@ -299,11 +363,17 @@ def test_accept_predictions_in_merge_mode_and_preview(make_supervisor):
 # ------------------------------------------------------------------------------
 
 
-def test_confidence_histogram(qtbot):
+@fixture
+def histogram(qtbot):
     histogram = ConfidenceHistogram({'good': 'Good', 'mua': 'MUA', 'noise': 'Noise'})
     qtbot.addWidget(histogram)
-    histogram.resize(212, 120)
-    histogram.margin = 6
+    # Two pixels per bin.
+    histogram.resize(212, 170)
+    histogram.left = histogram.right = 6
+    return histogram
+
+
+def test_confidence_histogram(histogram):
     # Every hundredth falls in the bin that starts with it, whatever its rounding.
     edges = np.arange(1, N_STEPS) / N_STEPS
     histogram.set_confidences({'good': edges, 'mua': [0.955, 1.0], 'noise': []})
@@ -322,6 +392,52 @@ def test_confidence_histogram(qtbot):
     below, above = (image.pixelColor(6 + 2 * i, y) for i in (30, 70))
     assert above.name() in ('#00b894', '#00a888')
     assert below.saturation() < above.saturation()
+
+
+def test_confidence_histogram_fit_axis(histogram):
+    # The axis is complete without units.
+    assert histogram.fit_axis(95) == (0, N_STEPS)
+
+    # One empty bin on both sides of the units and of the threshold.
+    histogram.set_confidences({'good': [0.605], 'mua': [], 'noise': [0.785]})
+    assert histogram.fit_axis(70) == (59, 80)
+    assert histogram.fit_axis(40) == (39, 80)
+    assert histogram.fit_axis(95) == (59, 96)
+    assert (histogram.first, histogram.last) == (59, 96)
+
+    # A few bins at least, within the possible confidences.
+    histogram.set_confidences({'good': [0.995], 'mua': [], 'noise': []})
+    assert histogram.fit_axis(99) == (90, 100)
+    histogram.set_confidences({'good': [0.0], 'mua': [], 'noise': []})
+    assert histogram.fit_axis(1) == (0, 10)
+
+    # Now 20 pixels per bin.
+    assert histogram.text_at(6 + 10) == 'Confidence 0.00 to 0.01: 1 Good, 0 MUA, 0 Noise'
+    assert histogram.text_at(6 + 190) == 'Confidence 0.09 to 0.10: 0 Good, 0 MUA, 0 Noise'
+    assert histogram.text_at(210) is None
+
+
+def test_confidence_histogram_cumulative(histogram):
+    histogram.set_cumulative(True)
+    assert histogram.text_at(6 + 2 * 50) == 'Confidence below 0.50: no unit'
+    histogram.set_confidences({'good': [0.1, 0.3, 0.5, 0.9], 'mua': [], 'noise': [0.7]})
+    # As with the threshold, a unit at 0.50 is not below 0.50. MUA has no unit.
+    assert histogram.text_at(6 + 2 * 50) == (
+        'Confidence below 0.50: 2 of 4 Good (50%), 0 of 1 Noise (0%)'
+    )
+    assert histogram.text_at(6 + 2 * 51) == (
+        'Confidence below 0.51: 3 of 4 Good (75%), 0 of 1 Noise (0%)'
+    )
+
+    # The curve of the only group is flat at 100% above its confidence, and paler below the
+    # threshold.
+    histogram.set_confidences({'good': [0.2], 'mua': [], 'noise': []})
+    histogram.set_threshold(0.5)
+    image = histogram.grab().toImage()
+    y = histogram._TOP
+    below, above = (image.pixelColor(6 + 2 * i, y) for i in (35, 80))
+    assert above.name() in ('#00b894', '#00a888')
+    assert 0 < below.saturation() < above.saturation()
 
 
 # ------------------------------------------------------------------------------

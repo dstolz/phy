@@ -1480,9 +1480,10 @@ class Supervisor:
         self.noise_rules_skip_predicted_good = False
         self.trim_rule = TrimRule()
         self._noise_rules_dialog = None
-        # The confidence last applied in the dialog that accepts predictions, and this dialog
-        # once it has been opened.
+        # The confidence last applied in the dialog that accepts predictions, whether it shows
+        # cumulative distributions, and this dialog once it has been opened.
         self.accept_threshold = DEFAULT_THRESHOLD
+        self.accept_cumulative = False
         self._accept_predictions_dialog = None
 
         # Cluster metrics.
@@ -1678,8 +1679,10 @@ class Supervisor:
             self._noise_rules_dialog.close()
             self._noise_rules_dialog = None
         if self._accept_predictions_dialog is not None:
+            self.accept_cumulative = self._accept_predictions_dialog.cumulative
             self._accept_predictions_dialog.close()
             self._accept_predictions_dialog = None
+        gui.state['accept_cumulative'] = self.accept_cumulative
 
         # Compatibility no-op on the native table implementation.
         self.cluster_view.clear_temporary_files()
@@ -2979,6 +2982,7 @@ class Supervisor:
         saved_threshold = gui.state.get('accept_threshold')
         if valid_threshold(saved_threshold):
             self.accept_threshold = float(saved_threshold)
+        self.accept_cumulative = gui.state.get('accept_cumulative', False) is True
 
         # Make sure the selected field in cluster and similarity views are saved in the local
         # supervisor state, as this information is dataset-dependent.
@@ -3986,6 +3990,7 @@ class Supervisor:
             dialog = self._accept_predictions_dialog = AcceptPredictionsDialog(
                 self._unclassified_predictions,
                 {group: _TOOLBAR_LABELS[f'move_best_to_{group}'] for group in SUGGESTED_GROUPS},
+                cumulative=self.accept_cumulative,
                 parent=self.gui,
             )
             dialog.apply_requested.connect(self._request_accept_predictions)

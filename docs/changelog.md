@@ -29,7 +29,8 @@ behavior they verify rather than listed separately.
   suggestions**) opens a dialog that gives the unclassified units the group that the unit classifier
   predicts, above a confidence that you choose. While you move the threshold, it shows how many
   units would become `good`, `mua` and `noise`, how many would stay unclassified, and a histogram of
-  the confidences. **Apply** is one undo step, and **Cancel** changes nothing. See
+  the confidences, zoomed to their range, or their cumulative distributions. **Apply** is one undo
+  step, and **Cancel** changes nothing. phy remembers the applied threshold and the plot shown. See
   [Choosing the threshold](clustering.md#choosing-the-threshold).
 - **Unclassify all** (a button in the second toolbar row, and **Edit > Unclassify all**) takes the
   group of every unit away, including the units that the Cluster View filter hides, as one undo

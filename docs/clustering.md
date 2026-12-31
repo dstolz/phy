@@ -681,13 +681,18 @@ dialog shows:
 
 * for each group, how many units will be classified and how many will be left unclassified;
 * a histogram of the confidences, in the color of the predicted groups, where the units below the
-  threshold are pale. Hover over a bar to read its numbers;
+  threshold are pale. Hover over a bar to read its numbers. The confidence axis, and the slider above
+  it, zoom to the range of the confidences and the threshold: type a number in the box to choose a
+  threshold out of this range;
+* with **Cumulative distributions**, the percentage of the units of each predicted group whose
+  confidence is below each value, instead of the histogram. Where a curve crosses the threshold, it
+  gives the percentage of this group that will be left unclassified;
 * how many units are left out because they have no prediction, or no prediction yet, or because the
   Cluster View filter hides them.
 
 Units that already have a group are not counted and never change. **Apply** classifies the units, as
 one undo step, and **Cancel** changes nothing. phy remembers the threshold that you applied last,
-0.95 at first.
+0.95 at first, and whether you show the cumulative distributions, also in the next sessions.
 
 The Cluster View stays usable while the dialog is open. To judge a threshold, sort by `pred_conf` and
 look at the units just above it. The numbers follow the groups that you change and the filter.
