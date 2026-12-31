@@ -159,7 +159,9 @@ nothing is changed.
 `--backend` chooses the model: `hgb` (gradient-boosted trees, the default), `logreg` (logistic
 regression) or `mlp` (a small neural network). `--feature-groups` chooses the features, among
 `shape`, `footprint`, `raw`, `scalar` and `isolation`; the default is all but `isolation`. Both
-are remembered, and used when a save in the GUI trains the model again.
+are remembered, and used when a save in the GUI trains the model again. The other settings, such as
+the balance of the groups, are chosen in the
+[retraining dialog](clustering.md#tuning-and-retraining) of the GUI, and used by this command too.
 
 ```bash
 phy classifier-benchmark
@@ -167,7 +169,8 @@ phy classifier-benchmark --output benchmark.json
 ```
 
 `classifier-benchmark` measures, on the training data, how well each model and group of
-features labels datasets that it was not trained on. It changes neither the training data nor
+features labels datasets that it was not trained on. The current settings are measured too when
+they are not those of one of these models. It changes neither the training data nor
 the model. `--output` also writes the full report as JSON, including the reliability table of the
 confidence. It fits one model per configuration and fold and prints a line before each; on
 large training data this takes from minutes to more than an hour.

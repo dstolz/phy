@@ -15,10 +15,10 @@ from pathlib import Path
 
 import numpy as np
 
-from phy.cluster._unit_classifier import CLASSES, sklearn_version
+from phy.cluster._unit_classifier import CLASSES, relevant_options, sklearn_version
 from phy.cluster._unit_features import CANONICAL_TIMES_MS, FEATURE_GROUPS, FEATURE_NAMES
 
-from ._classifier import SORTER_LABEL_FIELD, benchmark_training_set
+from ._classifier import SORTER_LABEL_FIELD, benchmark_training_set, format_settings
 from ._classifier_io import (
     classifier_status,
     read_classifier_metadata,
@@ -244,9 +244,11 @@ def _projection(X, y, feature_groups, random_state=0):
 
 def _emphasized_model(report, settings):
     """The benchmarked configuration that the settings select, or else the first one."""
-    wanted = (settings['backend'], list(settings['feature_groups']))
+    options = relevant_options(settings['backend'], settings.get('options'))
+    options.pop('correction_weight')
+    wanted = (settings['backend'], list(settings['feature_groups']), options)
     for name, result in report['models'].items():
-        if (result['backend'], result['feature_groups']) == wanted:
+        if (result['backend'], result['feature_groups'], result['options']) == wanted:
             return name, True
     return next(iter(report['models'])), False
 
@@ -261,7 +263,9 @@ def _performance(data, datasets, settings, progress=None):
                 f'least two datasets. The training data hold {n_datasets}.'
             )
         }
-    report, predictions = benchmark_training_set(data, return_predictions=True, progress=progress)
+    report, predictions = benchmark_training_set(
+        data, settings=settings, return_predictions=True, progress=progress
+    )
     name, matches_settings = _emphasized_model(report, settings)
     proba = predictions[name]
     scored = np.all(np.isfinite(proba), axis=1)
@@ -362,8 +366,8 @@ def report_data(store, benchmark=True, progress=None):
 
     store = Path(store)
     entries, skipped = read_dataset_entries(store)
-    data = training_set(entries)
     settings = read_settings(store)
+    data = training_set(entries, settings['options']['correction_weight'])
     datasets = _datasets(entries, data)
     features = _feature_distributions(data.X, data.y)
     try:
@@ -976,7 +980,7 @@ def _header(data):
         ('phy', data['phy']),
         ('scikit-learn', data['sklearn_version']),
         ('Training data', data['store']),
-        ('Settings', f'{settings["backend"]}; features: {", ".join(settings["feature_groups"])}'),
+        ('Settings', format_settings(settings)),
         ('Model', model_text),
     ]
     rows = ''.join(f'<dt>{_e(key)}</dt><dd>{_e(value)}</dd>' for key, value in items)

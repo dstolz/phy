@@ -84,6 +84,7 @@ from ._classifier import (
     has_unit_classifier,
     load_unit_classifier_session,
 )
+from ._classifier_dialog import attach_classifier_dialog
 from ._cluster_data import (
     cluster_template_waveform,
     cluster_templates,
@@ -4724,6 +4725,9 @@ class BaseController:
         gui.set_default_actions()
         self.create_misc_actions(gui)
         self._create_similarity_actions(gui)
+        stop_classifier_dialog = (
+            attach_classifier_dialog(self, gui) if self.enable_unit_classifier else None
+        )
         self._create_quality_actions(gui)
         self._add_quality_buttons(gui)
         gui.create_views()
@@ -4806,6 +4810,8 @@ class BaseController:
             # The tables of this GUI no longer show the suggestions being computed.
             if getattr(self, 'unit_classifier', None) is not None:
                 self.unit_classifier.pause()
+            if stop_classifier_dialog is not None:
+                stop_classifier_dialog()
 
             # Remove the status bar handler when closing the GUI.
             logging.getLogger('phy').removeHandler(handler)

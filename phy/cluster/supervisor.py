@@ -8,6 +8,7 @@
 import inspect
 import logging
 import sys
+from collections import Counter
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from functools import partial
@@ -58,6 +59,12 @@ from ._outlier_preview import OutlierPreview
 from ._proposition_view import MergePropositionsView
 from ._propositions import PropositionStatus
 from ._selection import CurationSelectionController, SelectionChange
+from ._suggestion_dialog import (
+    DEFAULT_THRESHOLD,
+    AcceptPredictionsDialog,
+    UnclassifiedPredictions,
+    valid_threshold,
+)
 from ._unit_preview import UnitPreview
 from ._utils import UpdateInfo, create_cluster_meta
 from .clustering import Clustering
@@ -705,6 +712,7 @@ _CURATION_TOOLBAR = (
         'noise_rules',
         'preview_outliers',
     ),
+    ('accept_predictions', 'unclassify_all'),
     ('undo', 'redo'),
 )
 # Functions of the tables: the actions in their view menu and their button bar, with None between
@@ -748,6 +756,8 @@ _TOOLBAR_LABELS = {
     'label': 'Label…',
     'noise_rules': 'Noise rules…',
     'preview_outliers': 'Preview outliers',
+    'accept_predictions': 'Accept predictions…',
+    'unclassify_all': 'Unclassify all',
     'move_best_to_good': 'Good',
     'move_best_to_mua': 'MUA',
     'move_best_to_noise': 'Noise',
@@ -982,6 +992,14 @@ class ActionCreator:
             self.edit_actions.get('preview_outliers').setAutoRepeat(False)
         self.add(
             w,
+            'unclassify_all',
+            set_busy=True,
+            icon='f55a',
+            tooltip='Take the group of every unit away, including the units hidden by the '
+            'Cluster View filter. Undo restores them all',
+        )
+        self.add(
+            w,
             'move_outliers_to_noise',
             set_busy=True,
             tooltip='Move the spikes that do not fit their cluster to a new noise cluster, for '
@@ -1016,6 +1034,21 @@ class ActionCreator:
         submenu = 'Classifier suggestions'
         self.add(w, 'accept_suggestion', submenu=submenu)
         self.add(w, 'accept_suggestions_above', prompt=True, n_args=1, submenu=submenu)
+        if self.supervisor is not None:
+            # Opening the dialog changes nothing: it is not a curation action.
+            has_predictions = self.supervisor.label_suggestions is not None
+            self.edit_actions.add(
+                self.supervisor.show_accept_predictions,
+                name='accept_predictions',
+                submenu=submenu,
+                icon='f544',
+                tooltip='Choose a confidence, and give the unclassified units above it the group '
+                'that the classifier predicts'
+                if has_predictions
+                else 'Unavailable: the unit classifier has no prediction for this dataset',
+            )
+            if not has_predictions:
+                self.edit_actions.disable('accept_predictions')
         self.edit_actions.separator()
 
     def _create_select_actions(self):
@@ -1437,6 +1470,10 @@ class Supervisor:
         self.noise_rules_skip_predicted_good = False
         self.trim_rule = TrimRule()
         self._noise_rules_dialog = None
+        # The confidence last applied in the dialog that accepts predictions, and this dialog
+        # once it has been opened.
+        self.accept_threshold = DEFAULT_THRESHOLD
+        self._accept_predictions_dialog = None
 
         # Cluster metrics.
         # This is a dict {name: func cluster_id => value}.
@@ -1625,10 +1662,14 @@ class Supervisor:
         gui.state['noise_rules_skip_predicted_good'] = self.noise_rules_skip_predicted_good
         gui.state['trim_rule'] = trim_rule_to_state(self.trim_rule)
         gui.state['repeat_outlier_preview'] = self.outlier_preview.repeat
+        gui.state['accept_threshold'] = self.accept_threshold
         self.outlier_preview.exit()
         if self._noise_rules_dialog is not None:
             self._noise_rules_dialog.close()
             self._noise_rules_dialog = None
+        if self._accept_predictions_dialog is not None:
+            self._accept_predictions_dialog.close()
+            self._accept_predictions_dialog = None
 
         # Compatibility no-op on the native table implementation.
         self.cluster_view.clear_temporary_files()
@@ -2274,6 +2315,8 @@ class Supervisor:
                     or (name == 'undo' and can_undo_proposition)
                     or (name == 'redo' and can_redo_merge)
                 )
+                if name == 'accept_predictions' and self.label_suggestions is None:
+                    enabled = False
                 (self.actions.enable if enabled else self.actions.disable)(name)
         if self.select_actions is not None:
             allowed = {
@@ -2530,6 +2573,7 @@ class Supervisor:
             'move',
             'accept_suggestion',
             'accept_suggestions_above',
+            'unclassify_all',
             'apply_noise_rules',
             'reject_low_amplitude',
             'reject_high_amplitude',
@@ -2580,6 +2624,7 @@ class Supervisor:
             'move',
             'accept_suggestion',
             'accept_suggestions_above',
+            'unclassify_all',
             'apply_noise_rules',
             'reject_low_amplitude',
             'reject_high_amplitude',
@@ -2921,6 +2966,9 @@ class Supervisor:
         )
         self.trim_rule = trim_rule_from_state(gui.state)
         self.outlier_preview.repeat = gui.state.get('repeat_outlier_preview', False) is True
+        saved_threshold = gui.state.get('accept_threshold')
+        if valid_threshold(saved_threshold):
+            self.accept_threshold = float(saved_threshold)
 
         # Make sure the selected field in cluster and similarity views are saved in the local
         # supervisor state, as this information is dataset-dependent.
@@ -2970,6 +3018,7 @@ class Supervisor:
         def on_cluster(sender, up):
             self._is_dirty = True
             self._update_save_feedback()
+            self._update_accept_predictions()
 
         @connect(sender=gui)
         def on_default_actions_created(sender):
@@ -2979,6 +3028,7 @@ class Supervisor:
 
         gui.add_view(self.cluster_view, position='left', closable=False)
         gui.add_view(self.similarity_view, position='left', closable=False)
+        self.cluster_view.filter_changed.connect(self._update_accept_predictions)
         if self.merge_propositions is not None and self.merge_propositions.catalog.entries:
             self.merge_propositions_view = MergePropositionsView(
                 gui, data=self._proposition_rows()
@@ -3791,6 +3841,7 @@ class Supervisor:
             view = getattr(self, name, None)
             if view is not None and data:
                 view.change(data)
+        self._update_accept_predictions()
 
     def get_label_suggestion(self, cluster_id):
         """Return the `(group, confidence)` that the unit classifier suggests for a cluster,
@@ -3813,7 +3864,6 @@ class Supervisor:
         clears it. Both are undone together with the group.
 
         """
-        selection_before = self.selection.snapshot()
         field = BULK_ACCEPTED_FIELD
         updates = []
         for group in SUGGESTED_GROUPS:
@@ -3823,10 +3873,28 @@ class Supervisor:
             updates.append(('group', cluster_ids, group))
             if bulk:
                 updates.append((field, cluster_ids, group))
-        if not bulk and field in self.cluster_meta.fields:
-            flagged = [c for c in assignments if self.cluster_meta.get(field, c) is not None]
-            if flagged:
-                updates.append((field, flagged, None))
+        if not bulk:
+            updates.extend(self._bulk_accepted_removal(assignments))
+        self._set_cluster_meta(
+            updates, description='accept suggestions' if bulk else 'accept suggestion'
+        )
+        if bulk and field not in self.columns:
+            self.columns.append(field)
+            self._reset_cluster_view()
+        self._update_save_feedback()
+
+    def _bulk_accepted_removal(self, cluster_ids):
+        """Return the updates that remove the marks of a bulk acceptance from clusters."""
+        field = BULK_ACCEPTED_FIELD
+        if field not in self.cluster_meta.fields:
+            return []
+        flagged = [c for c in cluster_ids if self.cluster_meta.get(field, c) is not None]
+        return [(field, flagged, None)] if flagged else []
+
+    def _set_cluster_meta(self, updates, description):
+        """Change the metadata of clusters as one history entry, which leaves the selection as
+        it is. An update is a tuple `(field, cluster_ids, value)`."""
+        selection_before = self.selection.snapshot()
         with ExitStack() as stack:
             for table_name in ('cluster_view', 'similarity_view', 'merge_view'):
                 table = getattr(self, table_name, None)
@@ -3836,14 +3904,10 @@ class Supervisor:
                 self.cluster_meta.set(name, cluster_ids, value)
         self._global_history.action(
             *([self.cluster_meta] * len(updates)),
-            description='accept suggestions' if bulk else 'accept suggestion',
+            description=description,
             selection_before=selection_before,
             selection_after=self.selection.snapshot(),
         )
-        if bulk and field not in self.columns:
-            self.columns.append(field)
-            self._reset_cluster_view()
-        self._update_save_feedback()
 
     def _suggestions_unavailable(self):
         if self.label_suggestions is not None:
@@ -3879,6 +3943,103 @@ class Supervisor:
             callback(output)
         return output
 
+    def _is_unclassified(self, cluster_id):
+        return self.cluster_meta.get('group', cluster_id) in (None, 'unsorted')
+
+    def _unclassified_predictions(self):
+        """Return the predictions of the clusters without a group shown in the cluster view."""
+        data = UnclassifiedPredictions()
+        has_result = self.has_label_suggestion_result
+        shown = {c for c in map(int, self.cluster_view.get_ids()) if self._is_unclassified(c)}
+        for cluster_id in sorted(shown):
+            # This also asks for the prediction if it is not computed yet.
+            suggestion = self.get_label_suggestion(cluster_id)
+            if suggestion is not None:
+                data.predictions[cluster_id] = suggestion
+            elif has_result is not None and not has_result(cluster_id):
+                data.n_waiting += 1
+            else:
+                data.n_without += 1
+        data.n_hidden = sum(
+            cluster_id not in shown and self._is_unclassified(cluster_id)
+            for cluster_id in map(int, self.clustering.cluster_ids)
+        )
+        return data
+
+    def show_accept_predictions(self):
+        """Open the dialog that gives the unclassified units the group that the unit classifier
+        predicts, above a confidence chosen while seeing how many units get each group."""
+        if self._suggestions_unavailable():
+            return
+        dialog = self._accept_predictions_dialog
+        if dialog is None:
+            dialog = self._accept_predictions_dialog = AcceptPredictionsDialog(
+                self._unclassified_predictions,
+                {group: _TOOLBAR_LABELS[f'move_best_to_{group}'] for group in SUGGESTED_GROUPS},
+                parent=self.gui,
+            )
+            dialog.apply_requested.connect(self._request_accept_predictions)
+        if not dialog.isVisible():
+            # The threshold of a cancelled dialog is forgotten.
+            dialog.set_threshold(self.accept_threshold)
+        dialog.refresh()
+        dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+
+    def _update_accept_predictions(self, *args):
+        """Count the units of the open dialog again, after the units, their predictions or the
+        filter changed."""
+        if self._accept_predictions_dialog is not None:
+            self._accept_predictions_dialog.request_update()
+
+    def _request_accept_predictions(self, threshold):
+        """Accept the predictions above the threshold of the dialog, as an action."""
+        dialog = self._accept_predictions_dialog
+        if self.selection.state.is_merge_mode:
+            dialog.set_message('Leave Merge mode to accept predictions.')
+        elif self.merge_preview.is_active:
+            dialog.set_message('Leave the merge preview to accept predictions.')
+        else:
+            self.accept_threshold = threshold
+            dialog.accept()
+            emit('action', self.action_creator, 'accept_suggestions_above', threshold)
+
+    def unclassify_all(self, callback=None):
+        """Move every cluster that has a group to the `unsorted` group.
+
+        All clusters are considered, including those that are hidden by the Cluster View filter.
+        The marks of the groups accepted in bulk are removed too. The change is one undo step.
+
+        """
+        self._settle_selection()
+        output = None
+        if self.selection.state.is_merge_mode:
+            logger.warning('Cluster metadata changes are unavailable in Merge mode.')
+        else:
+            all_ids = [int(c) for c in self.clustering.cluster_ids]
+            cluster_ids = [c for c in all_ids if not self._is_unclassified(c)]
+            message = 'Every unit is already unclassified.'
+            if cluster_ids:
+                groups = Counter(self.cluster_meta.get('group', c) for c in cluster_ids)
+                counts = ', '.join(f'{n} {group}' for group, n in sorted(groups.items()))
+                self._set_cluster_meta(
+                    [
+                        ('group', cluster_ids, 'unsorted'),
+                        *self._bulk_accepted_removal(all_ids),
+                    ],
+                    description='unclassify all',
+                )
+                self._update_save_feedback()
+                output = UpdateInfo(description='metadata_group', metadata_changed=cluster_ids)
+                message = f'Unclassified {_count(cluster_ids, "unit")} ({counts}).'
+            logger.info(message)
+            if self.gui is not None:
+                self.gui.status_message = message
+        if callback is not None:
+            callback(output)
+        return output
+
     def accept_suggestions_above(self, threshold, callback=None):
         """Give every unsorted cluster shown in the cluster view the group that the unit
         classifier suggests, if the confidence of the suggestion is at least `threshold`
@@ -3902,13 +4063,7 @@ class Supervisor:
             if self.gui is not None:
                 self.gui.status_message = message
         elif not self.selection.state.is_merge_mode and not self._suggestions_unavailable():
-            assignments = {}
-            for cluster_id in map(int, self.cluster_view.get_ids()):
-                if self.cluster_meta.get('group', cluster_id) not in (None, 'unsorted'):
-                    continue
-                suggestion = self.get_label_suggestion(cluster_id)
-                if suggestion is not None and suggestion[1] >= threshold:
-                    assignments[cluster_id] = suggestion[0]
+            assignments = self._unclassified_predictions().above(threshold)
             counts = ', '.join(
                 f'{sum(value == group for value in assignments.values())} {group}'
                 for group in SUGGESTED_GROUPS

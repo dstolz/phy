@@ -23,7 +23,7 @@ classifier improves as the user corrects it.
 | Training data | Datasets the user names; every non-unsorted group in them is treated as human-verified |
 | Applying a suggestion | Only on a user action. `group` never changes otherwise |
 | Learning loop | On Save, the dataset enters a user-level store and the model is fitted again; the next dataset opened uses it |
-| Corrections | A group that differs from the suggestion shown weighs 2 (`CORRECTION_WEIGHT`) |
+| Corrections | A group that differs from the suggestion shown weighs 2 (`CORRECTION_WEIGHT`), or the weight that the user sets |
 | Bulk acceptance | Marked on disk, excluded from training until verified |
 | Dependency | scikit-learn only (`classifier` extra). PyTorch is deferred (section 9) |
 
@@ -80,6 +80,16 @@ Features depend only on the dataset's files and the cluster's spikes:
 - Other backends, behind the same interface: `logreg` (linear reference) and `mlp`
   (`MLPClassifier` on features and waveform, the learned-representation challenger).
 - Fitting is deterministic for given data, weights and settings; `model_id` is a digest of them.
+- `TRAINING_OPTIONS` lists every other setting with its default, its limits and the backends that use
+  it. The settings file, the dialog (section 5.3) and the benchmark all read this table. The defaults
+  are those of scikit-learn, so a model trained before the options existed is the model of the
+  default options, and stays valid.
+- `balance` multiplies the weight of a row by the inverse size of its group (`full`) or its square
+  root (`partial`). The weights reach the calibration as well: calibrated on the actual frequencies,
+  the probabilities would undo the balance. Measured on real curated datasets, most of whose clusters
+  were noise: weights that did not reach the calibration changed almost nothing, `partial` raised
+  the held-out recall of `good` and lowered its precision by similar amounts, and `full` lowered the
+  accuracy a lot.
 
 ## 4. Storage (`phy/apps/_classifier_io.py`)
 
@@ -88,7 +98,7 @@ Features depend only on the dataset's files and the cluster's spikes:
 | File | Content |
 |---|---|
 | `datasets/<dataset_id>.npz` | One `DatasetEntry` per dataset: features `X`, waveforms `W`, cluster ids, groups, the suggestion and confidence shown, the bulk-acceptance flag, the sorter label, and metadata (path, description, source, model id, save time). Loaded with `allow_pickle=False` |
-| `settings.json` | Backend and feature groups |
+| `settings.json` | Backend, feature groups and training options |
 | `model.joblib`, `model.json` | Fitted estimator and its description |
 
 - `dataset_id` is a digest of the spike samples and spike templates. Saving a dataset again
@@ -124,7 +134,8 @@ Otherwise the feature is absent; a warning is logged only if a model exists.
 - **Cache.** Features are cached in `<dataset>/.phy/unit_classifier/features.npz`, keyed by
   the extraction parameters, the dataset id and a digest of each cluster's spikes. Predictions
   are not cached: a new model never serves old predictions.
-- **Session stability.** The model loaded at open is used until the session ends.
+- **Session stability.** The model loaded at open is used until the session ends, unless the user
+  trains another one from the dialog (section 5.3).
 - **Closing.** Closing the GUI drops the queue (a new GUI around the same controller asks
   again); closing the controller stops the session. Clusters whose features were not computed
   when the dataset was last saved enter the training data at a later save.
@@ -154,6 +165,25 @@ unsaved later change never reaches the training data.
 
 Training rows are the clusters with a group in {good, mua, noise} minus unverified bulk
 acceptances.
+
+### 5.3 Retraining dialog (`phy/apps/_classifier_dialog.py`)
+
+`attach_classifier_dialog` adds **Retrain classifier** to the menu of the suggestions when
+`enable_unit_classifier` is set, with or without a usable model.
+
+- Training data are read and models fitted by a `LatestTask`, on another thread that touches only
+  store files. A fit cannot be interrupted: stopping drops its result. `fit_from_store(settings=,
+  check=)` calls `check` last before it writes anything, and writes the settings after the model, so
+  a training that fails or is stopped leaves the store as it was.
+- **Test** is `evaluate_settings`: the benchmark of one configuration, holding whole datasets out.
+  Scores are kept for the settings already measured, and dropped when the training data change.
+- After a training, `UnitClassifierSession.use_classifier` replaces the model of the session, if it
+  applies to the dataset. The suggestions are computed again in ticks, and the table shows the
+  previous ones until then.
+- `use_classifier` records the replaced suggestion of every cluster with the group it had. While the
+  group stays the same, that suggestion is the one written in the training entry: a correction made
+  before the retraining still counts as one, and agreement with the new model is not credited to a
+  suggestion that was never shown.
 
 ## 6. Data-fidelity rules
 

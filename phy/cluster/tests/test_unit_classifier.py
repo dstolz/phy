@@ -1,5 +1,6 @@
 """Tests of the unit classifier model."""
 
+import inspect
 import json
 import sys
 
@@ -7,12 +8,21 @@ import numpy as np
 from pytest import approx, importorskip, raises
 
 from .._unit_classifier import (
+    BENCHMARK_CONFIGS,
     CLASSES,
     CORRECTION_WEIGHT,
+    CURRENT_SETTINGS,
+    DEFAULT_FEATURE_GROUPS,
+    TRAINING_OPTIONS,
     InsufficientTrainingDataError,
+    balance_weights,
+    benchmark_configs,
     benchmark_unit_classifier,
+    changed_options,
     fit_unit_classifier,
     format_benchmark,
+    relevant_options,
+    resolve_options,
     sklearn_version,
     training_weights,
 )
@@ -46,6 +56,7 @@ def test_training_weights():
     suggestions = ['good', 'good', '', 'noise']
     weights = training_weights(labels, suggestions)
     assert list(weights) == [1, CORRECTION_WEIGHT, 1, CORRECTION_WEIGHT]
+    assert list(training_weights(labels, suggestions, 5)) == [1, 5, 1, 5]
 
 
 def test_fit_predict():
@@ -122,6 +133,120 @@ def test_fit_backends():
         assert np.mean(classifier.predict(X, W)[0] == y) > 0.9
     with raises(ValueError):
         fit_unit_classifier(X, W, y, backend='unknown')
+
+
+def test_training_options():
+    defaults = resolve_options()
+    assert set(defaults) == set(TRAINING_OPTIONS)
+    assert resolve_options(defaults) == defaults
+    assert resolve_options({'max_iter': 50.0})['max_iter'] == 50
+    for options in (
+        {'max_iter': 5},
+        {'max_iter': 50.5},
+        {'max_iter': True},
+        {'max_iter': None},
+        {'learning_rate': float('nan')},
+        {'balance': 'x'},
+        {'unknown': 1},
+    ):
+        with raises(ValueError):
+            resolve_options(options)
+
+    assert 'C' in relevant_options('logreg') and 'C' not in relevant_options('hgb')
+    assert 'n_components' not in relevant_options('mlp')
+    assert changed_options('hgb') == {}
+    assert changed_options('hgb', {'C': 3, 'balance': 'full'}) == {'balance': 'full'}
+
+
+def test_training_options_default_to_those_of_sklearn():
+    """So that a model trained without options is the one of the default options."""
+    from sklearn.ensemble import HistGradientBoostingClassifier
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.neural_network import MLPClassifier
+
+    models = {
+        'hgb': HistGradientBoostingClassifier,
+        'logreg': LogisticRegression,
+        'mlp': MLPClassifier,
+    }
+    n_checked = 0
+    for name, option in TRAINING_OPTIONS.items():
+        if option.backends is None or name in ('n_components', 'hidden_units'):
+            continue
+        for backend in option.backends:
+            assert inspect.signature(models[backend]).parameters[name].default == option.default
+            n_checked += 1
+    assert n_checked == 7
+
+
+def test_balance_weights():
+    y = np.array(['good'] * 4 + ['noise'] * 16)
+    assert np.all(balance_weights(y, 'none') == 1)
+    for balance, ratio in (('partial', 2), ('full', 4)):
+        weights = balance_weights(y, balance)
+        assert np.mean(weights) == approx(1)
+        assert weights[0] / weights[-1] == approx(ratio)
+    assert np.sum(weights[:4]) == approx(np.sum(weights[4:]))
+
+
+def test_fit_balance_finds_more_of_the_rare_group():
+    X, W, y, groups = _data(counts={'good': 40, 'mua': 0, 'noise': 400})
+    # The groups overlap, on the only feature that tells them apart.
+    rng = np.random.default_rng(1)
+    X[:, FEATURE_NAMES.index('trough_to_peak_ms')] = rng.normal(np.where(y == 'good', 1.5, 0), 1)
+    found = {}
+    for balance in ('none', 'partial', 'full'):
+        options = {'balance': balance, 'n_components': 0}
+        classifier = fit_unit_classifier(X, W, y, groups=groups, backend='logreg', options=options)
+        assert classifier.metadata['options']['balance'] == balance
+        found[balance] = np.mean(classifier.predict(X, W)[0][y == 'good'] == 'good')
+    assert found['none'] < found['partial'] < found['full']
+
+
+def test_fit_options():
+    X, W, y, groups = _data()
+    default = fit_unit_classifier(X, W, y, groups=groups)
+    assert default.metadata['options'] == relevant_options('hgb')
+    same = fit_unit_classifier(X, W, y, groups=groups, options=resolve_options({'C': 3}))
+    assert same.model_id == default.model_id
+
+    def model(**kwargs):
+        classifier = fit_unit_classifier(X, W, y, groups=groups, **kwargs)
+        assert classifier.model_id != default.model_id
+        return classifier.metadata, classifier.estimator.calibrated_classifiers_[0].estimator
+
+    metadata, estimator = model(
+        options={'max_iter': 20, 'max_leaf_nodes': 4, 'calibration': 'isotonic'}
+    )
+    assert metadata['calibration'] == 'isotonic, held out by dataset'
+    assert estimator.estimator_.max_iter == 20
+    assert estimator.estimator_.max_leaf_nodes == 4
+    # Without components, the features are the only inputs.
+    _, estimator = model(options={'n_components': 0})
+    assert estimator.estimator_.n_features_in_ == sum(estimator.feature_mask)
+    _, estimator = model(backend='logreg', options={'C': 0.5, 'n_components': 3})
+    assert estimator.estimator_.C == 0.5
+    assert estimator.estimator_.n_features_in_ == sum(estimator.feature_mask) + 3
+    _, estimator = model(backend='mlp', options={'hidden_units': 16, 'alpha': 0.1})
+    assert estimator.estimator_.hidden_layer_sizes == (16, 8)
+    assert estimator.estimator_.alpha == 0.1
+
+
+def test_benchmark_configs():
+    assert benchmark_configs() == BENCHMARK_CONFIGS
+    settings = {'backend': 'hgb', 'feature_groups': list(DEFAULT_FEATURE_GROUPS)}
+    assert benchmark_configs(settings) == BENCHMARK_CONFIGS
+    # The weight of the corrections is the same for every model.
+    settings['options'] = {'correction_weight': 4}
+    assert benchmark_configs(settings) == BENCHMARK_CONFIGS
+
+    settings['options'] = {'max_iter': 20}
+    configs = benchmark_configs(settings)
+    assert len(configs) == len(BENCHMARK_CONFIGS) + 1
+    X, W, y, groups = _data()
+    report = benchmark_unit_classifier(X, W, y, groups, configs=configs[:2], n_splits=2)
+    assert report['models'][CURRENT_SETTINGS]['options']['max_iter'] == 20
+    assert report['models']['hgb']['options']['max_iter'] == 100
 
 
 def test_fit_calibration_fallbacks():

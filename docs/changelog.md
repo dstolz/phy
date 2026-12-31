@@ -25,6 +25,15 @@ behavior they verify rather than listed separately.
   one view. The view menus of the cluster tables, empty until now, have the actions about each
   table. Plugins give their view actions an icon and a tooltip with `Actions.add()` and
   `Actions.add_view_submenu()`. See [Button bars](gui.md#button-bars).
+- **Accept predictions** (a button in the second toolbar row, and **Edit > Classifier
+  suggestions**) opens a dialog that gives the unclassified units the group that the unit classifier
+  predicts, above a confidence that you choose. While you move the threshold, it shows how many
+  units would become `good`, `mua` and `noise`, how many would stay unclassified, and a histogram of
+  the confidences. **Apply** is one undo step, and **Cancel** changes nothing. See
+  [Choosing the threshold](clustering.md#choosing-the-threshold).
+- **Unclassify all** (a button in the second toolbar row, and **Edit > Unclassify all**) takes the
+  group of every unit away, including the units that the Cluster View filter hides, as one undo
+  step.
 - **Good only color scheme**: **Change color scheme > Good only** colors the clusters labeled good,
   each in its own color, and leaves the others gray, or uncolored in the Trace View. While it is on,
   `Ctrl+click` and `Ctrl+drag` in the view select good clusters only. Plugins can do the same with
@@ -241,6 +250,13 @@ behavior they verify rather than listed separately.
   `phy classifier-status` describes the training data and the model. Without a
   trained model nothing changes. See
   [First-pass group suggestions](clustering.md#first-pass-group-suggestions).
+- **Edit > Classifier suggestions > Retrain classifier** opens a dialog that tunes the unit
+  classifier: the model and its parameters, the features, the balance of the groups, the weight of
+  the corrections and the calibration of the confidence. **Test** compares settings on datasets held
+  out from training, and **Train** trains the model with them, keeps them for the next trainings, and
+  updates the suggestions of the open dataset. `phy classifier-benchmark` and
+  `phy classifier-report` also measure the settings chosen there. See
+  [Tuning and retraining](clustering.md#tuning-and-retraining).
 - A second toolbar row holds the curation commands: Merge mode, Merge, Split,
   the Good, MUA, Noise and Unsorted groups, Label, Noise rules, Undo, Redo and Save. A group
   button moves the Cluster View selection; its arrow moves the Similarity View

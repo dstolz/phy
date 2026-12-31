@@ -814,6 +814,53 @@ def test_controller_bulk_accept_and_save(qtbot, trained, tempdir):
             )
 
 
+def test_controller_unclassify_all_and_accept_predictions(qtbot, trained, tempdir):
+    """The toolbar buttons, with predictions that are computed while the dialog is open."""
+    with _Session(tempdir, trained) as session:
+        supervisor, classifier = session.supervisor, session.classifier
+        meta = supervisor.cluster_meta
+        cluster_ids = [int(c) for c in supervisor.clustering.cluster_ids]
+        before = {c: meta.get('group', c) for c in cluster_ids}
+        predictions = {c: supervisor.get_label_suggestion(c) for c in cluster_ids}
+        threshold = round(float(np.median([p[1] for p in predictions.values()])), 2)
+        expected = {c: group for c, (group, p) in predictions.items() if p >= threshold}
+        assert 0 < len(expected) < len(cluster_ids)
+        supervisor.actions.get('unclassify_all').trigger()
+        supervisor.block()
+        assert {meta.get('group', c) for c in cluster_ids} <= {None, 'unsorted'}
+
+        # Compute every prediction again, between GUI events.
+        classifier.synchronous = False
+        classifier._suggestions.clear()
+        supervisor.actions.get('accept_predictions').trigger()
+        dialog = supervisor._accept_predictions_dialog
+        assert f'{len(cluster_ids)} units still waiting' in dialog.note.text()
+        dialog.set_threshold(threshold)
+        counts = {
+            group: str(sum(value == group for value in expected.values())) for group in CLASSES
+        }
+        qtbot.waitUntil(
+            lambda: {g: dialog.count_labels[g][0].text() for g in CLASSES} == counts,
+            timeout=60000,
+        )
+        qtbot.waitUntil(lambda: 'waiting' not in dialog.note.text())
+
+        dialog.apply_button.click()
+        supervisor.block()
+        accepted = {
+            c: meta.get('group', c) for c in cluster_ids if meta.get('group', c) in CLASSES
+        }
+        assert accepted == expected
+
+        # Two undo steps: the predictions, then the groups that were taken away.
+        supervisor.actions.undo()
+        supervisor.block()
+        assert {meta.get('group', c) for c in cluster_ids} <= {None, 'unsorted'}
+        supervisor.actions.undo()
+        supervisor.block()
+        assert {c: meta.get('group', c) for c in cluster_ids} == before
+
+
 def _read_column(path, name):
     return {
         int(row['cluster_id']): row[name]

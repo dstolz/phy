@@ -13985,6 +13985,16 @@ Set whether automatic navigation and selection skip noise and MUA clusters.
 
 ---
 
+#### Supervisor.show_accept_predictions
+
+
+**`Supervisor.show_accept_predictions(self)`**
+
+Open the dialog that gives the unclassified units the group that the unit classifier
+predicts, above a confidence chosen while seeing how many units get each group.
+
+---
+
 #### Supervisor.show_noise_rules
 
 
@@ -14084,6 +14094,18 @@ spikes. The change is one undo step.
 
 `n_sds` can also be a `TrimRule`, as the Noise rules dialog gives: the spikes that
 meet one of its criteria are moved, in the clusters that it tells.
+
+---
+
+#### Supervisor.unclassify_all
+
+
+**`Supervisor.unclassify_all(self, callback=None)`**
+
+Move every cluster that has a group to the `unsorted` group.
+
+All clusters are considered, including those that are hidden by the Cluster View filter.
+The marks of the groups accepted in bulk are removed too. The change is one undo step.
 
 ---
 

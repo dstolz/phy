@@ -9,6 +9,7 @@ when a model is trained or applied.
 import hashlib
 import json
 import logging
+from dataclasses import dataclass
 
 import numpy as np
 
@@ -49,6 +50,111 @@ class InsufficientTrainingDataError(ValueError):
     """There are too few labelled clusters to train a model."""
 
 
+# ------------------------------------------------------------------------------
+# Training options
+# ------------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class TrainingOption:
+    """A setting of the training, besides the model and the feature groups.
+
+    An option has either `choices` or a range from `minimum` to `maximum`. `backends` are the
+    models that use it, or None if all of them do.
+
+    """
+
+    name: str
+    default: object
+    minimum: float = None
+    maximum: float = None
+    choices: tuple = None
+    backends: tuple = None
+
+    def validate(self, value):
+        """Return a value with the type of the default, or raise a ValueError."""
+        if self.choices is not None:
+            if value in self.choices:
+                return value
+            raise ValueError(f'`{self.name}` must be one of {", ".join(self.choices)}.')
+        kind = type(self.default)
+        is_number = isinstance(value, (int, float)) and not isinstance(value, bool)
+        if not is_number or not self.minimum <= value <= self.maximum or kind(value) != value:
+            raise ValueError(
+                f'`{self.name}` must be {"an integer" if kind is int else "a number"} between '
+                f'{self.minimum:g} and {self.maximum:g}.'
+            )
+        return kind(value)
+
+
+# The defaults of the model options are those of scikit-learn.
+TRAINING_OPTIONS = {
+    option.name: option
+    for option in (
+        TrainingOption('balance', 'none', choices=('none', 'partial', 'full')),
+        TrainingOption('correction_weight', CORRECTION_WEIGHT, 1, 20),
+        TrainingOption('calibration', 'auto', choices=('auto', 'sigmoid', 'isotonic')),
+        TrainingOption('n_components', 8, 0, 30, backends=('hgb', 'logreg')),
+        TrainingOption('learning_rate', 0.1, 0.01, 1, backends=('hgb',)),
+        TrainingOption('max_iter', 100, 10, 1000, backends=('hgb',)),
+        TrainingOption('max_leaf_nodes', 31, 2, 255, backends=('hgb',)),
+        TrainingOption('min_samples_leaf', 20, 1, 500, backends=('hgb',)),
+        TrainingOption('l2_regularization', 0.0, 0, 100, backends=('hgb',)),
+        TrainingOption('C', 1.0, 0.001, 1000, backends=('logreg',)),
+        TrainingOption('hidden_units', 64, 4, 512, backends=('mlp',)),
+        TrainingOption('alpha', 0.0001, 0, 10, backends=('mlp',)),
+    )
+}
+# Options that are not parameters of the scikit-learn model.
+_COMMON_OPTIONS = ('balance', 'correction_weight', 'calibration', 'n_components')
+# How much the rarer groups weigh: 0 leaves the clusters as they are, 1 gives every group the
+# same total weight.
+_BALANCE_EXPONENTS = {'none': 0.0, 'partial': 0.5, 'full': 1.0}
+
+
+def resolve_options(options=None):
+    """Return the value of every training option, the default for those not given. An unknown
+    option or an invalid value raises a ValueError."""
+    options = dict(options or {})
+    unknown = set(options) - set(TRAINING_OPTIONS)
+    if unknown:
+        raise ValueError(f'Unknown training options: {", ".join(sorted(unknown))}.')
+    return {
+        name: option.validate(options.get(name, option.default))
+        for name, option in TRAINING_OPTIONS.items()
+    }
+
+
+def relevant_options(backend, options=None):
+    """Return the value of the training options that a model uses."""
+    return {
+        name: value
+        for name, value in resolve_options(options).items()
+        if TRAINING_OPTIONS[name].backends is None or backend in TRAINING_OPTIONS[name].backends
+    }
+
+
+def changed_options(backend, options=None):
+    """Return the training options that a model uses and that are not at their default."""
+    return {
+        name: value
+        for name, value in relevant_options(backend, options).items()
+        if value != TRAINING_OPTIONS[name].default
+    }
+
+
+def balance_weights(y, balance):
+    """Return the weight of every row that makes up for the size of its group, 1 on average.
+
+    `full` gives every group the same total weight, `partial` the square root of these
+    weights, and `none` the same weight to every row.
+
+    """
+    _, inverse, counts = np.unique(y, return_inverse=True, return_counts=True)
+    weights = (1.0 / counts[inverse]) ** _BALANCE_EXPONENTS[balance]
+    return weights / np.mean(weights)
+
+
 def sklearn_version():
     """Return the installed scikit-learn version, or raise an ImportError that says how to
     install it."""
@@ -59,17 +165,17 @@ def sklearn_version():
     return sklearn.__version__
 
 
-def training_weights(labels, suggestions):
+def training_weights(labels, suggestions, correction_weight=CORRECTION_WEIGHT):
     """Return the weight of every training row.
 
     A label that differs from the suggestion shown when it was made corrects the model and
-    weighs `CORRECTION_WEIGHT`. Every other label weighs 1.
+    weighs `correction_weight`. Every other label weighs 1.
 
     """
     labels = np.asarray(labels, dtype=str)
     suggestions = np.asarray(suggestions, dtype=str)
     corrected = (suggestions != '') & (suggestions != labels)
-    return np.where(corrected, CORRECTION_WEIGHT, 1.0)
+    return np.where(corrected, correction_weight, 1.0)
 
 
 def _as_inputs(X, W):
@@ -149,6 +255,7 @@ def fit_unit_classifier(
     sample_weight=None,
     backend=DEFAULT_BACKEND,
     feature_groups=DEFAULT_FEATURE_GROUPS,
+    options=None,
     random_state=0,
 ):
     """Train a unit classifier.
@@ -165,6 +272,9 @@ def fit_unit_classifier(
     sample_weight : array, optional
     backend : str
     feature_groups : tuple of str
+    options : dict, optional
+        Values of some of `TRAINING_OPTIONS`. `correction_weight` is only recorded: it is
+        already in `sample_weight` (see `training_weights`).
 
     Returns
     -------
@@ -178,6 +288,7 @@ def fit_unit_classifier(
 
     if backend not in BACKENDS:
         raise ValueError(f'Unknown backend `{backend}`.')
+    options = relevant_options(backend, options)
     Z = _as_inputs(X, W)
     y = np.asarray(y, dtype=str)
     unknown = set(y) - set(CLASSES)
@@ -209,22 +320,35 @@ def fit_unit_classifier(
         backend=backend,
         n_features=N_FEATURES,
         feature_mask=tuple(bool(keep_) for keep_ in feature_mask(feature_groups)),
+        # The waveform samples are inputs of the `mlp` model, not their components.
+        n_components=options.get('n_components', 0),
         random_state=random_state,
+        params={k: v for k, v in options.items() if k not in _COMMON_OPTIONS},
     )
     splits, calibration = _calibration_splits(y, groups, random_state)
     if splits is not None:
         # Isotonic calibration needs many held-out rows not to overfit.
-        method = 'isotonic' if len(y) >= 5000 else 'sigmoid'
+        method = options['calibration']
+        if method == 'auto':
+            method = 'isotonic' if len(y) >= 5000 else 'sigmoid'
         estimator = CalibratedClassifierCV(estimator, method=method, cv=splits, ensemble=True)
         calibration = f'{method}, held out {calibration}'
     else:
         logger.warning('Too few labelled clusters to calibrate the classifier probabilities.')
-    estimator.fit(Z, y, sample_weight=sample_weight)
+    weight = sample_weight
+    if options['balance'] != 'none':
+        # The weights reach the calibration too: calibrated on the actual frequencies of the
+        # groups, the probabilities would undo the balance.
+        weight = balance_weights(y, options['balance'])
+        if sample_weight is not None:
+            weight = weight * sample_weight
+    estimator.fit(Z, y, sample_weight=weight)
 
     digest = hashlib.sha256()
     config = {
         'backend': backend,
         'feature_groups': list(feature_groups),
+        'options': options,
         'random_state': random_state,
         'feature_schema_version': FEATURE_SCHEMA_VERSION,
         'sklearn_version': version,
@@ -260,6 +384,21 @@ BENCHMARK_CONFIGS = (
     ('logreg', 'logreg', DEFAULT_FEATURE_GROUPS),
     ('mlp', 'mlp', DEFAULT_FEATURE_GROUPS),
 )
+# Name of the settings of the user in a benchmark, if they are not one of these models.
+CURRENT_SETTINGS = 'current settings'
+
+
+def benchmark_configs(settings=None):
+    """Return the models that the benchmark compares, and the one that `settings` select
+    (`backend`, `feature_groups` and `options`) if it is not among them."""
+    if settings is None:
+        return BENCHMARK_CONFIGS
+    backend, groups = settings['backend'], tuple(settings['feature_groups'])
+    # The weight of the corrections is in the training set, the same for every model.
+    changed = set(changed_options(backend, settings.get('options'))) - {'correction_weight'}
+    if not changed and any(config[1:] == (backend, groups) for config in BENCHMARK_CONFIGS):
+        return BENCHMARK_CONFIGS
+    return ((CURRENT_SETTINGS, backend, groups, settings.get('options')), *BENCHMARK_CONFIGS)
 
 
 def _scores(y, predicted, labels=CLASSES):
@@ -356,6 +495,9 @@ def benchmark_unit_classifier(
     baselines : dict, optional
         `{name: labels}`: other labels of the same clusters to score against `y`, such as
         the sorter's. Empty strings mark clusters without a label.
+    configs : sequence of tuples
+        `(name, backend, feature_groups)` of every model to measure, or
+        `(name, backend, feature_groups, options)`.
     return_predictions : bool
         Whether to also return the probabilities that the scores were computed from.
     progress : function, optional
@@ -404,7 +546,8 @@ def benchmark_unit_classifier(
         report['baselines'][name] = _scores(y[known], labels[known])
 
     predictions = {}
-    for name, backend, feature_groups in configs:
+    for name, backend, feature_groups, *options in configs:
+        options = relevant_options(backend, options[0] if options else None)
         proba = np.full((len(y), len(CLASSES)), np.nan)
         fold_macro_f1 = []
         skipped = []
@@ -420,6 +563,7 @@ def benchmark_unit_classifier(
                     sample_weight=sample_weight[train] if sample_weight is not None else None,
                     backend=backend,
                     feature_groups=feature_groups,
+                    options=options,
                     random_state=random_state,
                 )
             except InsufficientTrainingDataError as e:
@@ -432,6 +576,8 @@ def benchmark_unit_classifier(
         result = {
             'backend': backend,
             'feature_groups': list(feature_groups),
+            # The weight of the corrections is a property of the training set.
+            'options': {k: v for k, v in options.items() if k != 'correction_weight'},
             'n_features': int(sum(len(FEATURE_GROUPS[group]) for group in feature_groups)),
             'skipped_folds': skipped,
         }

@@ -611,7 +611,8 @@ Each cluster is described by:
 * amplitude, number of spikes, firing rate, number of templates, variability of the spike
   amplitudes, and fraction of the recording in which the cluster fires.
 
-Refractory-period measures are not used by default. They can be added with
+Refractory-period measures are not used by default. They can be added with the **Refractory
+period** box of the [retraining dialog](#tuning-and-retraining), or with
 `phy classifier-train --feature-groups shape,footprint,raw,scalar,isolation`; the benchmark
 reports whether they help.
 
@@ -638,7 +639,8 @@ pred == 'noise' && group != 'noise'
 ```
 
 The suggestions of a session come from the model that existed when the dataset was opened, and do
-not change during the session. A dataset that is already part of the training data gets
+not change during the session unless you [train the model again](#tuning-and-retraining) from the
+GUI. A dataset that is already part of the training data gets
 suggestions from a model that has seen its groups: they agree with your groups more often than
 they would on a new dataset.
 
@@ -654,8 +656,10 @@ they would on a new dataset.
   threshold. Clusters that already have a group are never changed, and neither are clusters
   hidden by the Cluster View filter. The status bar reports how many clusters received each
   group.
+* **Accept predictions** (the **Accept predictions…** toolbar button) does the same with a
+  [dialog to choose the threshold](#choosing-the-threshold).
 
-Both are single undo steps.
+Each is a single undo step.
 
 Groups accepted in bulk have not been looked at. phy records them in a `bulk_accepted` column,
 which holds the group that was accepted, and saves it as `cluster_bulk_accepted.tsv`. A cluster
@@ -668,6 +672,34 @@ group != None && bulk_accepted == group
 Accepting the suggestion of a selected cluster, or moving it to another group, verifies it.
 Moving a cluster to the group it already has does not: use `alt+a` to confirm a group accepted
 in bulk. Merged and split clusters inherit `bulk_accepted` like any other label.
+
+### Choosing the threshold
+
+The **Accept predictions…** button in the second toolbar row, or **Edit > Classifier suggestions >
+Accept predictions**, opens a small dialog with a slider for the confidence. While you move it, the
+dialog shows:
+
+* for each group, how many units will be classified and how many will be left unclassified;
+* a histogram of the confidences, in the color of the predicted groups, where the units below the
+  threshold are pale. Hover over a bar to read its numbers;
+* how many units are left out because they have no prediction, or no prediction yet, or because the
+  Cluster View filter hides them.
+
+Units that already have a group are not counted and never change. **Apply** classifies the units, as
+one undo step, and **Cancel** changes nothing. phy remembers the threshold that you applied last,
+0.95 at first.
+
+The Cluster View stays usable while the dialog is open. To judge a threshold, sort by `pred_conf` and
+look at the units just above it. The numbers follow the groups that you change and the filter.
+
+The button is disabled when the classifier is not used for the dataset.
+
+### Starting again from unclassified units
+
+**Unclassify all**, in the second toolbar row and in the **Edit** menu, moves every unit that has a
+group to the `unsorted` group, including the units hidden by the Cluster View filter, and removes
+the `bulk_accepted` marks. It is one undo step. Use it before **Accept predictions…** to classify
+every unit from the predictions, including those that had a group.
 
 ### Learning from corrections
 
@@ -687,6 +719,46 @@ The training data are the reference, and the model file can always be rebuilt fr
 used: phy logs it when the dataset opens, and `phy classifier-train` without argument trains the
 model again. `phy classifier-status` lists the datasets in the training data and says whether the
 model is up to date.
+
+### Tuning and retraining
+
+**Edit > Classifier suggestions > Retrain classifier** opens a dialog that changes how the model is
+trained, measures the result, and trains it. You can keep working while it is open. It needs the
+`classifier` extra and training data: a first model still comes from `phy classifier-train`, or from
+this dialog once datasets were added with that command.
+
+* **Test** compares the settings in the dialog with the current ones on datasets held out from
+  training, and changes nothing. Every tested setting adds a row to the table, with the precision
+  (how many of the clusters suggested as this group you put in it) and the recall (how many of the
+  clusters you put in this group are suggested as such) of each group. Click a row to show its
+  settings again. Testing one setting trains the model 5 times, which can take a minute or more. It
+  needs at least two datasets.
+* **Train** trains the model with the settings in the dialog, and keeps them for the trainings that
+  follow a save. The suggestions of the open dataset are then updated. No group changes.
+* **Stop** ends a test or a training, without changing the model or the settings. Closing the dialog
+  stops a test, and lets a training finish.
+
+Unsaved changes of the open dataset are not in the training data: save first to train on them.
+
+| Setting | Effect |
+|---|---|
+| Model | Gradient-boosted trees (the default), logistic regression, or a small neural network |
+| Features | The [measures](#what-the-suggestion-is-based-on) given to the model |
+| Balance the groups | How much more the clusters of the rarer groups count: not at all (the default), partly (by the square root of the ratio of the sizes), or fully (every group has the same total weight) |
+| Weight of corrections | How many times a group given against the suggestion counts (default 2) |
+| Confidence calibration | How `pred_conf` is computed: sigmoid, isotonic, or isotonic from 5000 clusters and sigmoid below (automatic, the default) |
+| Waveform components | Number of principal components of the waveform given to the model (default 8) |
+| Other settings | Size and regularization of the chosen model, with the defaults of scikit-learn |
+
+Start with **Balance the groups**. Most clusters of a sorted recording are noise, and a model trained
+on them as they are favors noise when in doubt. Balancing finds more of the good clusters, and
+suggests more clusters as good by mistake. It also changes what `pred_conf` means: it is no longer
+the probability at the actual frequencies of the groups, so choose the threshold of
+**Accept suggestions above** again. Test before training: full balance can lower the accuracy a lot
+when a group is very rare.
+
+A setting that wins by a small margin may do so by chance, especially after many tests on the same
+datasets.
 
 ### Measuring the classifier
 

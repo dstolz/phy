@@ -9,6 +9,7 @@ from phy.cluster._unit_classifier import (
     CLASSES,
     CORRECTION_WEIGHT,
     InsufficientTrainingDataError,
+    resolve_options,
 )
 from phy.cluster._unit_features import (
     FEATURE_NAMES,
@@ -21,12 +22,14 @@ from .. import _classifier_io as io
 from .._classifier_io import (
     DatasetEntry,
     classifier_status,
+    default_settings,
     description_mismatch,
     fit_from_store,
     read_classifier,
     read_dataset_entries,
     read_dataset_entry,
     read_settings,
+    settings_key,
     store_dir,
     store_fingerprint,
     training_set,
@@ -162,15 +165,22 @@ def test_training_set_selects_verified_labels():
 
 
 def test_settings(tempdir):
+    options = resolve_options()
     assert read_settings(tempdir) == {
         'backend': 'hgb',
         'feature_groups': ['shape', 'footprint', 'raw', 'scalar'],
+        'options': options,
     }
     settings = write_settings(tempdir, feature_groups=['isolation', 'shape'])
     # Groups are kept in the order of the feature vector.
-    assert settings == {'backend': 'hgb', 'feature_groups': ['shape', 'isolation']}
-    assert write_settings(tempdir, backend='mlp')['feature_groups'] == ['shape', 'isolation']
-    assert read_settings(tempdir) == {'backend': 'mlp', 'feature_groups': ['shape', 'isolation']}
+    groups = ['shape', 'isolation']
+    assert settings == {'backend': 'hgb', 'feature_groups': groups, 'options': options}
+    assert write_settings(tempdir, backend='mlp')['feature_groups'] == groups
+    assert read_settings(tempdir) == {
+        'backend': 'mlp',
+        'feature_groups': groups,
+        'options': options,
+    }
     with raises(ValueError):
         write_settings(tempdir, backend='unknown')
     with raises(ValueError):
@@ -183,6 +193,95 @@ def test_settings(tempdir):
     assert read_settings(tempdir)['backend'] == 'hgb'
     (tempdir / 'settings.json').write_text('not json')
     assert read_settings(tempdir)['feature_groups'] == ['shape', 'footprint', 'raw', 'scalar']
+
+
+def test_settings_options(tempdir):
+    write_settings(tempdir, options={'balance': 'partial'})
+    # The other options are kept, and so are all of them when something else changes.
+    settings = write_settings(tempdir, backend='logreg', options={'C': 10})
+    assert settings['options'] == {**resolve_options(), 'balance': 'partial', 'C': 10.0}
+    assert read_settings(tempdir) == settings
+    for options in ({'balance': 'x'}, {'C': 0}, {'C': 'x'}, {'unknown': 1}):
+        with raises(ValueError):
+            write_settings(tempdir, options=options)
+    assert read_settings(tempdir) == settings
+
+    # Invalid stored values fall back to the defaults, one by one.
+    (tempdir / 'settings.json').write_text(
+        '{"options": {"balance": "full", "max_iter": -1, "max_leaf_nodes": 2.5, "unknown": 1}}'
+    )
+    assert read_settings(tempdir)['options'] == {**resolve_options(), 'balance': 'full'}
+    (tempdir / 'settings.json').write_text('{"options": 3}')
+    assert read_settings(tempdir)['options'] == resolve_options()
+
+
+def test_settings_key_ignores_the_options_of_other_models():
+    settings = default_settings()
+    other = {**settings, 'options': {**settings['options'], 'C': 10.0}}
+    assert settings_key(other) == settings_key(settings)
+    other = {**settings, 'options': {**settings['options'], 'max_iter': 50}}
+    assert settings_key(other) != settings_key(settings)
+    # A model trained before the options existed has none.
+    del other['options']
+    assert settings_key(other) == settings_key(settings)
+
+
+def test_fit_from_store_with_settings(tempdir):
+    importorskip('sklearn')
+    write_dataset_entry(tempdir, _entry('a' * 16, seed=0))
+    write_dataset_entry(tempdir, _entry('b' * 16, seed=1))
+    first, _ = fit_from_store(tempdir)
+
+    # A model that was trained before the options existed is up to date.
+    metadata = json.loads((tempdir / 'model.json').read_text())
+    del metadata['options']
+    (tempdir / 'model.json').write_text(json.dumps(metadata))
+    assert classifier_status(tempdir) is None
+
+    settings = {
+        'backend': 'logreg',
+        'feature_groups': ['shape'],
+        'options': {'balance': 'full', 'correction_weight': 1},
+    }
+
+    # Cancelled before anything is written, at every step.
+    files = {p.name: p.read_bytes() for p in tempdir.iterdir() if p.is_file()}
+    for n_steps in range(2):
+        steps = iter(range(n_steps))
+
+        def check(steps=steps):
+            if next(steps, None) is None:
+                raise InterruptedError()
+
+        with raises(InterruptedError):
+            fit_from_store(tempdir, settings=settings, check=check)
+    # So does a training that cannot be done.
+    with raises(ValueError):
+        fit_from_store(tempdir, settings={**settings, 'feature_groups': []})
+    assert {p.name: p.read_bytes() for p in tempdir.iterdir() if p.is_file()} == files
+
+    # The settings become those of the store.
+    second, data = fit_from_store(tempdir, settings=settings)
+    assert second.model_id != first.model_id
+    assert classifier_status(tempdir) is None
+    stored = read_settings(tempdir)
+    assert (stored['backend'], stored['feature_groups']) == ('logreg', ['shape'])
+    assert stored['options'] == {
+        **resolve_options(),
+        'balance': 'full',
+        'correction_weight': 1.0,
+    }
+    # The corrections are counted whatever their weight.
+    assert np.all(data.sample_weight == 1)
+    n_corrections = sum(report['corrections'] for report in data.report.values())
+    assert second.metadata['n_corrections'] == n_corrections
+    # A later training keeps them.
+    write_dataset_entry(tempdir, _entry('c' * 16, seed=2))
+    third, _ = fit_from_store(tempdir)
+    assert third.metadata['options'] == second.metadata['options']
+
+    write_settings(tempdir, options={'C': 5})
+    assert classifier_status(tempdir) == 'the model settings changed'
 
 
 def test_fit_from_store_and_reload(tempdir):

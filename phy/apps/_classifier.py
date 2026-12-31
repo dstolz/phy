@@ -18,7 +18,9 @@ import numpy as np
 from phy.cluster._unit_classifier import (
     CLASSES,
     InsufficientTrainingDataError,
+    benchmark_configs,
     benchmark_unit_classifier,
+    changed_options,
     format_benchmark,
     sklearn_version,
 )
@@ -112,6 +114,35 @@ def refit_from_store(store):
     return None
 
 
+def train_with_settings(store, settings, check=None):
+    """Fit the model with new settings, which the store keeps for the next trainings. Return the
+    classifier and its training set, as `fit_from_store`."""
+    with _refit_lock:
+        return fit_from_store(store, settings=settings, check=check)
+
+
+def evaluate_settings(store, settings, progress=None):
+    """Measure settings on datasets held out from training, without changing the store.
+
+    Return the scores of this model, as in the `models` of `benchmark_unit_classifier`, which
+    also calls `progress`.
+
+    """
+    entries, _ = read_dataset_entries(store)
+    data = training_set(entries, settings['options']['correction_weight'])
+    config = ('model', settings['backend'], settings['feature_groups'], settings['options'])
+    report = benchmark_unit_classifier(
+        data.X,
+        data.W,
+        data.y,
+        data.groups,
+        sample_weight=data.sample_weight,
+        configs=(config,),
+        progress=progress,
+    )
+    return report['models']['model']
+
+
 # ------------------------------------------------------------------------------
 # Curation session
 # ------------------------------------------------------------------------------
@@ -120,8 +151,9 @@ def refit_from_store(store):
 class UnitClassifierSession:
     """Suggested groups for the clusters of one open dataset.
 
-    The model loaded when the session starts is used until it ends: suggestions do not
-    change while the dataset is curated, even though saving trains a new model.
+    The model loaded when the session starts is used until it ends, unless the user asks for
+    another one (`use_classifier`): suggestions do not change by themselves while the dataset is
+    curated, even though saving trains a new model.
 
     Features are computed on the GUI thread, a few clusters at a time between GUI events,
     because the model and its raw data readers are not known to be thread-safe. Without an
@@ -156,6 +188,9 @@ class UnitClassifierSession:
         self._features = {}
         # cluster_id => (group, confidence), or None for a cluster without features.
         self._suggestions = {}
+        # cluster_id => (suggestion, group) when another model replaced the one that made the
+        # suggestion: what was shown when the group was decided.
+        self._replaced = {}
         self._pending = []
         self._scheduled = False
         self._cache_dirty = False
@@ -293,6 +328,47 @@ class UnitClassifierSession:
         after a failure disabled the classifier."""
         return int(cluster_id) in self._suggestions
 
+    def use_classifier(self, classifier):
+        """Suggest groups with another model from now on.
+
+        Return why the session keeps its model, or None if it takes the new one. The clusters
+        whose group does not change afterwards enter the training data with the suggestion of
+        the model that was used when the group was decided.
+
+        """
+        if self._closed:
+            return 'the suggestions of this session were stopped'
+        reason = description_mismatch(classifier, self.source.description)
+        if reason is not None:
+            return reason
+        meta = self.supervisor.cluster_meta
+        for cluster_id, suggestion in self._suggestions.items():
+            group = meta.get('group', cluster_id)
+            if cluster_id not in self._replaced or self._replaced[cluster_id][1] != group:
+                self._replaced[cluster_id] = (suggestion, group)
+        self.classifier = classifier
+        self._suggestions.clear()
+        cluster_ids = [int(c) for c in self.supervisor.clustering.cluster_ids]
+        if self.synchronous:
+            self.supervisor.refresh_cluster_metrics(
+                cluster_ids, [SUGGESTION_COLUMN, CONFIDENCE_COLUMN]
+            )
+        else:
+            # The table shows the previous suggestions until the new ones are computed.
+            self._pending = cluster_ids
+            self._schedule()
+        return None
+
+    def _suggestion_for_training(self, cluster_id, group):
+        """Return whether the suggestion that was shown when a cluster got its group is known,
+        and this suggestion."""
+        suggestion, replaced_group = self._replaced.get(cluster_id, (None, None))
+        if replaced_group == group:
+            return True, suggestion
+        if self.synchronous and cluster_id not in self._suggestions:
+            self.suggestion(cluster_id)
+        return cluster_id in self._suggestions, self._suggestions.get(cluster_id)
+
     def suggested_group(self, cluster_id):
         """Cluster metric: the suggested group."""
         suggestion = self.suggestion(cluster_id)
@@ -389,15 +465,13 @@ class UnitClassifierSession:
         rows = []
         n_missing = 0
         for cluster_id, (group, bulk) in groups.items():
-            if self.synchronous and cluster_id not in self._suggestions:
-                self.suggestion(cluster_id)
+            is_known, suggestion = self._suggestion_for_training(cluster_id, group)
             cached = self._features.get(cluster_id)
-            if cluster_id not in self._suggestions or cached is None:
+            if not is_known or cached is None:
                 n_missing += 1
                 continue
             if cached[1] is None:
                 continue
-            suggestion = self._suggestions[cluster_id]
             rows.append(
                 (
                     cluster_id,
@@ -766,9 +840,10 @@ def classifier_train(
     return classifier
 
 
-def benchmark_training_set(data, return_predictions=False, progress=None):
+def benchmark_training_set(data, settings=None, return_predictions=False, progress=None):
     """Benchmark the classifier on a training set, as `training_set` returns it, against the
-    sorter's labels when the datasets have them."""
+    sorter's labels when the datasets have them. The model that `settings` select is measured
+    with the others."""
     baselines = {}
     if np.any(data.sorter_labels != ''):
         baselines[SORTER_LABEL_FIELD] = data.sorter_labels
@@ -779,6 +854,7 @@ def benchmark_training_set(data, return_predictions=False, progress=None):
         data.groups,
         sample_weight=data.sample_weight,
         baselines=baselines,
+        configs=benchmark_configs(settings),
         return_predictions=return_predictions,
         progress=progress,
     )
@@ -796,12 +872,23 @@ def classifier_benchmark(config_dir=None, output=None, echo=print):
     sklearn_version()
     store = store_dir(config_dir)
     entries, _ = read_dataset_entries(store)
-    report = benchmark_training_set(training_set(entries), progress=echo)
+    settings = read_settings(store)
+    data = training_set(entries, settings['options']['correction_weight'])
+    report = benchmark_training_set(data, settings=settings, progress=echo)
     echo(format_benchmark(report))
     if output is not None:
         Path(output).write_text(json.dumps(report, indent=2, sort_keys=True) + '\n')
         echo(f'Report written to {output}.')
     return report
+
+
+def format_settings(settings):
+    """Return the settings of the model as text, with the options that were changed."""
+    text = f'{settings["backend"]}; features: {", ".join(settings["feature_groups"])}'
+    changed = changed_options(settings['backend'], settings.get('options'))
+    if changed:
+        text += '; options: ' + ', '.join(f'{name} {value}' for name, value in changed.items())
+    return text
 
 
 def classifier_status(config_dir=None, echo=print):
@@ -821,8 +908,7 @@ def classifier_status(config_dir=None, echo=print):
         )
     for name, reason in skipped.items():
         echo(f'  ignored {name}: {reason}.')
-    settings = read_settings(store)
-    echo(f'Settings: {settings["backend"]}; features: {", ".join(settings["feature_groups"])}.')
+    echo(f'Settings: {format_settings(read_settings(store))}.')
     metadata = read_classifier_metadata(store)
     if metadata is None:
         echo('Model: none. Train one with `phy classifier-train`.')

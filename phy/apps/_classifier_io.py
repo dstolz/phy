@@ -5,7 +5,7 @@ Everything lives in the user's phy configuration directory, under `unit_classifi
 * `datasets/<dataset id>.npz`: the features and labels of the clusters of one curated
   dataset. Saving a dataset again replaces its file.
 * `model.joblib` and `model.json`: the model fitted on these files, and its description.
-* `settings.json`: the model backend and feature groups to fit.
+* `settings.json`: the model backend, feature groups and training options to fit.
 
 The dataset files are the source of truth. The model is derived from them and is fitted
 again whenever they change, or when it cannot be used with the installed software.
@@ -27,10 +27,14 @@ from phylib.utils import Bunch
 from phy.cluster._unit_classifier import (
     BACKENDS,
     CLASSES,
+    CORRECTION_WEIGHT,
     DEFAULT_BACKEND,
     DEFAULT_FEATURE_GROUPS,
+    TRAINING_OPTIONS,
     UnitClassifier,
     fit_unit_classifier,
+    relevant_options,
+    resolve_options,
     sklearn_version,
     training_weights,
 )
@@ -239,11 +243,12 @@ def _description_key(description):
     return (description.get('sample_rate'), description.get('templates_normalized'))
 
 
-def training_set(entries):
+def training_set(entries, correction_weight=CORRECTION_WEIGHT):
     """Assemble the training set from dataset entries.
 
     A cluster trains the model if its group is good, mua or noise and was not accepted in
-    bulk without being verified since.
+    bulk without being verified since. A group that corrects the suggestion that was shown
+    weighs `correction_weight`.
 
     Returns
     -------
@@ -291,7 +296,7 @@ def training_set(entries):
         cluster_ids=np.concatenate(cluster_ids),
         suggestions=suggestions,
         sorter_labels=np.concatenate(sorter_labels),
-        sample_weight=training_weights(y, suggestions),
+        sample_weight=training_weights(y, suggestions, correction_weight),
         report=report,
     )
 
@@ -301,9 +306,26 @@ def training_set(entries):
 # ------------------------------------------------------------------------------
 
 
+def default_settings():
+    """Return the settings of a store where none were chosen."""
+    return {
+        'backend': DEFAULT_BACKEND,
+        'feature_groups': list(DEFAULT_FEATURE_GROUPS),
+        'options': resolve_options(),
+    }
+
+
+def settings_key(settings):
+    """Return a hashable value that is the same for settings that give the same model: the
+    options of the other models are left out."""
+    backend = settings.get('backend')
+    options = relevant_options(backend, settings.get('options'))
+    return backend, tuple(settings.get('feature_groups') or ()), tuple(sorted(options.items()))
+
+
 def read_settings(store):
-    """Return the model backend and feature groups to fit."""
-    settings = {'backend': DEFAULT_BACKEND, 'feature_groups': list(DEFAULT_FEATURE_GROUPS)}
+    """Return the model backend, feature groups and training options to fit."""
+    settings = default_settings()
     try:
         stored = read_json_mapping(Path(store) / SETTINGS_FILENAME, missing_ok=True) or {}
     except (OSError, ValueError) as e:
@@ -314,12 +336,19 @@ def read_settings(store):
     groups = stored.get('feature_groups')
     if isinstance(groups, list) and groups and set(groups) <= set(FEATURE_GROUPS):
         settings['feature_groups'] = groups
+    options = stored.get('options')
+    for name, value in options.items() if isinstance(options, dict) else ():
+        try:
+            settings['options'][name] = TRAINING_OPTIONS[name].validate(value)
+        except (KeyError, ValueError):
+            logger.warning('Unit classifier: ignoring the invalid setting `%s`.', name)
     return settings
 
 
-def write_settings(store, backend=None, feature_groups=None):
-    """Change the model backend or feature groups to fit."""
-    settings = read_settings(store)
+def update_settings(settings, backend=None, feature_groups=None, options=None):
+    """Return settings with another model backend, other feature groups, or other values of some
+    training options. Invalid ones raise a ValueError."""
+    settings = dict(settings)
     if backend is not None:
         if backend not in BACKENDS:
             raise ValueError(f'Unknown backend `{backend}`: use one of {", ".join(BACKENDS)}.')
@@ -332,6 +361,13 @@ def write_settings(store, backend=None, feature_groups=None):
                 + (f' (unknown: {", ".join(sorted(unknown))}).' if unknown else '.')
             )
         settings['feature_groups'] = [g for g in FEATURE_GROUPS if g in feature_groups]
+    settings['options'] = resolve_options({**settings.get('options', {}), **(options or {})})
+    return settings
+
+
+def write_settings(store, backend=None, feature_groups=None, options=None):
+    """Change the model backend, the feature groups or some training options to fit."""
+    settings = update_settings(read_settings(store), backend, feature_groups, options)
     Path(store).mkdir(parents=True, exist_ok=True)
     write_json_atomic(Path(store) / SETTINGS_FILENAME, settings)
     return settings
@@ -388,11 +424,12 @@ def classifier_status(store):
         )
     if metadata.get('sha256') != file_sha256(store / MODEL_FILENAME):
         return 'the model file does not match its description'
-    settings = read_settings(store)
-    if (metadata.get('backend'), metadata.get('feature_groups')) != (
-        settings['backend'],
-        settings['feature_groups'],
-    ):
+    # A model without options was trained before they existed, with their defaults.
+    try:
+        is_current = settings_key(metadata) == settings_key(read_settings(store))
+    except ValueError:
+        is_current = False
+    if not is_current:
         return 'the model settings changed'
     if metadata.get('store_fingerprint') != store_fingerprint(store):
         return 'the training data changed'
@@ -429,8 +466,18 @@ def read_classifier(store, allow_stale_data=False):
     return UnitClassifier(estimator, read_classifier_metadata(store)), None
 
 
-def fit_from_store(store):
+def fit_from_store(store, settings=None, check=None):
     """Fit the model on the dataset entries of a store and save it.
+
+    Parameters
+    ----------
+    store : Path
+    settings : dict, optional
+        Settings to use instead of those of the store. They become those of the store once the
+        model is saved: a training that fails or is cancelled changes nothing.
+    check : function, optional
+        Called between the steps, and last before anything is written. It cancels the training
+        by raising an exception.
 
     Returns
     -------
@@ -445,10 +492,13 @@ def fit_from_store(store):
 
     """
     store = Path(store)
+    check = check or (lambda: None)
+    new_settings = update_settings(default_settings(), **settings) if settings else None
+    settings = new_settings or read_settings(store)
     fingerprint = store_fingerprint(store)
     entries, skipped = read_dataset_entries(store)
-    data = training_set(entries)
-    settings = read_settings(store)
+    data = training_set(entries, settings['options']['correction_weight'])
+    check()
     classifier = fit_unit_classifier(
         data.X,
         data.W,
@@ -457,7 +507,9 @@ def fit_from_store(store):
         sample_weight=data.sample_weight,
         backend=settings['backend'],
         feature_groups=tuple(settings['feature_groups']),
+        options=settings['options'],
     )
+    check()
     descriptions = sorted(
         {_description_key(entry.metadata.get('description')) for entry in entries},
         key=str,
@@ -467,8 +519,12 @@ def fit_from_store(store):
         dataset_ids=[entry.dataset_id for entry in entries],
         skipped_entries=skipped,
         descriptions=[list(key) for key in descriptions],
+        # Counted here: with a weight of 1, the weights do not tell the corrections.
+        n_corrections=sum(report['corrections'] for report in data.report.values()),
     )
     write_classifier(store, classifier)
+    if new_settings is not None:
+        write_settings(store, **new_settings)
     return classifier, data
 
 

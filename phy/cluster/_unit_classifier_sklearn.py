@@ -31,18 +31,29 @@ class WaveformFeatureClassifier(ClassifierMixin, BaseEstimator):
     feature_mask : tuple of bool, optional
         Which of these features to use.
     n_components : int
-        Number of principal components of the waveform (`hgb` and `logreg`).
+        Number of principal components of the waveform (`hgb` and `logreg`), 0 to leave the
+        waveform out.
+    params : dict, optional
+        Parameters of the scikit-learn model. For `mlp`, `hidden_units` is the size of the first
+        hidden layer; the second one is half as large.
 
     """
 
     def __init__(
-        self, backend='hgb', n_features=0, feature_mask=None, n_components=8, random_state=0
+        self,
+        backend='hgb',
+        n_features=0,
+        feature_mask=None,
+        n_components=8,
+        random_state=0,
+        params=None,
     ):
         self.backend = backend
         self.n_features = n_features
         self.feature_mask = feature_mask
         self.n_components = n_components
         self.random_state = random_state
+        self.params = params
 
     def _split(self, Z):
         Z = np.asarray(Z, dtype=np.float64)
@@ -66,7 +77,9 @@ class WaveformFeatureClassifier(ClassifierMixin, BaseEstimator):
                 X = self.scaler_.fit_transform(self.imputer_.fit_transform(X))
             else:
                 X = self.scaler_.transform(self.imputer_.transform(X))
-        if self.backend != 'mlp' and W.shape[1]:
+        if self.backend != 'mlp' and not self.n_components:
+            W = W[:, :0]
+        elif self.backend != 'mlp' and W.shape[1]:
             if fit:
                 n_components = min(self.n_components, W.shape[1], max(len(W) - 1, 1))
                 self.pca_ = PCA(n_components=n_components, random_state=self.random_state)
@@ -75,13 +88,18 @@ class WaveformFeatureClassifier(ClassifierMixin, BaseEstimator):
         return np.hstack([X, W])
 
     def fit(self, Z, y, sample_weight=None):
+        params = dict(self.params or {})
         if self.backend == 'hgb':
-            estimator = HistGradientBoostingClassifier(random_state=self.random_state)
+            estimator = HistGradientBoostingClassifier(random_state=self.random_state, **params)
         elif self.backend == 'logreg':
-            estimator = LogisticRegression(max_iter=1000)
+            estimator = LogisticRegression(max_iter=1000, **params)
         elif self.backend == 'mlp':
+            n_hidden = params.pop('hidden_units', 64)
             estimator = MLPClassifier(
-                hidden_layer_sizes=(64, 32), max_iter=500, random_state=self.random_state
+                hidden_layer_sizes=(n_hidden, n_hidden // 2),
+                max_iter=500,
+                random_state=self.random_state,
+                **params,
             )
         else:
             raise ValueError(f'Unknown backend `{self.backend}`.')
