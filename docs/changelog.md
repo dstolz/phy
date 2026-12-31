@@ -573,6 +573,8 @@ behavior they verify rather than listed separately.
   Correlogram View starts with the saved setting.
 - A trace GUI that was closed no longer reacts to the selections made in another GUI of the same
   Python session. It read its closed recording, which raised errors or crashed Python.
+- Python no longer crashes when a closed OpenGL canvas is deleted while another one is drawn. This
+  could happen in scripts and plugins with canvases of their own.
 - The keyboard shortcuts and snippets of a view work again after you close the view and add it
   back. The closed view kept its shortcuts, so the new view did not react to them.
 - The Feature and Amplitude Views use the actual channels of the features exported by

@@ -5,15 +5,17 @@
 # Imports
 # ------------------------------------------------------------------------------
 
+import gc
 import logging
 import sys
+import weakref
 
 import numpy as np
 from pytest import fixture, mark, skip
 
-from phy.gui.qt import QOpenGLWindow
+from phy.gui.qt import QOpenGLContext, QOpenGLWindow
 
-from ..base import BaseVisual, GLSLInserter, gloo
+from ..base import BaseCanvas, BaseVisual, GLSLInserter, gloo
 from ..transform import Clip, Range, Scale, Subplot, TransformChain, Translate, subplot_bounds
 from . import key_press, key_release, mouse_click, mouse_drag, mouse_press, show_and_wait
 
@@ -112,6 +114,48 @@ def test_next_paint(qtbot, canvas):
         pass
 
     show_and_wait(qtbot, canvas)
+
+
+@mark.parametrize('is_gc_enabled', [True, False])
+def test_garbage_collector_is_paused_in_a_paint(monkeypatch, canvas, is_gc_enabled):
+    # There is no OpenGL context here.
+    monkeypatch.setattr(gloo, 'clear', lambda: None)
+    monkeypatch.setattr(canvas, '_restore_context', lambda: None)
+    enabled = []
+    canvas.on_next_paint(lambda: enabled.append(gc.isenabled()))
+    # An exception in a paint is caught.
+    canvas.on_next_paint(lambda: 1 / 0)
+    try:
+        if not is_gc_enabled:
+            gc.disable()
+        canvas.paintGL()
+        assert enabled == [False]
+        assert gc.isenabled() == is_gc_enabled
+    finally:
+        gc.enable()
+
+
+def test_canvas_deleted_in_the_paint_of_another_canvas(qtbot, canvas):
+    if not hasattr(canvas, 'makeCurrent'):
+        skip('needs an OpenGL canvas: set QT_QPA_PLATFORM=windows or xcb')
+    # A closed canvas that only the garbage collector deletes.
+    closed = BaseCanvas()
+    closed.cycle = closed
+    closed.show()
+    qtbot.waitUntil(closed.isValid)
+    closed.close()
+    ref = weakref.ref(closed)
+    del closed
+
+    contexts = []
+    canvas.on_next_paint(gc.collect)
+    canvas.on_next_paint(lambda: contexts.append(QOpenGLContext.currentContext()))
+    # Without a current context, Qt crashes at the end of the paint.
+    canvas.show()
+    qtbot.waitUntil(lambda: bool(contexts))
+    assert ref() is None
+    assert contexts[0] is not None
+    assert contexts[0] == canvas.context()
 
 
 def test_visual_1(qtbot, canvas):

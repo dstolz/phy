@@ -9,13 +9,14 @@ import gc
 import logging
 import re
 from contextlib import contextmanager, suppress
+from functools import wraps
 from timeit import default_timer
 
 import numpy as np
 from phylib.utils import Bunch, connect, emit
 
 from phy._graphics import _warn_context_failure
-from phy.gui.qt import QOpenGLWidget, QOpenGLWindow, Qt, _QOpenGLWindow
+from phy.gui.qt import QOpenGLContext, QOpenGLWidget, QOpenGLWindow, Qt, _QOpenGLWindow
 
 from . import gloo
 from .gloo import gl
@@ -514,6 +515,31 @@ class LazyProgram(gloo.Program):
                 super().__setitem__(name, data)
 
 
+def _keep_context(method):
+    """Keep the OpenGL context of a canvas current in a method that Qt calls to draw it.
+
+    When Qt deletes an OpenGL window, it releases the current context, whichever it is, and it
+    crashes if there is none once the canvas is drawn. A closed canvas is often deleted by the
+    garbage collector, which may run at any time: not while another canvas is drawn.
+
+    """
+
+    @wraps(method)
+    def wrapped(self):
+        is_gc_enabled = gc.isenabled()
+        gc.disable()
+        try:
+            self._restore_context()
+            method(self)
+        finally:
+            self._restore_context()
+            # Last, as the garbage collector may run from here.
+            if is_gc_enabled:
+                gc.enable()
+
+    return wrapped
+
+
 class BaseCanvas(QOpenGLWindow):
     """Base canvas class. Derive from QOpenGLWindow.
 
@@ -695,6 +721,12 @@ class BaseCanvas(QOpenGLWindow):
         if buffers:
             self.on_next_paint(_delete)
 
+    def _restore_context(self):
+        """Make the OpenGL context current again if Qt released it, see `_keep_context()`."""
+        if isinstance(self, _QOpenGLWindow) and QOpenGLContext.currentContext() is None:
+            self.makeCurrent()
+
+    @_keep_context
     def initializeGL(self):
         """Create the scene."""
         # Enable transparency.
@@ -705,6 +737,7 @@ class BaseCanvas(QOpenGLWindow):
             _warn_context_failure(e)
             return
 
+    @_keep_context
     def paintGL(self):
         """Draw all visuals."""
         try:
@@ -713,6 +746,8 @@ class BaseCanvas(QOpenGLWindow):
             # Flush the queue of next paint callbacks.
             for f in self._next_paint_callbacks:
                 f()
+                # The function may have deleted another canvas.
+                self._restore_context()
             self._next_paint_callbacks.clear()
             # Draw all visuals, clearable first, non clearable last.
             visuals = [v for v in self.visuals if v.get('clearable', True)]

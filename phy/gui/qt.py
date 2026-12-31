@@ -70,6 +70,7 @@ from PyQt5.QtGui import (  # noqa
     QFontMetrics,
     QDrag,
     QWindow,
+    QOpenGLContext,
     QOpenGLWindow as _QOpenGLWindow,
 )
 from PyQt5.QtWidgets import (  # noqa
