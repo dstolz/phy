@@ -28,6 +28,7 @@ from phylib.utils._misc import write_tsv
 from scipy.signal import butter, lfilter
 
 from phy._provenance import _add_log_file, _append_curation_save, _new_session
+from phy.cluster._journal import JOURNAL_FILENAME, CurationJournal, JournalRecorder
 from phy.cluster._metrics import (
     estimated_autocorrelogram,
     kilosort_refractoriness,
@@ -71,7 +72,7 @@ from phy.cluster.views.trace import _iter_spike_waveforms
 from phy.gui import GUI
 from phy.gui.button_bar import set_button
 from phy.gui.gui import _prompt_save
-from phy.gui.qt import AsyncCaller, QActionGroup, QLabel, QSize, Qt, QToolBar
+from phy.gui.qt import AsyncCaller, QActionGroup, QLabel, QSize, Qt, QToolBar, input_dialog
 from phy.gui.state import _gui_state_path
 from phy.gui.widgets import IPythonView, view_settings_dialog
 from phy.utils.color import colormaps
@@ -97,6 +98,7 @@ from ._cluster_data import sample_spikes_evenly as _sample_spikes_evenly
 from ._kilosort_features import kilosort_feature_channels
 from ._merge_summary import MergeSummarizer
 from ._proposition_io import load_proposition_documents, write_review_document
+from ._unit_feature_source import dataset_identity
 from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
 logger = logging.getLogger(__name__)
@@ -2773,6 +2775,9 @@ class BaseController:
     # Whether to suggest a group for every cluster with the unit classifier, when a model
     # has been trained (`phy classifier-train`).
     enable_unit_classifier = False
+    # Whether to record every curation action in the journal of the dataset
+    # (`phy_curation_journal.jsonl`).
+    enable_curation_journal = False
 
     # Default value of the 'show_mapped_channels' param if it is not set in params.py.
     default_show_mapped_channels = True
@@ -2950,6 +2955,11 @@ class BaseController:
         unit_classifier = getattr(self, 'unit_classifier', None)
         if unit_classifier is not None:
             unit_classifier.close()
+        journal = getattr(self, '_journal', None)
+        if journal is not None:
+            # Its handlers would write the next session of this process to this dataset.
+            journal.close()
+            self._journal = None
         if close_model and not self._model_closed:
             _close_trace_reader(getattr(self.model, 'traces', None))
             close = getattr(self.model, 'close', None)
@@ -3070,6 +3080,10 @@ class BaseController:
             if name not in self._sorter_metrics
         }
 
+        # The journal is connected before the supervisor exists: it has to see an action
+        # before the supervisor's own handlers, which select other clusters after it.
+        self._journal = self._create_journal()
+
         # Create the Supervisor instance.
         supervisor = Supervisor(
             spike_clusters=self.model.spike_clusters,
@@ -3088,6 +3102,8 @@ class BaseController:
         )
         if self.unit_classifier is not None:
             self.unit_classifier.attach(supervisor)
+        if self._journal is not None:
+            self._journal.attach(supervisor, **self._journal_context())
         # Connect the `save_clustering` event raised by the supervisor when saving
         # to the model's saving functions.
         connect(self.on_save_clustering, sender=supervisor)
@@ -3104,6 +3120,56 @@ class BaseController:
         supervisor.merge_preview.summary_function = MergeSummarizer(self)
         supervisor.merge_preview.enable_threading = self._enable_threading
         supervisor.unit_preview.enable_threading = self._enable_threading
+
+    def _create_journal(self):
+        """Return the recorder of the curation journal of this dataset, or None if no
+        journal is kept. A failure only disables the journal."""
+        previous = getattr(self, '_journal', None)
+        if previous is not None:
+            previous.close()
+        if not self.enable_curation_journal:
+            return None
+        try:
+            journal = CurationJournal(
+                Path(self.dir_path) / JOURNAL_FILENAME, self._curation_session
+            )
+            return JournalRecorder(journal)
+        except Exception as e:
+            logger.warning('Curation journal disabled: %s', e)
+            return None
+
+    def _add_journal_note_action(self, gui):
+        """Add the action that writes a note in the curation journal to the Edit menu."""
+        journal = self._journal
+
+        @self.supervisor.actions.add(name='add_curation_note')
+        def add_curation_note(text=None):
+            """Add a note on the last action to the curation journal: why it was made."""
+            if text is None:  # pragma: no cover
+                text, ok = input_dialog(
+                    'Note on the last action', 'Why did you make the last action?'
+                )
+                if not ok:
+                    return
+            if journal.note(text) is None:
+                gui.status_message = 'No note was added to the curation journal.'
+            else:
+                gui.status_message = 'Note added to the curation journal.'
+
+    def _journal_context(self):
+        """What the journal records of the dataset when a session starts."""
+        context = {'dataset_path': str(self.dir_path)}
+        try:
+            unit_classifier = self.unit_classifier
+            if unit_classifier is not None:
+                context['dataset_id'] = unit_classifier.dataset_id
+                context['classifier_model'] = unit_classifier.classifier.model_id
+            else:
+                # The same identifier as in the training data of the unit classifier.
+                context['dataset_id'] = dataset_identity(self.model)
+        except Exception:
+            logger.debug('Curation journal: the dataset has no identifier.', exc_info=True)
+        return context
 
     def _load_unit_classifier(self):
         """Return the unit classifier session of this dataset, or None if the classifier is
@@ -4815,6 +4881,10 @@ class BaseController:
 
             # Remove the status bar handler when closing the GUI.
             logging.getLogger('phy').removeHandler(handler)
+
+        if getattr(self, '_journal', None) is not None:
+            self._journal.views(lambda: list(gui.views))
+            self._add_journal_note_action(gui)
 
         try:
             emit('gui_ready', self, gui)

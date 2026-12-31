@@ -840,6 +840,41 @@ Computed columns cannot be changed with a label. These include `n_spikes`, `amp`
 [computes for new clusters](dataset.md). The status bar says so; use another label name instead.
 
 
+## Curation journal
+
+The Template GUI records every curation action of a session in `phy_curation_journal.jsonl`, in
+the dataset directory, one line per event:
+
+* the clusters that you select, with what the cluster table shows of them, and the clusters that
+  phy selects by itself after an action;
+* every merge, split and change of group or label, with the action that made it. A split has
+  the spikes that it took, the clusters that it made, and how it was made: the boxes of the
+  Waveform View, the threshold of the Amplitude View, the lasso or the seeds;
+* every undo and redo, with the action concerned, and every save.
+
+The dataset's `phy.log` has some of this in words. The journal is complete enough to make the
+saved clusters again from the sorter's output, which is what
+[measuring an automation of the curation](cli.md#curation-replay-and-benchmark) needs.
+
+**Edit > Add curation note** asks for a line of text and attaches it to your last action: why
+you merged two clusters, or why a unit is noise. Reasons are what the saved files can never
+show.
+
+The journal never changes the curation: the same actions save the same files with and without
+it. If it cannot be written, phy says so once in the log, stops writing it for the session, and
+the curation goes on. Deleting the file loses the record and nothing else. To keep no journal,
+turn it off in a [plugin](plugins.md):
+
+```python
+from phy import IPlugin
+
+
+class NoCurationJournal(IPlugin):
+    def attach_to_controller(self, controller):
+        controller.enable_curation_journal = False
+```
+
+
 ## Undo and redo
 
 You can undo and redo clustering actions (merge, split, move, label) with the **Control+Z** and **Control+Y** keyboard shortcuts.

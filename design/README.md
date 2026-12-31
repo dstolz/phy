@@ -55,6 +55,16 @@ with their regression tests. It is implemented on the unreleased phy 2.2 branch.
 Its accuracy has not been measured on real recordings; section 8 lists the
 decisions that `phy classifier-benchmark` on curated datasets settles.
 
+## Curation journal, replay and benchmark
+
+The [curation journal specification](curation-journal.md) records what the Template GUI writes
+of every curation action (`phy_curation_journal.jsonl`), how `phy curation-replay` turns curated
+datasets into a test set, and how `phy curation-benchmark` scores proposals of groups, merges
+and splits against it. It is the foundation for automating the curation: nothing in it changes
+a dataset. Section 3 has the rules of the journal with their regression tests, section 5 the
+file format that any proposer writes, and section 6 the scores of the existing baselines on the
+curated datasets.
+
 ## Amplitude-threshold splitting
 
 The [amplitude-threshold splitting implementation plan](amplitude-threshold-splitting.md)

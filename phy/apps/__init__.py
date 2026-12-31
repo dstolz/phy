@@ -330,6 +330,144 @@ def cli_classifier_status(ctx):
 
 
 # ------------------------------------------------------------------------------
+# Curation replay
+# ------------------------------------------------------------------------------
+
+
+@phycli.command('curation-replay')
+@click.argument('params-paths', nargs=-1, required=True, type=click.Path(exists=True))
+@click.option(
+    '--recursive',
+    '-r',
+    is_flag=True,
+    help=(
+        'Take every params.py below each directory given as PARAMS_PATH, except in '
+        'directories whose name starts with a dot.'
+    ),
+)
+@click.option(
+    '--output',
+    '-o',
+    required=True,
+    type=click.Path(file_okay=False),
+    help='Directory to write the replay set to, outside the datasets.',
+)
+@_python_execution_option
+@click.pass_context
+def cli_curation_replay(
+    ctx, params_paths, recursive=False, output=None, allow_python_execution=False
+):
+    """Describe what was done to curated datasets, as a test set for automation.
+
+    Each PARAMS_PATH is the params.py file of a curated dataset. For every dataset, the
+    command compares the clusters of the sorter with the saved ones and writes the merges,
+    the splits with their spikes and the groups; and it reads the dataset's phy.log for the
+    actions in order, the clusters that were compared and not merged, and the time worked on
+    each kind of action. It says for which datasets the log agrees with the saved state.
+
+    With --recursive, a PARAMS_PATH can be a directory: every dataset below it is taken. A
+    params.py is read only if its directory holds spike_clusters.npy, that is, if the
+    dataset was opened in phy. A dataset that cannot be read is reported and left out.
+
+    Nothing is written in the dataset directories.
+
+    """
+    from ._curation_replay import curation_replay
+
+    try:
+        curation_replay(
+            params_paths,
+            output,
+            recursive=recursive,
+            allow_python_execution=allow_python_execution,
+            echo=click.echo,
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+
+
+@phycli.command('curation-benchmark')
+@click.argument('replay-dir', type=click.Path(exists=True, file_okay=False))
+@click.option(
+    '--proposals',
+    '-p',
+    multiple=True,
+    type=click.Path(exists=True),
+    help='A file of proposals, or a directory of such files. Can be given several times.',
+)
+@click.option(
+    '--baseline',
+    '-b',
+    multiple=True,
+    type=click.Choice(['ks-label', 'classifier', 'similarity', 'amplitude-dip']),
+    help='Score what phy can already propose. Can be given several times.',
+)
+@click.option(
+    '--group-by',
+    help=(
+        'Regular expression that finds, in the path of a dataset, the recordings that belong '
+        'together, such as the name of the animal (its first group, if it has one). The '
+        'classifier baseline is trained without the datasets of the same group.'
+    ),
+)
+@click.option(
+    '--target-precision',
+    type=float,
+    default=0.99,
+    show_default=True,
+    help='Precision that proposals need to be usable without review.',
+)
+@click.option(
+    '--output', type=click.Path(dir_okay=False), help='Also write the full report as JSON.'
+)
+@click.option(
+    '--write-baselines',
+    type=click.Path(file_okay=False),
+    help='Directory in which to write the proposals of the baselines, as examples of the format.',
+)
+@click.pass_context
+def cli_curation_benchmark(
+    ctx,
+    replay_dir,
+    proposals=(),
+    baseline=(),
+    group_by=None,
+    target_precision=0.99,
+    output=None,
+    write_baselines=None,
+):
+    """Score proposals of curation actions against what a person did.
+
+    REPLAY_DIR is the directory that `phy curation-replay` wrote. A proposal says that a
+    cluster of the sorter should get a group, that clusters should be merged, or that a
+    cluster should be split, with a confidence. The command reports, for each kind, how many
+    proposals are right, how many of the person's decisions they make, and the confidence
+    from which they are right often enough to be applied without review.
+
+    A file of proposals is JSON: {"dataset_id": "...", "proposals": [{"kind": "label",
+    "unit_ids": [12], "value": "noise", "confidence": 0.98}, {"kind": "merge", "unit_ids": [3,
+    7], "confidence": 0.9}, {"kind": "split", "unit_ids": [5], "confidence": 0.7}]}, or
+    {"datasets": [...]} with several such objects. --write-baselines writes examples.
+
+    """
+    from ._curation_benchmark import curation_benchmark
+
+    try:
+        curation_benchmark(
+            replay_dir,
+            proposals=proposals,
+            baselines=baseline,
+            group_by=group_by,
+            target_precision=target_precision,
+            output=output,
+            write_baselines=write_baselines,
+            echo=click.echo,
+        )
+    except (ImportError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+
+
+# ------------------------------------------------------------------------------
 # Unit matching between sessions
 # ------------------------------------------------------------------------------
 

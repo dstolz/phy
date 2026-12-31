@@ -19,6 +19,20 @@ behavior they verify rather than listed separately.
 
 ### Added
 
+- **Curation journal**: the Template GUI records every curation action of a session in
+  `phy_curation_journal.jsonl`, in the dataset directory: selections with the values of the
+  cluster table, merges, splits with their spikes and how they were made, changes of group, undo,
+  redo and saves. **Edit > Add curation note** attaches a reason to the last action. The journal
+  never changes what is saved, and a failure to write it only stops the journal. See
+  [Curation journal](clustering.md#curation-journal).
+- `phy curation-replay` describes what was done to curated datasets, from their saved files,
+  their curation journal and their `phy.log`: merges, splits with their spikes, groups and which
+  of them a person set, pairs of clusters that were compared and left apart, and the hours worked
+  by kind of action. `phy curation-benchmark` scores proposals of groups, merges and splits
+  against it, with the confidence from which they are right often enough to be applied without
+  review, for the sorter's labels, the unit classifier, template similarity, the amplitude dip
+  test, or a file of proposals from any other source. Neither writes in the dataset directories.
+  See [Curation replay and benchmark](cli.md#curation-replay-and-benchmark).
 - **Button bars**: every view, and each cluster table, has a bar of small icon buttons for the
   functions of its menu, with tooltips. **View > Button bars** shows them always, while the mouse is
   over the view (the default), or never, and an arrow in the title bar opens and closes the bar of

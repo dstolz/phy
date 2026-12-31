@@ -73,6 +73,7 @@ class TemplateController(
     gui_name = 'TemplateGUI'
     enable_merge_propositions = True
     enable_unit_classifier = True
+    enable_curation_journal = True
 
     # Specific views implemented in this class.
     _new_views = ('TemplateFeatureView',)

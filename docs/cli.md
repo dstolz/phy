@@ -208,6 +208,86 @@ phy classifier-status
 per group, the number of corrected suggestions and the number of groups accepted in bulk and not
 used, then the settings, the model and whether the model is up to date.
 
+## Curation replay and benchmark
+
+These two commands measure how much of a manual curation an automation would have done, and how
+often it would have been right. The first one builds the test set from datasets that you have
+curated; the second one scores proposals on it. See the
+[curation journal](clustering.md#curation-journal) for what phy records of a session.
+
+```bash
+phy curation-replay --recursive /path/to/curated --output replay
+phy curation-replay /path/to/curated1/params.py /path/to/curated2/params.py -o replay
+```
+
+`curation-replay` describes what was done to each dataset:
+
+* from the saved files, by comparing the clusters of the sorter (`spike_templates.npy`) with the
+  saved ones: the merges, the clusters that were split with the spikes taken from them, and the
+  group of every cluster;
+* from the curation journal and, for the sessions made before phy kept one, from `phy.log`: the
+  actions in order, the pairs of clusters that were compared and left apart, the time worked on
+  each kind of action, and which saved groups a person set. A cluster that nobody touched still
+  has the group that the sorter gave it, which is no decision.
+
+It writes `<dataset id>.json` and `<dataset id>.npz` for every dataset and `summary.json`, in
+the `--output` directory, which must be outside the datasets, and nothing in the dataset
+directories. It prints one line per dataset, then the totals and a table of the actions and of
+the hours worked by kind of action. The time of an action is the time since the previous one,
+in which a gap between two log lines counts for at most two minutes.
+
+The log is used only where it agrees with the saved state. The command sets aside the sessions
+that no save kept and those made before a dataset was sorted again, and says for which datasets
+the rest of the log disagrees with the saved files. `--recursive` works as for
+`classifier-train`: every `params.py` below a directory is taken, and read only if its
+directory holds `spike_clusters.npy`.
+
+```bash
+phy curation-benchmark replay --baseline ks-label --baseline classifier \
+    --baseline similarity --baseline amplitude-dip --group-by "mouse(\d+)_"
+phy curation-benchmark replay --proposals proposals.json --output report.json
+```
+
+`curation-benchmark` scores proposals against the replay set. A proposal says that a cluster of
+the sorter should get a group, that clusters should be merged, or that a cluster should be
+split, with a confidence between 0 and 1:
+
+```json
+{"dataset_id": "3f9c2a1b7d4e5f60", "proposals": [
+  {"kind": "label", "unit_ids": [12], "value": "noise", "confidence": 0.98},
+  {"kind": "merge", "unit_ids": [3, 7], "confidence": 0.9, "rationale": "same waveform"},
+  {"kind": "split", "unit_ids": [5], "confidence": 0.7, "spike_ids": [10, 52, 97]}
+]}
+```
+
+`unit_ids` are the cluster ids of the sorter, and `dataset_id` is the one in the replay set. A
+file can hold several datasets as `{"datasets": [...]}`, and `--proposals` can name a directory
+of files. `source` and `rationale` are kept and not scored.
+
+For each kind of proposal, the report gives the number proposed, the number that agree with the
+person, the precision, the recall, and the lowest confidence from which the proposals are right
+often enough to be applied without review (`--target-precision`, 0.99 by default). That
+confidence is chosen on the lower bound of the 95% interval of the precision, so that a few
+correct proposals do not pass for a reliable rule. The report also gives the work on groups
+that those proposals would have done, in actions and hours. Groups are scored only for the
+clusters whose group a person set, and merges and splits against the saved clusters.
+
+The baselines are what phy can already propose, for a new method to beat:
+
+| Baseline | Proposes |
+|---|---|
+| `ks-label` | The sorter's label of every cluster, as its group |
+| `classifier` | The group that the [unit classifier](#unit-classifier) suggests, by a model trained without the dataset |
+| `similarity` | A merge of every pair of clusters whose templates the sorter finds similar |
+| `amplitude-dip` | A split of every cluster whose spike amplitudes are not unimodal |
+
+`--group-by` is a regular expression that finds, in the path of a dataset, the recordings that
+belong together, such as the name of the animal. Consecutive sessions of one animal hold the
+same neurons, so the `classifier` baseline is trained without any dataset of the same group,
+and the report gives the precision of the group of recordings in which it is lowest.
+`--write-baselines DIR` writes the proposals of the baselines, which also serve as examples of
+the file format. `--output` writes the whole report as JSON.
+
 ## Match units between sessions
 
 ```bash
