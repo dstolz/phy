@@ -17,6 +17,7 @@ from phylib.utils.testing import captured_output
 from pytest import approx, mark, raises
 
 from phy.apps.tests.test_base import BaseControllerTests, GlobalViewsTests, MinimalControllerTests
+from phy.plot.visuals import TextVisual
 
 from ..gui import TemplateController, TemplateFeatureView, template_describe
 
@@ -643,6 +644,14 @@ def _make_plugin_test_case(plugin_name):
     """Generate a special test class with a plugin attached to the controller."""
 
     class TemplateControllerPluginTests(MinimalControllerTests, unittest.TestCase):
+        @classmethod
+        def setUpClass(cls):
+            # `ExampleFontSizePlugin` changes the font size of all views created afterwards, also
+            # in the tests that run next in the same process.
+            font_size = TextVisual.default_font_size
+            cls.addClassCleanup(setattr, TextVisual, 'default_font_size', font_size)
+            super().setUpClass()
+
         @classmethod
         def _create_dataset(cls, tempdir):
             return _make_dataset(tempdir, param='dense', has_spike_attributes=False)

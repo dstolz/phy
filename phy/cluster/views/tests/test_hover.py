@@ -4,12 +4,15 @@
 # Imports
 # ------------------------------------------------------------------------------
 
+import gc
+
 import numpy as np
 from phylib.utils import Bunch
+from pytest import mark
 
-from phy.gui.qt import QApplication, QPoint
+from phy.gui.qt import QApplication, QEvent, QPoint, QWindow
 
-from .._hover import WaveformPopup, _popup_layout
+from .._hover import WaveformPopup, _HoverEventFilter, _MouseOverFilter, _popup_layout
 
 # ------------------------------------------------------------------------------
 # Test waveform popup
@@ -84,3 +87,37 @@ def test_waveform_popup(qtbot):
     assert area.contains(popup.geometry())
     assert not popup.geometry().contains(corner)
     popup.close()
+
+
+# ------------------------------------------------------------------------------
+# Test event filters
+# ------------------------------------------------------------------------------
+
+
+class _HoverView:
+    """A view reduced to what the event filters need."""
+
+    def __init__(self, filter_class, calls):
+        # Deleted before the canvas when the view is garbage collected.
+        self.calls = calls
+        self.canvas = QWindow()
+        self.event_filter = filter_class(self.on_hover)
+        self.canvas.installEventFilter(self.event_filter)
+
+    def on_hover(self, *args):
+        self.calls.append(args)
+
+
+@mark.parametrize('filter_class,args', [(_HoverEventFilter, ()), (_MouseOverFilter, (False,))])
+def test_event_filter_does_not_call_a_garbage_collected_view(qtbot, filter_class, args):
+    calls = []
+    view = _HoverView(filter_class, calls)
+    view.canvas.show()
+    QApplication.sendEvent(view.canvas, QEvent(QEvent.Leave))
+    assert calls == [args]
+
+    # The canvas is still shown: it is hidden, which the filter gets, while it is deleted. An
+    # exception in the filter makes `qtbot` fail the test.
+    del view
+    gc.collect()
+    assert calls == [args]

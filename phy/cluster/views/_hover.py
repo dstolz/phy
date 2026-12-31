@@ -6,6 +6,7 @@ the cursor, or the spike, cluster or view sent to the other views."""
 # -----------------------------------------------------------------------------
 
 import logging
+from weakref import WeakMethod
 
 import numpy as np
 from phylib.utils import connect, emit, unconnect
@@ -198,8 +199,31 @@ class WaveformPopup(QWidget):
 # -----------------------------------------------------------------------------
 
 
-class _HoverEventFilter(QObject):
-    """Call a function when the mouse leaves a canvas or acts on it."""
+class _CanvasEventFilter(QObject):
+    """Call a method of a view on some events of its canvas.
+
+    A view that is not referenced anymore can be deleted while its canvas is still shown. Python
+    then deletes the attributes of the view and of this filter one by one, and the canvas sends a
+    last event, as it is hidden, when only some of them are left. The view is over by then: it is
+    referenced weakly, so that its method is not called.
+
+    """
+
+    # The filter may have lost its own attributes too.
+    _callback = None
+
+    def __init__(self, callback):
+        super().__init__()
+        self._callback = WeakMethod(callback)
+
+    def _call(self, *args):
+        callback = self._callback() if self._callback is not None else None
+        if callback is not None:
+            callback(*args)
+
+
+class _HoverEventFilter(_CanvasEventFilter):
+    """Call a method when the mouse leaves a canvas or acts on it."""
 
     _event_types = (
         QEvent.Leave,
@@ -210,28 +234,20 @@ class _HoverEventFilter(QObject):
         QEvent.Hide,
     )
 
-    def __init__(self, callback):
-        super().__init__()
-        self._callback = callback
-
     def eventFilter(self, obj, event):
         if event.type() in self._event_types:
-            self._callback()
+            self._call()
         return False
 
 
-class _MouseOverFilter(QObject):
-    """Call a function with whether the mouse is over a canvas."""
-
-    def __init__(self, callback):
-        super().__init__()
-        self._callback = callback
+class _MouseOverFilter(_CanvasEventFilter):
+    """Call a method with whether the mouse is over a canvas."""
 
     def eventFilter(self, obj, event):
         if event.type() in (QEvent.Enter, QEvent.MouseMove):
-            self._callback(True)
+            self._call(True)
         elif event.type() in (QEvent.Leave, QEvent.Hide):
-            self._callback(False)
+            self._call(False)
         return False
 
 

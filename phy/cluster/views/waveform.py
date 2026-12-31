@@ -793,7 +793,7 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         )
 
         # Forget the waveform under the mouse cursor when the mouse leaves or acts.
-        self._hover_filter = _HoverEventFilter(lambda: self._set_hovered_trace(None))
+        self._hover_filter = _HoverEventFilter(self._end_trace_hover)
         self.canvas.installEventFilter(self._hover_filter)
 
     # Internal methods
@@ -2590,6 +2590,10 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         if redraw:
             self.canvas.update()
             self.update_status()
+
+    def _end_trace_hover(self):
+        """Forget the waveform under the mouse cursor."""
+        self._set_hovered_trace(None)
 
     def _send_hovered_trace(self):
         """Emit `spike_hovered` with the spike of the waveform under the mouse cursor when it
