@@ -1556,6 +1556,16 @@ sessions.
 
 ---
 
+#### GUI.set_toolbar_text
+
+
+**`GUI.set_toolbar_text(self, visible)`**
+
+Set whether the toolbar buttons that have text show it, or only their icon. The choice
+is remembered across sessions.
+
+---
+
 #### GUI.show
 
 
@@ -1580,6 +1590,22 @@ Show a view that the current layout hides, or create one if there is none.
 **`GUI.show_shortcuts_and_commands(self)`**
 
 Open a searchable reference of the active shortcuts and commands.
+
+---
+
+#### GUI.show_text_beside_icons
+
+
+**`GUI.show_text_beside_icons(self, widget)`**
+
+Show text beside the icons of a toolbar, or of one button of a toolbar, unless the
+text of the toolbar buttons is hidden.
+
+**Parameters**
+
+
+* `widget : QToolBar or QToolButton`
+    A toolbar of the GUI, or a button that one of them keeps until the GUI closes.
 
 ---
 
@@ -1616,6 +1642,15 @@ Whether the icons of the toolbars are small.
 **`GUI.status_message`**
 
 The message in the status bar, can be set by the user.
+
+---
+
+#### GUI.toolbar_text
+
+
+**`GUI.toolbar_text`**
+
+Whether the toolbar buttons that have text show it.
 
 ---
 

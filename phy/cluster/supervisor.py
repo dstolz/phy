@@ -1256,7 +1256,7 @@ class ActionCreator:
             navigation.addSeparator()
         # The group filter button names the units it shows, as the main toolbar has no text.
         group_filter = select.get('cycle_group_filter')
-        navigation.widgetForAction(group_filter).setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        gui.show_text_beside_icons(navigation.widgetForAction(group_filter))
         cluster_view = getattr(self.supervisor, 'cluster_view', None)
         self._show_group_filter(getattr(cluster_view, '_filter_text', ''))
         if cluster_view is not None:
@@ -1264,7 +1264,7 @@ class ActionCreator:
         navigation.show()
 
         self.curation_toolbar = curation = gui.add_toolbar('CurationToolbar', 'Curation')
-        curation.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        gui.show_text_beside_icons(curation)
         for names in _CURATION_TOOLBAR:
             if curation.actions():
                 curation.addSeparator()

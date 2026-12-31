@@ -29,7 +29,10 @@ arrows move through the Cluster View, and purple ones through the Similarity Vie
 green is good, amber multi-unit activity, red noise, and a grey question mark unsorted.
 
 Right-click a toolbar to hide a row, or drag a row by its handle to move it. Check **View > Small
-toolbar icons** to make the icons of both rows smaller; phy remembers the choice.
+toolbar icons** to make the icons of both rows smaller. Uncheck **View > Toolbar button text** to
+show only the icons, for example when the second row does not fit in the window: the buttons of the
+view layouts then show only their number. The tooltips still name every button. phy remembers both
+choices.
 
 Each graphical view has controls for:
 

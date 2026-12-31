@@ -956,6 +956,9 @@ class GUI(QMainWindow):
         self._toolbars = [self._toolbar]
         self._small_toolbar_icons = bool(self.state.get('small_toolbar_icons', False))
         self._update_toolbar_icon_size()
+        # The toolbars, and the buttons of other toolbars, with text beside their icons.
+        self._text_beside_icons = []
+        self._toolbar_text = bool(self.state.get('toolbar_text', True))
 
         # Create and attach snippets.
         self.snippets = Snippets(self)
@@ -1029,6 +1032,11 @@ class GUI(QMainWindow):
         def small_toolbar_icons(checked):
             """Make the icons of the toolbars smaller."""
             self.set_small_toolbar_icons(checked)
+
+        @self.view_actions.add(checkable=True, checked=self._toolbar_text, show_shortcut=False)
+        def toolbar_button_text(checked):
+            """Show the text of the toolbar buttons beside their icons."""
+            self.set_toolbar_text(checked)
 
         self.view_actions.separator()
 
@@ -1104,6 +1112,43 @@ class GUI(QMainWindow):
         size = _SMALL_TOOLBAR_ICON_SIZE if self._small_toolbar_icons else _TOOLBAR_ICON_SIZE
         for toolbar in self._toolbars:
             toolbar.setIconSize(QSize(size, size))
+
+    @property
+    def toolbar_text(self):
+        """Whether the toolbar buttons that have text show it."""
+        return self._toolbar_text
+
+    def set_toolbar_text(self, visible):
+        """Set whether the toolbar buttons that have text show it, or only their icon. The choice
+        is remembered across sessions."""
+        self._toolbar_text = bool(visible)
+        for widget in self._text_beside_icons:
+            self._update_toolbar_text(widget)
+        if self.layouts:
+            self.layouts._update_actions()
+        action = self.view_actions.get('toolbar_button_text')
+        if action is not None:
+            action.setChecked(self._toolbar_text)
+        self.state['toolbar_text'] = self._toolbar_text
+
+    def show_text_beside_icons(self, widget):
+        """Show text beside the icons of a toolbar, or of one button of a toolbar, unless the
+        text of the toolbar buttons is hidden.
+
+        Parameters
+        ----------
+
+        widget : QToolBar or QToolButton
+            A toolbar of the GUI, or a button that one of them keeps until the GUI closes.
+
+        """
+        self._text_beside_icons.append(widget)
+        self._update_toolbar_text(widget)
+
+    def _update_toolbar_text(self, widget):
+        widget.setToolButtonStyle(
+            Qt.ToolButtonTextBesideIcon if self._toolbar_text else Qt.ToolButtonIconOnly
+        )
 
     # Events
     # -------------------------------------------------------------------------

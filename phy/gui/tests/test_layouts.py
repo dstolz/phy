@@ -190,6 +190,19 @@ def test_layout_actions(qtbot, gui):
     assert gui.layouts.name(1) == 'First'
 
 
+def test_layout_buttons_without_text(gui):
+    """Without toolbar text, the buttons show the number of the layout, and tooltips its name."""
+    action = gui.view_actions.get('layout_2')
+    gui.view_actions.get('toolbar_button_text').trigger()
+    assert action.iconText() == '2'
+    assert action.text() == 'Layout 2: Second'
+    assert action.toolTip().startswith('Layout 2: Second (')
+    gui.layouts.rename('Other', 2)
+    assert action.iconText() == '2'
+    gui.view_actions.get('toolbar_button_text').trigger()
+    assert action.iconText() == '2 Other'
+
+
 def test_layout_shortcut(qtbot, gui):
     gui.activateWindow()
     qtbot.keyClick(gui, Qt.Key_2, Qt.AltModifier)

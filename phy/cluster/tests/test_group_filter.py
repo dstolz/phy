@@ -61,6 +61,34 @@ def _button(supervisor, gui):
 # ------------------------------------------------------------------------------
 
 
+def test_toolbar_buttons_without_text(supervisor, gui):
+    """Every button that loses its text has an icon and a tooltip left."""
+    curation = supervisor.action_creator.curation_toolbar
+    actions = [action for action in curation.actions() if not action.isSeparator()]
+    group_filter, filter_button = _button(supervisor, gui)
+    buttons = [filter_button, *map(curation.widgetForAction, actions)]
+    width = curation.sizeHint().width()
+    assert {button.toolButtonStyle() for button in buttons} == {Qt.ToolButtonTextBesideIcon}
+
+    gui.set_toolbar_text(False)
+    assert {button.toolButtonStyle() for button in buttons} == {Qt.ToolButtonIconOnly}
+    assert curation.sizeHint().width() < width / 2
+    for button in buttons:
+        assert not button.icon().isNull(), button.text()
+        assert button.toolTip(), button.text()
+
+    # The icon of the group filter still shows which units are listed.
+    icon = filter_button.icon().pixmap(24).toImage()
+    supervisor.cycle_group_filter()
+    assert filter_button.toolButtonStyle() == Qt.ToolButtonIconOnly
+    assert filter_button.icon().pixmap(24).toImage() != icon
+
+    gui.set_toolbar_text(True)
+    assert {button.toolButtonStyle() for button in buttons} == {Qt.ToolButtonTextBesideIcon}
+    assert curation.sizeHint().width() >= width
+    assert filter_button.text() == 'Good only'
+
+
 def test_cycle_group_filter_key_and_button(qtbot, supervisor, gui):
     action, button = _button(supervisor, gui)
     assert button.toolButtonStyle() == Qt.ToolButtonTextBesideIcon

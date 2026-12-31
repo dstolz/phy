@@ -565,7 +565,9 @@ class ViewLayouts:
             # Qt reads a single & as the marker of a mnemonic.
             text = f'Layout {index}: {name}'.replace('&', '&&')
             action.setText(text)
-            action.setIconText(f'{index} {short}'.replace('&', '&&'))
+            # The buttons have no icon: without text, they keep the number of the layout.
+            label = f'{index} {short}' if self.gui.toolbar_text else str(index)
+            action.setIconText(label.replace('&', '&&'))
             action.setChecked(index == self.active)
             copy = actions.get(f'copy_layout_to_{index}')
             if copy is not None:
