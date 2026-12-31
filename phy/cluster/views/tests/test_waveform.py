@@ -284,7 +284,6 @@ def test_waveform_view_type_shortcuts(qtbot, gui):
     )
     v.attach(gui)
     v.on_select(cluster_ids=[0])
-    v.canvas.setFocus()
 
     qtbot.keyClick(v.canvas, Qt.Key_W)
     assert v.waveforms_type == 'mean_waveforms'

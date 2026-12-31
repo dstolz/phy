@@ -1,9 +1,31 @@
 import os
 
 import numpy as np
+from phylib.utils import connect, unconnect
 
 from phy.plot import NDC
 from phy.plot.transform import Range
+
+
+def _resize(qtbot, v, width, height):
+    """Resize the canvas of a view, and wait until the view gets the event: a native
+    window has its new size before."""
+    if v.canvas.get_size() == (width, height):
+        return
+    sizes = []
+
+    def on_resize(sender, *size):
+        sizes.append(size)
+
+    def is_resized():
+        # The layout of a GUI that the view was just attached to may give it another size.
+        if v.canvas.get_size() != (width, height):
+            v.canvas.resize(width, height)
+        return sizes[-1:] == [(width, height)]
+
+    connect(on_resize, event='resize', sender=v.canvas)
+    qtbot.waitUntil(is_resized)
+    unconnect(on_resize)
 
 
 def _stop_and_close(qtbot, v):

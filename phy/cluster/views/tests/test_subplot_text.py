@@ -8,6 +8,7 @@ import numpy as np
 from phylib.utils import Bunch
 from pytest import approx, mark, skip
 
+from phy.gui.qt import Qt, QWindow
 from phy.plot.visuals import TextVisual
 
 from .._text import (
@@ -22,7 +23,7 @@ from ..cluscatter import ClusterScatterView
 from ..histogram import FiringRateView, HistogramView, ISIView
 from ..missed_spikes import MissedSpikesView
 from ..separability import SeparabilityView
-from . import _stop_and_close
+from . import _resize, _stop_and_close
 
 # ------------------------------------------------------------------------------
 # Views
@@ -79,12 +80,6 @@ def _firing_rate_view():
 
 # The views with histograms above the ticks of the x axis.
 HISTOGRAM_VIEWS = [_missed_spikes_view, _separability_view, _isi_view, _firing_rate_view]
-
-
-def _resize(qtbot, v, width, height):
-    """Resize a canvas that is not in a GUI."""
-    v.canvas.resize(width, height)
-    qtbot.waitUntil(lambda: v.canvas.get_size() == (width, height))
 
 
 def _data_boxes(v):
@@ -188,6 +183,9 @@ def test_room_for_the_ticks_below_the_data(qtbot, make_view, cluster_ids):
 @mark.parametrize('cluster_ids', [CLUSTER_IDS[:1], CLUSTER_IDS[:2], CLUSTER_IDS])
 def test_room_for_the_ticks_on_the_right_of_the_data(qtbot, make_view, cluster_ids):
     v = make_view()
+    if isinstance(v.canvas, QWindow):
+        # Windows does not make a window with a frame as narrow as below.
+        v.canvas.setFlags(v.canvas.flags() | Qt.FramelessWindowHint)
     v.canvas.show()
     _resize(qtbot, v, 330, 320)
     v.on_select(cluster_ids=cluster_ids)

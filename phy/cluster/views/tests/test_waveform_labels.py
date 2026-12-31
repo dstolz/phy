@@ -10,7 +10,7 @@ from phylib.io.mock import artificial_waveforms
 from phylib.utils import Bunch
 
 from ..waveform import WaveformView, _channel_columns, _shank_labels, _stack_label
-from . import _stop_and_close
+from . import _resize, _stop_and_close
 
 # ------------------------------------------------------------------------------
 # Fixtures
@@ -122,8 +122,7 @@ def test_waveform_view_cluster_and_shank_labels(qtbot, gui):
 
     # The labels fit in the view, whatever its size.
     for size in ((800, 600), (500, 300)):
-        v.canvas.resize(*size)
-        qtbot.waitUntil(lambda size=size: v.canvas.get_size() == size)
+        _resize(qtbot, v, *size)
         rects = _rects(v)
         _assert_no_overlap(rects)
         assert rects.min() >= -1e-3

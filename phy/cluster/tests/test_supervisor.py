@@ -22,6 +22,7 @@ from phy.gui.qt import (
     QHeaderView,
     QKeySequence,
     QLabel,
+    QStyle,
     Qt,
     QWidget,
     qInstallMessageHandler,
@@ -606,7 +607,10 @@ def test_supervisor_merge_view_does_not_widen_its_column(qtbot, supervisor):
     # window keeps its size when Merge View opens.
     gui.resize(gui.width(), 600)
     cluster_dock, similarity_dock = supervisor.cluster_view.dock, supervisor.similarity_view.dock
-    gui.resizeDocks((cluster_dock, similarity_dock), (200, gui.width() - 206), Qt.Horizontal)
+    # The space between two docks depends on the style of the platform.
+    separator = gui.style().pixelMetric(QStyle.PM_DockWidgetSeparatorExtent, None, gui)
+    widths = (200, gui.width() - 200 - separator)
+    gui.resizeDocks((cluster_dock, similarity_dock), widths, Qt.Horizontal)
     _select(supervisor, [30], [20])
     qtbot.wait(10)
     cluster_rect = cluster_dock.geometry()
