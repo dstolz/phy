@@ -24,6 +24,7 @@ from phy.cluster._curation_replay import (
     compared_pairs,
     confirm_groups,
     derive_truth,
+    drop_foreign_sessions,
     effort_summary,
     mark_persisted,
     mark_superseded,
@@ -77,6 +78,21 @@ def read_saves(dir_path):
     return saves
 
 
+def _journal_sorter_labels(journal_events, dataset_id):
+    """Return the sorter's labels of the clusters as the sessions of a journal found them.
+
+    phy saves the labels of the clusters that exist then: once a cluster of the sorter was
+    merged or split, its label is only in the journal. The first session has the most of them.
+
+    """
+    labels = {}
+    for event in journal_events:
+        if event['type'] == 'session_start' and event.get('dataset_id') == dataset_id:
+            for cluster_id, label in (event.get('sorter_labels') or {}).items():
+                labels.setdefault(int(cluster_id), label)
+    return labels
+
+
 def replay_dataset(params_path, allow_python_execution=False):
     """Return what the curation of one dataset changed.
 
@@ -101,11 +117,18 @@ def replay_dataset(params_path, allow_python_execution=False):
     try:
         dir_path = Path(model.dir_path)
         dataset_id = dataset_identity(model)
+        journal_events = read_journal(dir_path / JOURNAL_FILENAME)
         truth, split_spikes = derive_truth(
             model.spike_templates,
             model.spike_clusters,
             groups=model.metadata.get('group', {}),
-            sorter_labels=model.metadata.get(SORTER_LABEL_FIELD, {}),
+            sorter_labels={
+                **_journal_sorter_labels(journal_events, dataset_id),
+                **model.metadata.get(SORTER_LABEL_FIELD, {}),
+            },
+        )
+        truth['counts']['n_without_sorter_label'] = sum(
+            unit['sorter_label'] is None for unit in truth['initial_units']
         )
         sensitivity = truth_sensitivity(model.spike_templates, model.spike_clusters)
     finally:
@@ -130,19 +153,41 @@ def replay_dataset(params_path, allow_python_execution=False):
         'effort': None,
     }
     parsed = None
+    saves = read_saves(dir_path)
     log_path = dir_path / LOG_FILENAME
     if log_path.exists():
         with log_path.open(encoding='utf8', errors='replace') as stream:
             parsed = parse_phy_log(stream)
+        # The sessions of other datasets that the same process opened afterwards.
+        parsed = drop_foreign_sessions(
+            parsed,
+            dir_path,
+            own_sessions=[
+                *(session_id for session_id, _ in saves),
+                *(event.get('session_id') for event in journal_events),
+            ],
+            own_paths=[
+                event['dataset_path'] for event in journal_events if event.get('dataset_path')
+            ],
+        )
+        if parsed['n_foreign_sessions']:
+            logger.info(
+                '%s: %d sessions of other datasets left out.',
+                log_path,
+                parsed['n_foreign_sessions'],
+            )
         record['sources'].append('log')
-    journal_events = read_journal(dir_path / JOURNAL_FILENAME)
     if journal_events:
         # The sessions that the journal has are read from it: it says more than the log.
         from_journal = parse_journal(journal_events)
-        parsed = from_journal if parsed is None else merge_parsed(parsed, from_journal)
+        if parsed is None:
+            parsed = from_journal
+        else:
+            n_foreign = parsed['n_foreign_sessions']
+            parsed = merge_parsed(parsed, from_journal)
+            parsed['n_foreign_sessions'] = n_foreign
         record['sources'].append('journal')
     if parsed is not None:
-        saves = read_saves(dir_path)
         mark_persisted(parsed, saves)
         mark_superseded(parsed, dataset_id=dataset_id)
         # Which of the saved groups a person set, and which are still the sorter's.
@@ -382,6 +427,11 @@ def format_summary(summary):
             f'A person set the group of {counts["n_groups_confirmed"]} of these clusters, as far '
             "as the actions show: the others still have the sorter's group, or none."
         )
+    if counts.get('n_without_sorter_label'):
+        lines.append(
+            f"The sorter's label is not known for {counts['n_without_sorter_label']} of its "
+            f'{counts["n_initial"]} clusters: the sorter gave none, or a save no longer has it.'
+        )
     lines.append(
         f'Compared and left apart: {totals["n_compared_pairs"] - totals["n_compared_pairs_merged"]} '
         f'pairs of clusters; compared and merged: {totals["n_compared_pairs_merged"]}.'
@@ -409,14 +459,47 @@ def format_summary(summary):
 
 def read_replay(directory):
     """Yield `(record, split_spikes)` for every dataset of a replay set. The spikes are read
-    when they are asked for."""
+    when they are asked for.
+
+    The datasets are those that the summary lists: the records of an earlier run in the same
+    directory are of datasets that were sorted again, moved or left out since. Without a
+    summary, as when `phy curation-replay` was interrupted, every record is read.
+
+    """
     directory = Path(directory)
-    for path in sorted(directory.glob('*.json')):
-        if path.name == SUMMARY_FILENAME:
+    summary_path = directory / SUMMARY_FILENAME
+    paths = sorted(path for path in directory.glob('*.json') if path != summary_path)
+    if summary_path.exists():
+        with summary_path.open(encoding='utf8') as stream:
+            summary = json.load(stream)
+        if not isinstance(summary, dict) or not isinstance(summary.get('datasets'), list):
+            raise ValueError(
+                f'{summary_path} is not the summary of a replay set: run `phy curation-replay` '
+                'again.'
+            )
+        listed = sorted(directory / f'{row["dataset_id"]}.json' for row in summary['datasets'])
+        others = [path.name for path in paths if path not in listed]
+        if others:
+            logger.warning(
+                '%s: %d files that the last `phy curation-replay` did not write are left out '
+                '(%s).',
+                directory,
+                len(others),
+                ', '.join(others[:5]) + (', ...' if len(others) > 5 else ''),
+            )
+        paths = listed
+    for path in paths:
+        if not path.exists():
+            logger.warning('%s is missing: left out.', path)
             continue
         with path.open(encoding='utf8') as stream:
             record = json.load(stream)
-        if record.get('schema_version') != REPLAY_SCHEMA_VERSION:
+        if (
+            not isinstance(record, dict)
+            or record.get('schema_version') != REPLAY_SCHEMA_VERSION
+            or 'dataset_id' not in record
+            or 'truth' not in record
+        ):
             logger.warning('%s is not a replay record of this version: left out.', path)
             continue
         yield record, _SplitSpikes(path.with_suffix('.npz'))

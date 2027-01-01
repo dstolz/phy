@@ -88,6 +88,7 @@ from phy.utils.plugin import attach_plugins
 
 from ._classifier import (
     CONFIDENCE_COLUMN,
+    SORTER_LABEL_FIELD,
     SUGGESTION_COLUMN,
     has_unit_classifier,
     load_unit_classifier_session,
@@ -3293,6 +3294,11 @@ class BaseController:
     def _journal_context(self):
         """What the journal records of the dataset when a session starts."""
         context = {'dataset_path': str(self.dir_path)}
+        # A save keeps the labels of the current clusters only: the journal keeps those of the
+        # clusters that this session is about to merge or split.
+        sorter_labels = self.model.metadata.get(SORTER_LABEL_FIELD)
+        if sorter_labels:
+            context['sorter_labels'] = sorter_labels
         try:
             unit_classifier = self.unit_classifier
             if unit_classifier is not None:

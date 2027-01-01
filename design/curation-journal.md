@@ -41,7 +41,7 @@ Every event has `schema_version` (1), `session_id` (that of `phy_curation_histor
 
 | Type | Content |
 |---|---|
-| `session_start` | `session` (software versions), `dataset_id`, `dataset_path`, `classifier_model`, and `clusters`: every cluster with its number of spikes and its group, before any action |
+| `session_start` | `session` (software versions), `dataset_id`, `dataset_path`, `classifier_model`, `clusters`: every cluster with its number of spikes and its group, before any action, and `sorter_labels`: the `KSLabel` of the clusters, of which a save keeps only those of the clusters that are left |
 | `views` | The names of the views of the GUI |
 | `select` | `cluster_ids`, `similar_ids`, `rows` (what the cluster tables show of at most 8 of them), and `action` with `request_seq` when the selection follows from an action and a person did not make it. In Merge mode, `mode` is `merge`, `cluster_ids` is empty and `merge_ids` lists the clusters staged in the Merge View, whose `rows` are recorded: there is an event each time that they change |
 | `action_requested` | `name` and `args` of an action asked for in the GUI. A list longer than 20 is recorded as its length |
@@ -125,11 +125,15 @@ only when it is an initial cluster or a final cluster made of whole initial clus
 
 ### 4.3 Which actions count
 
+- `drop_foreign_sessions`: a log can hold the sessions of the datasets that the same process
+  opened afterwards. A session that says that its dataset is in another directory is left out,
+  unless the curation history or the journal shows that the dataset was there.
 - `mark_persisted`: the actions after the last save of a session, or of a session that never
-  saved, are not in the dataset.
-- `mark_superseded`: phy never reuses a cluster id, so a new cluster with an id already seen
-  means that the dataset was started over; a session of the journal made on another
-  `dataset_id` means the same. The sessions before are set aside.
+  saved, are not in the dataset. An action is undone only if a save kept its undo.
+- `mark_superseded`: phy never reuses the id of a saved cluster, so a new cluster with such an id
+  means that the dataset was started over. The ids of actions that were undone or not saved are
+  given again once the cache is cleared, and prove nothing. A session of the
+  journal made on another `dataset_id` means the same. The sessions before are set aside.
 - `reconcile`: the last group that the remaining actions set must be the saved one for 95% of
   the clusters, and the log must have at least as many merges as were saved.
 - `confirm_groups`: a saved group is a person's decision only when an action set it. A cluster
@@ -154,7 +158,8 @@ A file of proposals:
 - **Label**: right when it is the group that a person set. Clusters that were cut in two, or
   whose group nobody set, are not scored.
 - **Merge**: every pair of the clusters named is a proposal, right when both are in one saved
-  merge.
+  merge, also when spikes were taken out of the result afterwards. A pair with a cluster that
+  was cut in two and not merged is not scored.
 - **Split**: right when the cluster was split into several large parts. With `spike_ids`, the
   overlap with the spikes that the person took is reported.
 - Per kind: precision, recall, and precision with coverage above each confidence, with the

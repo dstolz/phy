@@ -14,6 +14,7 @@ the datasets and writes the results.
 
 """
 
+import ast
 import re
 from datetime import datetime, timezone
 
@@ -303,6 +304,8 @@ _TRIM = re.compile(
 _ACCEPT = re.compile(r'^Accepted (\d+) suggestions? with confidence >= (\S+)')
 _LASSO = re.compile(r'^Lasso has (\d+) points')
 _SESSION_ID = re.compile(r"'session_id': '([0-9a-fA-F-]+)'")
+# A Python string, as `repr` writes it.
+_SESSION_PATH = re.compile(r"""'dataset_path': ('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")""")
 _NUMPY_INT = re.compile(r'np\.\w+\((-?\d+)\)')
 
 # How long after its hint a split still takes the method of the hint, in seconds.
@@ -316,6 +319,12 @@ _SAME_ACTION = 1.0
 def _ids(text):
     """The cluster ids of a logged list, which may hold `np.int32(26)`."""
     return [int(x) for x in re.findall(r'-?\d+', _NUMPY_INT.sub(r'\1', text))]
+
+
+def _session_path(message):
+    """The dataset directory that the line of the start of a session gives, or None."""
+    found = _SESSION_PATH.search(message)
+    return ast.literal_eval(found.group(1)) if found else None
 
 
 def _utc_seconds(text, milliseconds):
@@ -348,10 +357,12 @@ class _LogReplay:
         self.last_history = None
         self.last_accept = None
 
-    def start_session(self, dated, session_id=None):
+    def start_session(self, dated, session_id=None, dataset_path=None):
         self.session = {
             'index': len(self.sessions),
             'session_id': session_id,
+            # Where the session says that its dataset is: see `drop_foreign_sessions`.
+            'dataset_path': dataset_path,
             'time_base': 'utc' if dated else 'time_of_day',
             't_start': None,
             't_end': None,
@@ -471,6 +482,7 @@ def parse_phy_log(lines, effort_cap=EFFORT_CAP):
         elif message.startswith('Curation session started'):
             found = _SESSION_ID.search(message)
             session_id = found.group(1) if found else None
+            dataset_path = _session_path(message)
             if (
                 session is not None
                 and session['time_base'] == base
@@ -479,8 +491,9 @@ def parse_phy_log(lines, effort_cap=EFFORT_CAP):
                 and not session['has_cache']
             ):
                 session['session_id'] = session_id
+                session['dataset_path'] = dataset_path
             else:
-                replay.start_session(dated, session_id)
+                replay.start_session(dated, session_id, dataset_path)
         elif message.startswith('Initialize joblib cache dir'):
             # Every curation session creates its cache once, whatever the log format.
             if session is None or session['time_base'] != base or session['has_cache']:
@@ -788,11 +801,6 @@ def _parse_journal_session(index, events, out, effort_cap):
             seqs[journal_event['seq']] = event
         elif kind in ('undo', 'redo'):
             target = seqs.get(journal_event.get('target_seq'))
-            if target is not None:
-                if kind == 'undo':
-                    target['undone'] = True
-                else:
-                    target.pop('undone', None)
             # One undo of a split that also set a group is one event for each.
             previous = out[-1] if out and out[-1]['session'] == index else None
             same = (
@@ -851,6 +859,7 @@ def parse_journal(journal_events, effort_cap=EFFORT_CAP):
     for event in out:
         if event['type'] in ('undo', 'redo'):
             event.pop('request_seq', None)
+    _mark_undone(out)
     return {
         'sessions': sessions,
         'events': out,
@@ -858,6 +867,94 @@ def parse_journal(journal_events, effort_cap=EFFORT_CAP):
         'n_repeated_lines': 0,
         'n_unparsed_lines': 0,
         'effort_cap': effort_cap,
+    }
+
+
+def _mark_undone(events):
+    """Set `undone` on the actions that were undone and not redone, in place.
+
+    An undo or a redo that no save kept changed nothing in the saved dataset: an action that
+    was saved, and undone afterwards without saving, is still there. Call this once the events
+    that no save kept are marked.
+
+    """
+    by_seq = {event['seq']: event for event in events}
+    for event in events:
+        event.pop('undone', None)
+    for event in events:
+        if event['type'] not in ('undo', 'redo') or event.get('target') is None:
+            continue
+        action = by_seq[event['target']]
+        if event.get('persisted') is False and action.get('persisted') is not False:
+            continue
+        if event['type'] == 'undo':
+            action['undone'] = True
+        else:
+            action.pop('undone', None)
+
+
+def _same_path_key(path):
+    return str(path).replace('\\', '/').rstrip('/').casefold()
+
+
+def drop_foreign_sessions(parsed, dataset_path, own_sessions=(), own_paths=()):
+    """Leave out the sessions of other datasets that a log holds.
+
+    phy wrote every dataset that a process opened after this one to the log of this one too.
+    Such a session says in which directory its dataset is. The directory of a dataset can be
+    moved, renamed or reached by another path, so a session is left out only when nothing
+    shows that it is one of this dataset.
+
+    Parameters
+    ----------
+    parsed : dict
+        The result of `parse_phy_log`, which is not changed.
+    dataset_path : str or Path
+        The directory of the dataset now.
+    own_sessions : iterable
+        Identifiers of sessions known to be of this dataset: those in its curation history
+        and in its journal, which no other dataset writes to.
+    own_paths : iterable
+        Other directories known to have held this dataset.
+
+    Returns
+    -------
+    parsed : dict
+        The same without the sessions of other datasets, with `n_foreign_sessions`.
+
+    """
+    own_sessions = set(own_sessions)
+    paths = {_same_path_key(path) for path in (dataset_path, *own_paths)}
+    located = [session for session in parsed['sessions'] if session.get('dataset_path')]
+    # The dataset itself started its log: the first session that says where it is is its own.
+    paths.update(
+        _same_path_key(session['dataset_path'])
+        for k, session in enumerate(located)
+        if k == 0 or session['session_id'] in own_sessions
+    )
+    foreign = {
+        session['index']
+        for session in located
+        if session['session_id'] not in own_sessions
+        and _same_path_key(session['dataset_path']) not in paths
+    }
+    sessions = [session for session in parsed['sessions'] if session['index'] not in foreign]
+    new_index = {session['index']: index for index, session in enumerate(sessions)}
+    kept = [event for event in parsed['events'] if event['session'] in new_index]
+    new_seq = {event['seq']: seq for seq, event in enumerate(kept)}
+    events = [
+        {**event, 'seq': new_seq[event['seq']], 'session': new_index[event['session']]}
+        for event in kept
+    ]
+    for event in events:
+        if event.get('target') is not None:
+            # An action and its undo are in the same session.
+            event['target'] = new_seq[event['target']]
+    return {
+        **parsed,
+        'sessions': [{**session, 'index': new_index[session['index']]} for session in sessions],
+        'events': events,
+        'n_foreign_sessions': len(foreign),
     }
 
 
@@ -917,7 +1014,8 @@ def mark_persisted(parsed, saves):
     A session that has an identifier wrote every one of its saves to the curation history:
     its events after its last save, or all of them if it never saved, get `persisted: False`.
     Nothing is known about the older sessions, whose events are left as they are, and the
-    sessions read from the journal are marked already, by `parse_journal`.
+    sessions read from the journal are marked already, by `parse_journal`. An action that a
+    save kept is then `undone` only if a save kept its undo too.
 
     """
     last_save = {}
@@ -937,6 +1035,7 @@ def mark_persisted(parsed, saves):
             limit = by_index[event['session']]
             if limit is None or event['t'] > limit + 1.0:
                 event['persisted'] = False
+    _mark_undone(parsed['events'])
     return parsed
 
 
@@ -949,6 +1048,10 @@ def mark_superseded(parsed, dataset_id=None):
     recording again or by restoring the sorter's output: the earlier sessions are about
     clusters that no longer exist. Their events get `persisted: False` and `superseded: True`.
 
+    The last id is remembered in the cache of the dataset, and is the highest id of the saved
+    clusters once the cache was cleared. phy then gives again the ids of the clusters that were
+    not saved, of actions that were undone or that no save kept: those ids prove nothing.
+
     A session of the journal says on which dataset it was made: with `dataset_id`, the
     identifier of the dataset as it is now, a session made on another one is superseded too,
     with every session before it.
@@ -957,16 +1060,27 @@ def mark_superseded(parsed, dataset_id=None):
 
     """
     highest = -1
+    # Whether the clusters shown may be those of an action that is not in the saved dataset.
+    unsaved = False
     resets = []
+    session_index = None
     for event in parsed['events']:
+        if event['session'] != session_index:
+            # A new session shows the saved clusters.
+            session_index, unsaved = event['session'], False
         made = event.get('added') if event['type'] == 'merge' else event.get('new_cluster')
         if made is not None and made <= highest:
             resets.append(event['session'])
-            highest = -1
-        mentioned = [*event.get('cluster_ids', ()), *event.get('deleted', ())]
-        if made is not None:
-            mentioned.append(made)
-        highest = max([highest, *mentioned])
+            highest, unsaved = -1, False
+        kind, kept = event['type'], _kept(event)
+        if not unsaved or (kept and kind in ('label', 'merge', 'split')):
+            highest = max([highest, *event.get('cluster_ids', ()), *event.get('deleted', ())])
+        if kind in ('merge', 'split'):
+            # A saved one replaces what was shown of an action that is not.
+            unsaved = not kept
+        if kept and made is not None:
+            # Every id given before is lower.
+            highest = max(highest, made)
     first_live = max(resets, default=0)
     if dataset_id is not None:
         for session in parsed['sessions']:
@@ -1226,7 +1340,7 @@ def effort_summary(parsed):
     The categories are the groups (`noise`, `good`, `mua`, `unsorted`), `label` for another
     label, `merge`, `split`, `undo` (with redo) and `accept_suggestions`. The time of an
     action is the time worked since the previous one. `n_undone` counts the actions that
-    were undone, which are part of the work all the same.
+    were undone, as saved, which are part of the work all the same.
 
     """
     categories = {}

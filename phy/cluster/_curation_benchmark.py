@@ -86,7 +86,7 @@ class DatasetTruth:
     def __init__(self, record):
         truth = record['truth']
         self.units = {unit['id']: unit for unit in truth['initial_units']}
-        # A cluster that was cut in two has no group of its own, and cannot be merged whole.
+        # A cluster that was cut in two has no group of its own.
         self.whole = {c for c, unit in self.units.items() if not unit['split']}
         # Only the groups that a person set, where the actions of the dataset are known: a
         # cluster that nobody touched still has the group that the sorter gave it.
@@ -99,6 +99,9 @@ class DatasetTruth:
         for merge in truth['merges']:
             ids = sorted(merge['initial_ids'])
             self.merge_pairs.update((a, b) for k, a in enumerate(ids) for b in ids[k + 1 :])
+        # A merged cluster went to the merge almost whole, even when the person took enough
+        # spikes out of the result afterwards for it to count as split.
+        self.mergeable = self.whole.union(*(merge['initial_ids'] for merge in truth['merges']))
         self.split_units = {c for c, unit in self.units.items() if unit['split']}
         self.trimmed_units = {c for c, unit in self.units.items() if unit['trimmed']}
         self.split_parts = {
@@ -136,8 +139,8 @@ def proposal_outcomes(truth, proposals, split_spikes=None):
         is the group that the person gave. When several proposals are about the same item,
         the most confident one is scored.
     n_unscorable : int
-        The items about clusters that do not exist, that the person cut in two, or that the
-        person gave no group.
+        The items about clusters that do not exist, that the person cut in two (and, for a
+        merge, did not merge), or that the person gave no group.
 
     """
     best = {}
@@ -167,7 +170,7 @@ def proposal_outcomes(truth, proposals, split_spikes=None):
             ids = sorted(unit_ids)
             for k, a in enumerate(ids):
                 for b in ids[k + 1 :]:
-                    if a not in truth.whole or b not in truth.whole:
+                    if a not in truth.mergeable or b not in truth.mergeable:
                         n_unscorable += 1
                         continue
                     add('merge', (a, b), confidence, (a, b) in truth.merge_pairs)

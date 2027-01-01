@@ -151,12 +151,16 @@ def ks_label_proposals(records):
     return proposals
 
 
-def classifier_proposals(records, groups, config_dir=None, echo=None):
+def classifier_proposals(records, groups, config_dir=None, echo=None, group_by=None):
     """The group that the unit classifier suggests for every cluster, by a model that was
     trained without the dataset and without the datasets of the same group of recordings.
 
     The training data hold the clusters as they were saved. A cluster of the sorter takes the
     suggestion of the saved cluster that holds it, unless it was cut in two.
+
+    `groups` has the datasets of the replay set. With `group_by`, the other datasets of the
+    training data get their group from their own path, and those that do not say where they
+    were are left out: they could be recordings of the animal that is scored.
 
     """
     from phy.cluster._unit_classifier import (
@@ -172,6 +176,21 @@ def classifier_proposals(records, groups, config_dir=None, echo=None):
     store = store_dir(config_dir)
     entries, _ = read_dataset_entries(store)
     settings = read_settings(store)
+    if group_by:
+        others = [entry for entry in entries if entry.dataset_id not in groups]
+        unknown = {e.dataset_id for e in others if not e.metadata.get('dataset_path')}
+        if unknown:
+            (echo or logger.warning)(
+                f'{len(unknown)} datasets of the training data do not say where they were: left '
+                'out, as their group of recordings is not known.'
+            )
+        entries = [entry for entry in entries if entry.dataset_id not in unknown]
+        located = [
+            {'dataset_id': e.dataset_id, 'dataset_path': e.metadata['dataset_path']}
+            for e in others
+            if e.dataset_id not in unknown
+        ]
+        groups = {**group_names(located, group_by), **groups}
     data = training_set(entries, settings['options']['correction_weight'])
     if not len(data.y):
         raise ValueError(f'The unit classifier has no training data in {store}.')
@@ -283,12 +302,40 @@ def amplitude_dip_proposals(records):
     return proposals
 
 
-def baseline_proposals(name, records, groups, config_dir=None, echo=None):
+def _has_same_files(record):
+    """Whether the directory of a dataset still holds the sorting that was replayed: the same
+    clusters of the sorter, with the same numbers of spikes."""
+    dir_path = Path(record['dataset_path'])
+    # The names that phylib reads.
+    for pattern in ('spike_templates.npy', 'spikes.templates*.npy'):
+        for path in sorted(dir_path.glob(pattern)):
+            ids, counts = np.unique(np.load(path), return_counts=True)
+            return dict(zip(ids.tolist(), counts.tolist())) == {
+                unit['id']: unit['n_spikes'] for unit in record['truth']['initial_units']
+            }
+    return False
+
+
+def baseline_proposals(name, records, groups, config_dir=None, echo=None, group_by=None):
     """Return the proposals of one of `BASELINES`."""
     if name == 'ks-label':
         return ks_label_proposals(records)
     if name == 'classifier':
-        return classifier_proposals(records, groups, config_dir=config_dir, echo=echo)
+        return classifier_proposals(
+            records, groups, config_dir=config_dir, echo=echo, group_by=group_by
+        )
+    if name in ('similarity', 'amplitude-dip'):
+        # They read the files of the datasets as they are now.
+        same = []
+        for record in records:
+            if _has_same_files(record):
+                same.append(record)
+            else:
+                (echo or logger.warning)(
+                    f'{record["dataset_path"]}: no {name} proposals, as it no longer holds the '
+                    'sorting of the replay set. Run `phy curation-replay` again.'
+                )
+        records = same
     if name == 'similarity':
         return similarity_proposals(records)
     if name == 'amplitude-dip':
@@ -516,7 +563,9 @@ def curation_benchmark(
         + ('.' if group_by else ' (each dataset is its own group: see --group-by).')
     )
     for name in baselines:
-        items = baseline_proposals(name, records, groups, config_dir=config_dir, echo=echo)
+        items = baseline_proposals(
+            name, records, groups, config_dir=config_dir, echo=echo, group_by=group_by
+        )
         sources.append((name, items))
         if write_baselines is not None:
             write_proposals(Path(write_baselines) / f'{name}.json', items, name)
@@ -535,6 +584,15 @@ def curation_benchmark(
         report['sources'][name] = result
         for line in format_result(name, result, target_precision):
             echo(line)
+        if name == 'ks-label':
+            units = [unit for record in records for unit in record['truth']['initial_units']]
+            n_unknown = sum(unit['sorter_label'] is None for unit in units)
+            result['n_without_sorter_label'] = n_unknown
+            if n_unknown:
+                echo(
+                    f"  The sorter's label is not known for {n_unknown} of {len(units)} clusters: "
+                    'they have no proposal, and count in the recall.'
+                )
     if output is not None:
         write_json_atomic(output, report)
         echo('')

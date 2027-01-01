@@ -235,11 +235,13 @@ It writes `<dataset id>.json` and `<dataset id>.npz` for every dataset and `summ
 the `--output` directory, which must be outside the datasets, and nothing in the dataset
 directories. It prints one line per dataset, then the totals and a table of the actions and of
 the hours worked by kind of action. The time of an action is the time since the previous one,
-in which a gap between two log lines counts for at most two minutes.
+in which a gap between two log lines counts for at most two minutes. A replay set is the
+datasets of the last run: `curation-benchmark` leaves out the other files of the directory, such
+as the record of a recording that was sorted again since.
 
 The log is used only where it agrees with the saved state. The command sets aside the sessions
-that no save kept and those made before a dataset was sorted again, and says for which datasets
-the rest of the log disagrees with the saved files. `--recursive` works as for
+that no save kept, those of other datasets that phy wrote to the log of this one, and those made
+before a dataset was sorted again, and says for which datasets the rest of the log disagrees with the saved files. `--recursive` works as for
 `classifier-train`: every `params.py` below a directory is taken, and read only if its
 directory holds `spike_clusters.npy`.
 
@@ -277,15 +279,19 @@ The baselines are what phy can already propose, for a new method to beat:
 
 | Baseline | Proposes |
 |---|---|
-| `ks-label` | The sorter's label of every cluster, as its group |
+| `ks-label` | The sorter's label of every cluster, as its group. A save keeps the labels of the current clusters only: those of the clusters merged or split come from the curation journal, and the report says how many are not known |
 | `classifier` | The group that the [unit classifier](#unit-classifier) suggests, by a model trained without the dataset |
 | `similarity` | A merge of every pair of clusters whose templates the sorter finds similar |
 | `amplitude-dip` | A split of every cluster whose spike amplitudes are not unimodal |
 
+`similarity` and `amplitude-dip` read the files of the datasets, and propose nothing for a
+dataset that was sorted again or moved since the replay.
+
 `--group-by` is a regular expression that finds, in the path of a dataset, the recordings that
 belong together, such as the name of the animal. Consecutive sessions of one animal hold the
 same neurons, so the `classifier` baseline is trained without any dataset of the same group,
-and the report gives the precision of the group of recordings in which it is lowest.
+also those of the training data that are not in the replay set, and the report
+gives the precision of the group of recordings in which it is lowest.
 `--write-baselines DIR` writes the proposals of the baselines, which also serve as examples of
 the file format. `--output` writes the whole report as JSON.
 
