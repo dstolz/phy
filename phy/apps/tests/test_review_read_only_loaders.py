@@ -125,7 +125,7 @@ def test_view_reports_missing_templates(dataset, tempdir, groups, missing):
         controller = Bunch(dir_path=dataset.parent, model=model)
         curation = (model.spike_clusters, model.metadata['group'])
         with raises(ValueError, match='has a template'):
-            UnitMatchMixin._unit_match_compute(
+            UnitMatchMixin._unit_match_sessions(
                 controller, curation, other_params, um.MatchParams(), groups, lambda message: None
             )
     finally:

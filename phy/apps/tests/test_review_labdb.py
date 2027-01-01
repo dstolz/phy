@@ -162,7 +162,7 @@ def test_reading_an_unread_save_gives_way_to_a_save(world, monkeypatch, no_delay
     assert world.pending.entries() == []
 
 
-def test_the_controller_says_when_a_save_writes():
+def test_the_controller_says_when_a_save_writes(tmp_path):
     from ..base import BaseController
 
     steps = []
@@ -181,6 +181,7 @@ def test_the_controller_says_when_a_save_writes():
     class Controller:
         _labdb = Context()
         model = Model()
+        dir_path = cache_dir = tmp_path
         _sorter_metrics = ()
         supervisor = type('S', (), {'clustering': type('C', (), {'cluster_ids': []})})
 

@@ -84,7 +84,7 @@ def test_isi_range_prompts_are_in_ms(qtbot, gui, monkeypatch):
     v.x_min, v.x_max = 0.002, 0.040
     defaults = []
 
-    def accept(title, docstring, default=None):
+    def accept(title, docstring, default=None, **kwargs):
         defaults.append(default())
         return (defaults[-1],)
 
