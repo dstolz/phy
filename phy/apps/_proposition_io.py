@@ -39,12 +39,18 @@ def read_json_mapping(path, *, missing_ok=False):
     """Read one JSON object, optionally treating a missing file as absent."""
     path = Path(path)
     try:
-        with path.open(encoding='utf8') as stream:
-            value = json.load(stream)
+        data = path.read_bytes()
     except FileNotFoundError:
         if missing_ok:
             return None
         raise
+    return _parse_json_mapping(data, path)
+
+
+def _parse_json_mapping(data, path):
+    """The JSON object that DATA, the bytes read from *path*, holds."""
+    try:
+        value = json.loads(data.decode('utf8'))
     except json.JSONDecodeError as e:
         raise ValueError(f'Invalid JSON in {path.name}: {e.msg}.') from e
     if not isinstance(value, dict):
@@ -56,8 +62,14 @@ def load_proposition_documents(dataset_dir):
     """Load optional dataset-local proposition input and review sidecar."""
     dataset_dir = Path(dataset_dir)
     curation_path = dataset_dir / CURATION_FILENAME
-    curation = read_json_mapping(curation_path, missing_ok=True)
-    digest = file_sha256(curation_path) if curation is not None else None
+    # One read: the digest kept is that of the very bytes the propositions come from.
+    try:
+        data = curation_path.read_bytes()
+    except FileNotFoundError:
+        curation = digest = None
+    else:
+        curation = _parse_json_mapping(data, curation_path)
+        digest = hashlib.sha256(data).hexdigest()
     review = read_json_mapping(dataset_dir / REVIEW_FILENAME, missing_ok=True)
     return PropositionDocuments(curation, digest, review)
 

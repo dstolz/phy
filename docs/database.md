@@ -92,6 +92,11 @@ The save is named after the line phy appends to `phy_curation_history.jsonl`, so
 pipeline, which also records a phy save when it next looks at the folder, and phy do not make two
 records of one save: the database keeps one.
 
+A save that comes while the files of the one before are still being read stops the reading: it
+waits only for the piece of a file being read, and the two saves are one record, of the later one.
+The curation journal, which grows while you work, is recorded with the bytes it had when it was
+read.
+
 Several saves made in quick succession, before the first one's files were read, are one record, of
 the last save.
 
@@ -111,6 +116,10 @@ phy db-send
 ```
 
 which prints one line per save. Waiting saves are sent oldest first.
+
+When a saved file cannot be read (another program holds it, or a share dropped), phy tries again
+a few times and then keeps the save in the same folder. It is read and sent later, provided the
+files are still as the save left them; otherwise it stays there, marked as refused.
 
 A record the database refuses stays in that folder with the database's reason. It is not changed,
 not dropped and not sent again by itself; `phy db-browse` and `phy db-send` say that it is there.

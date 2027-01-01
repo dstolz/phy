@@ -14,7 +14,7 @@ import math
 import os
 import shutil
 from collections import OrderedDict
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import partial, wraps
 from numbers import Integral
 from operator import itemgetter
@@ -202,6 +202,22 @@ _COMPUTED_COLUMNS = (
 # ------------------------------------------------------------------------------
 # Utils
 # ------------------------------------------------------------------------------
+
+
+def _writes_saved_files(write):
+    """Tell the lab-database context while a save handler writes files of the dataset.
+
+    It may be reading the files of the save before, and Windows does not let an open file
+    be replaced (see `phy.apps._labdb.Context.writing`).
+    """
+
+    @wraps(write)
+    def wrapped(self, *args, **kwargs):
+        writing = getattr(getattr(self, '_labdb', None), 'writing', None)
+        with writing() if writing is not None else nullcontext():
+            return write(self, *args, **kwargs)
+
+    return wrapped
 
 
 def _concatenate_parents_attributes(cls, name):
@@ -3653,6 +3669,7 @@ class BaseController:
             except Exception:
                 logger.warning('Lab database: the save could not be queued.', exc_info=True)
 
+    @_writes_saved_files
     def on_save_clustering(self, sender, spike_clusters, groups, *labels):
         """Save the modified data.
 
@@ -3695,6 +3712,7 @@ class BaseController:
         if problems:
             raise OSError('the clusters and their labels are saved, but ' + '; '.join(problems))
 
+    @_writes_saved_files
     def on_save_proposition_reviews(self, sender, mapping):
         """Atomically save phy-owned review state after cluster assignments.
 

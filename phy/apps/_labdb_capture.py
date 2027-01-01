@@ -24,6 +24,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+from phy.cluster._journal import JOURNAL_FILENAME
+
 logger = logging.getLogger(__name__)
 
 # -----------------------------------------------------------------------------
@@ -60,9 +62,17 @@ MAX_SPIKE_CLUSTERS_BYTES = 16 * 2**20
 # and workstations do not share a clock).
 MTIME_SLACK_S = 2.0
 
+# Files that phy only ever appends to, and that grow while a person works (the journal,
+# at every selection): the bytes they had at a moment stay what they were.
+APPEND_ONLY = (JOURNAL_FILENAME,)
+
 
 class NotKnownError(Exception):
     """A value that could not be found out, with the reason."""
+
+
+class SaveBeganError(Exception):
+    """The reading of the files was stopped because a save is about to write them."""
 
 
 # -----------------------------------------------------------------------------
@@ -214,13 +224,19 @@ def list_folder(folder):
     return listed
 
 
-def sha256_file(path, chunk=8 * 2**20):
-    """(SHA-256 as lower-case hex, bytes read) of a file, read a piece at a time."""
+def sha256_file(path, chunk=8 * 2**20, stop=None, limit=None):
+    """(SHA-256 as lower-case hex, bytes read) of a file, read a piece at a time.
+
+    STOP is asked before each piece: when it says yes, the file is closed and
+    `SaveBeganError` is raised. With LIMIT, only that many first bytes are read.
+    """
     digest = hashlib.sha256()
     read = 0
     with open(str(path), 'rb') as f:
         while True:
-            piece = f.read(chunk)
+            if stop is not None and stop():
+                raise SaveBeganError(str(path))
+            piece = f.read(chunk if limit is None else min(chunk, limit - read))
             if not piece:
                 break
             digest.update(piece)
@@ -246,11 +262,15 @@ def touched_files(folder, before=None, since=None):
     return sorted(name for name, (_, mtime_ns) in now.items() if mtime_ns >= floor)
 
 
-def capture_files(folder, names):
+def capture_files(folder, names, stop=None, sizes=None):
     """Hash the files NAMES of FOLDER: a list of {name, size_bytes, sha256, mtime_ns}.
 
     A file that is gone is left out. A file that changed while it was read raises
     `NotKnownError`: its hash would be of bytes that were never one state of the file.
+    A file of `APPEND_ONLY` may grow meanwhile: its first bytes, as many as it had when
+    the reading began (or as SIZES gives for it), are the ones hashed.
+
+    STOP is passed to `sha256_file`, which says what it does.
     """
     folder = Path(folder)
     files = []
@@ -260,18 +280,24 @@ def capture_files(folder, names):
             before = path.stat()
         except FileNotFoundError:
             continue
-        sha256, read = sha256_file(path)
+        size = before.st_size
+        options = {} if stop is None else {'stop': stop}
+        if name in APPEND_ONLY:
+            size = options['limit'] = (sizes or {}).get(name, size)
+        sha256, read = sha256_file(path, **options)
         after = path.stat()
-        if (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns) or (
-            read != after.st_size
-        ):
+        if name in APPEND_ONLY:
+            changed = after.st_size < size
+        else:
+            changed = (before.st_size, before.st_mtime_ns) != (after.st_size, after.st_mtime_ns)
+        if changed or read != size:
             raise NotKnownError(f'{name} changed while it was read')
         files.append(
             {
                 'name': name,
-                'size_bytes': after.st_size,
+                'size_bytes': size,
                 'sha256': sha256,
-                'mtime_ns': after.st_mtime_ns,
+                'mtime_ns': before.st_mtime_ns,
             }
         )
     return files

@@ -35,8 +35,10 @@ import time
 from pathlib import Path
 
 from ._labdb_capture import (
+    APPEND_ONLY,
     NotKnownError,
     Pending,
+    SaveBeganError,
     build_record,
     capture_files,
     label_counts,
@@ -62,6 +64,9 @@ PIPELINE_NAME = 'phy'
 CURATED_TAG = 'stage:curated'
 SORT_FILE = 'spike_times.npy'  # every sort has it, and phy never rewrites it
 WAIT_AFTER_CLOSE_S = 120
+READ_RETRY_DELAYS_S = (0.5, 2.0, 5.0)  # a saved file that cannot be read is tried again
+WAIT_FOR_READ_S = 10  # the longest a save waits for a file being read to be closed
+WAIT_FOR_SAVED_S = 60  # the longest a save that wrote its files takes to say it succeeded
 
 
 # -----------------------------------------------------------------------------
@@ -133,8 +138,9 @@ def read_sorts(db):
     - **A sort folder** is the folder of a present file named `spike_times.npy`; the
       event that produced that file is the sort, and its `pipeline_name` the sorter.
     - **A curation** is an analysis event whose `pipeline_name` is exactly `phy`, in the
-      sort's session. When a session has more than one sort, a curation belongs to the
-      sort its `attributes.sort_event_id` names; when it names none of them, to the
+      sort's session. A curation belongs to the sort its `attributes.sort_event_id`
+      names, and to none when it names a sort that is not there (one that was sorted
+      again, or whose folder is gone). A curation that names no sort belongs to the
       latest sort that occurred no later than the curation (to none when every sort of
       the session occurred later).
     - **Status** is `Curated` when the sort has a curation, else `Sorted`; `curated_at`
@@ -206,12 +212,11 @@ def _sort_of(curation, sorts):
         return None
     attributes = curation.get('attributes')
     named = attributes.get('sort_event_id') if isinstance(attributes, dict) else None
-    for row in sorts:
-        if named and row['sort_event_id'] == str(named):
-            return row
-    if len(sorts) == 1:
-        return sorts[0]
+    if named:
+        return next((r for r in sorts if r['sort_event_id'] == str(named)), None)
     when = curation.get('occurred_at')
+    if len(sorts) == 1 and (when is None or sorts[0]['sort_occurred_at'] is None):
+        return sorts[0]  # nothing says that the only sort came after it
     earlier = [
         r
         for r in sorts
@@ -372,6 +377,44 @@ class _RefusedError(Exception):
     """A save that must not be sent as it is, with the reason for a person."""
 
 
+class _UnreadError(Exception):
+    """The files of a save still cannot be read: it waits, and does not hold up others."""
+
+
+def _read_unread(capture, reading=None, stop=None):
+    """The files of a save that could not be read when it was made, read now.
+
+    Only files that still have the size and time they had then are the save's files.
+    READING is the lock to hold meanwhile and STOP says when to stop, for a save (see
+    `Context.writing`).
+    """
+    folder, seen = Path(capture['unread']['folder']), capture['unread']['files']
+    changed = 'its files could not be read when it was saved, and '
+    if seen is None:
+        raise _RefusedError(changed + 'which they were is not known; save the sort again')
+
+    def check(now):
+        for name, (size, mtime_ns) in seen.items():
+            there = now.get(name)
+            if there is not None and name in APPEND_ONLY and there[0] >= size:
+                continue
+            if there != (size, mtime_ns):
+                raise _RefusedError(changed + f'{name} has changed since')
+
+    try:
+        with reading or contextlib.nullcontext():
+            check(list_folder(folder))
+            sizes = {name: size for name, (size, _) in seen.items()}
+            files = capture_files(folder, list(seen), stop, sizes=sizes)
+        # Another program may have saved while the first of them were read.
+        check({f['name']: (f['size_bytes'], f['mtime_ns']) for f in files})
+        return files
+    except SaveBeganError as e:
+        raise _UnreadError('another save began') from e
+    except (OSError, NotKnownError) as e:
+        raise _UnreadError(_reason(e)) from e
+
+
 def _present_files(db, context):
     """{name: row} of the files the database has as present directly in the sort's folder."""
     folder = context['folder'].strip('/')
@@ -484,17 +527,22 @@ def _tag_curated(db, context):
     return ''
 
 
-def _send_entry(db, pending, entry):
+def _send_entry(db, pending, entry, reading=None, stop=None):
     """Send one waiting save. Returns {event_id, state, message}; never raises.
 
     `state` is `'recorded'` (the entry is gone), `'nothing'` (every file is in the
     database already: no record is needed, the entry is gone), `'waiting'` (the database
-    could not be reached) or `'failed'` (it refused: the entry stays, with the reason).
+    could not be reached, or the files of a save that could not be read still cannot:
+    then `blocks` is False) or `'failed'` (it refused: the entry stays, with the reason).
     """
     capture = entry['capture']
     event_id = entry['event_id']
     try:
         if entry.get('record') is None:
+            if 'unread' in capture:
+                capture['files'] = _read_unread(capture, reading, stop)
+                del capture['unread']
+                pending.save(entry)
             present = _present_files(db, capture['context'])
             later = _recorded_later(db, capture, present)
             if later:
@@ -527,18 +575,23 @@ def _send_entry(db, pending, entry):
             if added:
                 message += f'; {added} file(s) that record did not name were added to it'
     except Exception as e:
-        waiting = _is_outage(e)
+        unread = isinstance(e, _UnreadError)
+        waiting = unread or _is_outage(e)
         entry['state'] = 'waiting' if waiting else 'failed'
         entry['reason'] = _reason(e)
         try:
             pending.save(entry)
         except OSError:
             logger.warning('Lab database: %s could not be kept.', pending.path(event_id))
+        if unread:
+            said = 'its files could not be read: '
+        else:
+            said = 'the database could not be reached: ' if waiting else 'refused: '
         return {
             'event_id': event_id,
             'state': entry['state'],
-            'message': ('the database could not be reached: ' if waiting else 'refused: ')
-            + entry['reason'],
+            'message': said + entry['reason'],
+            'blocks': not unread,
         }
     said = _tag_curated(db, capture['context'])
     if said:
@@ -552,13 +605,14 @@ def _send_entry(db, pending, entry):
     }
 
 
-def send_pending(db=None, connect=None, pending=None, retry_failed=False):
+def send_pending(db=None, connect=None, pending=None, retry_failed=False, reading=None, stop=None):
     """Send the saves of this computer that wait, oldest first. Returns one result each.
 
     DB is an open client; without one, CONNECT() (default: `connect`) opens one for the
     time of the call, and only when something waits. A save the database refused before
     is left alone unless RETRY_FAILED. When the database cannot be reached the rest
-    keep their order and wait. Never raises.
+    keep their order and wait. READING and STOP are for the files of a save that could
+    not be read before (see `_read_unread`). Never raises.
     """
     pending = pending if pending is not None else Pending()
     connect = connect if connect is not None else globals()['connect']
@@ -577,10 +631,10 @@ def send_pending(db=None, connect=None, pending=None, retry_failed=False):
             ]
     try:
         for entry in entries:
-            result = _send_entry(db, pending, entry)
+            result = _send_entry(db, pending, entry, reading, stop)
             results.append(result)
             logger.info('Lab database: save %s: %s.', result['event_id'], result['message'])
-            if result['state'] == 'waiting':
+            if result['state'] == 'waiting' and result.get('blocks', True):
                 break
     finally:
         if own:
@@ -626,6 +680,10 @@ class Context:
         self._working = False  # a thread of this object is dealing with the queue
         self._idle = threading.Event()
         self._idle.set()
+        self._files = threading.Lock()  # held while files are read, and while a save writes
+        self._writing = threading.Event()  # a save writes, or is about to
+        self._written = threading.Event()  # a save wrote its files, `saved` is to follow
+        self._unread = []  # the pending entries of saves whose files could not be read
         self._opened_at = time.time()
         try:
             # What the folder held when it was opened: a file with another size or time
@@ -634,12 +692,31 @@ class Context:
         except OSError:
             self._before = None
 
+    @contextlib.contextmanager
+    def writing(self):
+        """Held by the controller while a save writes the files of the folder.
+
+        Windows does not let a file be replaced while it is open, so the reading stops
+        and closes its file at the next piece, and starts again after the save.
+        """
+        self._writing.set()
+        held = self._files.acquire(timeout=WAIT_FOR_READ_S)  # a stalled share: go on
+        try:
+            self._written.clear()
+            yield
+            self._written.set()
+        finally:
+            if held:
+                self._files.release()
+            self._writing.clear()
+
     def saved(self, history, session):
         """A save succeeded. HISTORY is the line appended for it (or None), SESSION the
         controller's curation session. Returns at once."""
         with self._lock:
             self._idle.clear()
             self._queue.put({'history': history, 'session': dict(session or {})})
+            self._written.clear()
             if not self._working:
                 # No thread exists until a save is given: a controller that was not
                 # opened from the browser has no context and never gets here.
@@ -664,6 +741,26 @@ class Context:
             except Exception:
                 logger.warning('Lab database: a save could not be recorded.', exc_info=True)
 
+    def _another_follows(self):
+        """Whether another save follows, once none is writing.
+
+        From its first write to its `saved`, the files are no longer those of the save
+        before: read then, they would be recorded under that save's name and time.
+        """
+        until = None
+        while self._queue.empty():
+            if self._writing.is_set():
+                until = None
+            elif not self._written.is_set():
+                break
+            else:
+                until = until or time.monotonic() + WAIT_FOR_SAVED_S
+                if time.monotonic() > until:
+                    self._written.clear()  # the save failed after it wrote its files
+                    break
+            time.sleep(0.05)
+        return not self._queue.empty()
+
     def _capture(self, job):
         """The pending entry of a save, or None when there is nothing to record."""
         started = job['session'].get('session_started_at')
@@ -671,27 +768,67 @@ class Context:
             since = parse_time(started).timestamp()
         except (TypeError, ValueError):
             since = self._opened_at
-        files = None
-        for attempt in (1, 2):
+        changed = failed = 0
+        while True:
+            if self._another_follows():
+                logger.info('Lab database: another save follows, the two are recorded as one.')
+                return None
             try:
-                names = touched_files(self.dir_path, before=self._before, since=since)
-                files = capture_files(self.dir_path, names)
+                with self._files:
+                    if self._writing.is_set() or self._written.is_set() or self._queue.qsize():
+                        continue  # a save came first
+                    names = touched_files(self.dir_path, before=self._before, since=since)
+                    files = capture_files(self.dir_path, names, self._writing.is_set)
                 break
+            except SaveBeganError:
+                continue
             except NotKnownError as e:
-                if attempt == 2 or not self._queue.empty():
+                changed += 1
+                if changed == 2 or not self._queue.empty():
                     logger.warning(
                         'Lab database: this save is not recorded, its files kept changing (%s).', e
                     )
                     return None
                 time.sleep(0.5)
+            except OSError as e:
+                if failed == len(READ_RETRY_DELAYS_S):
+                    logger.warning('Lab database: the saved files cannot be read (%s).', e)
+                    return self._keep_unread(job, since)
+                time.sleep(READ_RETRY_DELAYS_S[failed])
+                failed += 1
         if not files:
             logger.info('Lab database: the save changed no file, nothing to record.')
             return None
         capture = new_capture(self.facts, job['session'], job['history'], files)
         entry = self.pending.add(capture)
+        self._drop_unread()
         if self._before is not None:
             for f in files:
                 self._before[f['name']] = (f['size_bytes'], f['mtime_ns'])
+        return entry
+
+    def _drop_unread(self):
+        """Remove the entries of earlier saves that are still unread: a later entry names
+        every file they name. One that was read since is a save of its own, and stays."""
+        for entry in self.pending.entries() if self._unread else ():
+            if entry['event_id'] in self._unread and 'unread' in entry['capture']:
+                self.pending.remove(entry['event_id'])
+        self._unread = []
+
+    def _keep_unread(self, job, since):
+        """A pending entry for a save whose files cannot be read now: `db-send` reads them."""
+        try:
+            now = list_folder(self.dir_path)
+            names = touched_files(self.dir_path, before=self._before, since=since)
+            seen = {name: now[name] for name in names if name in now}
+        except OSError:
+            seen = None
+        capture = new_capture(self.facts, job['session'], job['history'], [])
+        capture['unread'] = {'folder': str(self.dir_path), 'files': seen}
+        entry = self.pending.add(capture)
+        if seen is not None:
+            self._drop_unread()
+        self._unread.append(entry['event_id'])
         return entry
 
     def _record(self, job):
@@ -701,7 +838,12 @@ class Context:
         entry = self._capture(job)
         if entry is None:
             return
-        results = send_pending(connect=self._connect, pending=self.pending)
+        results = send_pending(
+            connect=self._connect,
+            pending=self.pending,
+            reading=self._files,
+            stop=self._writing.is_set,
+        )
         self.results.extend(results)
         for result in results:
             if result['state'] in ('waiting', 'failed'):
