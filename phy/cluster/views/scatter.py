@@ -122,14 +122,15 @@ class ScatterView(MarkerSizeMixin, LassoMixin, ManualClusteringView):
     def plot(self, **kwargs):
         """Update the view with the current cluster selection."""
         bunchs = self.get_clusters_data()
-        # Hide the visual if there is no data.
-        if not bunchs:
+        # A cluster may have no data. Hide the visual if none has any.
+        shown = [bunch for bunch in bunchs if len(bunch.pos)]
+        if not shown:
             self._displayed_bunchs = ()
             self.visual.hide()
             self._replot_split_preview()
             self.canvas.update()
             return
-        self.data_bounds = self._get_data_bounds(bunchs)
+        self.data_bounds = self._get_data_bounds(shown)
         self._displayed_bunchs = tuple(bunchs)
 
         self.visual.reset_batch()

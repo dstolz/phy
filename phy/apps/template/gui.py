@@ -161,6 +161,10 @@ class TemplateController(
 
         s0 = self._get_feature_view_spike_ids(clu0, load_all=load_all)
         s1 = self._get_feature_view_spike_ids(clu1, load_all=load_all)
+        # The template features may cover some of the spikes only.
+        rows = getattr(self.model.sparse_template_features, 'rows', None)
+        if rows is not None:
+            s0, s1 = np.intersect1d(s0, rows), np.intersect1d(s1, rows)
 
         n0 = self.get_template_counts(clu0)
         n1 = self.get_template_counts(clu1)
@@ -269,9 +273,12 @@ class TemplateController(
                 d = (M - m) if m < M else 1.0
                 return channel_ids, (amplitude - m) / d
             return [0], [0.0]
-        m, M = template.amplitude.min(), template.amplitude.max()
+        # NOTE: phylib 2.7 does not return `template.amplitude` in the order of
+        # `template.channel_ids`, unlike the columns of the template.
+        amplitude = np.ptp(template.template, axis=0)
+        m, M = amplitude.min(), amplitude.max()
         d = (M - m) if m < M else 1.0
-        return template.channel_ids, (template.amplitude - m) / d
+        return template.channel_ids, (amplitude - m) / d
 
     def template_similarity(self, cluster_id):
         """Return the list of similar clusters to a given cluster."""

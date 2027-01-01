@@ -44,8 +44,9 @@ phy trace-gui recording.bin \
     --n-channels 384
 ```
 
-Additional options include `--offset` for a byte header and `--fortran` for Fortran-ordered raw
-data. The Trace GUI is experimental.
+Use `--offset` to skip a header, in bytes. The samples of all channels at one time must be next to
+each other in the file (C order): `--fortran`, for Fortran-ordered raw data, is not supported and
+stops with an error. The Trace GUI is experimental.
 
 ## Legacy Kwik datasets
 

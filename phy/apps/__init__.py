@@ -138,8 +138,8 @@ def _gui_command(f):
 @click.option('-s', '--sample-rate', type=float)
 @click.option('-d', '--dtype', type=str)
 @click.option('-n', '--n-channels', type=int)
-@click.option('-h', '--offset', type=int)
-@click.option('-f', '--fortran', type=bool, is_flag=True)
+@click.option('-h', '--offset', type=int, default=0)
+@click.option('-f', '--fortran', type=bool, is_flag=True, help='Not supported yet.')
 @_gui_command
 @_python_execution_option
 @click.pass_context
@@ -147,9 +147,14 @@ def cli_trace_gui(ctx, dat_path, **kwargs):
     """Launch the trace GUI on a raw data file."""
     from .trace.gui import trace_gui
 
+    if kwargs.pop('fortran', None):
+        raise click.UsageError(
+            '--fortran is not supported: phy cannot read raw data files in Fortran order. '
+            'Convert the file to C order, where the samples of all channels at one time are '
+            'next to each other.'
+        )
     with capture_exceptions():
         kwargs['n_channels_dat'] = kwargs.pop('n_channels')
-        kwargs['order'] = 'F' if kwargs.pop('fortran', None) else None
         trace_gui(dat_path, **kwargs)
 
 

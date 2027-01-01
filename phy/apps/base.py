@@ -67,7 +67,12 @@ from phy.cluster.views import (
     select_traces,
     waveform_error_bands,
 )
-from phy.cluster.views.base import BaseColorView, ManualClusteringView, RecordingTimeAxisMixin
+from phy.cluster.views.base import (
+    BaseColorView,
+    BaseGlobalView,
+    ManualClusteringView,
+    RecordingTimeAxisMixin,
+)
 from phy.cluster.views.similarity_matrix import similarity_label
 from phy.cluster.views.trace import _iter_spike_waveforms
 from phy.gui import GUI
@@ -1201,8 +1206,9 @@ class FeatureMixin:
             if len(spike_ids) == 0:
                 logger.debug('empty spikes for cluster %s', str(cluster_id))
             return spike_ids
-        # Retrieve features from the self.model.features array.
-        elif self.model.features is not None:
+        # Retrieve features from the self.model.features array. Without features, the Template
+        # Feature View asks for spikes too.
+        else:
             # Load all spikes from the cluster if load_all is True.
             n = self.n_spikes_features if not load_all else None
             spike_ids = self.get_spike_ids(cluster_id, n=n)
@@ -1773,13 +1779,13 @@ class TemplateMixin:
 
     def get_template_counts(self, cluster_id):
         """Return a histogram of the number of spikes in each template for a given cluster."""
-        spike_ids = self.supervisor.clustering.spikes_per_cluster[cluster_id]
+        spike_ids = self.supervisor.clustering.cluster_spikes(cluster_id)
         st = self.model.spike_templates[spike_ids]
         return np.bincount(st, minlength=self.model.n_templates)
 
     def get_template_for_cluster(self, cluster_id):
         """Return the largest template associated to a cluster."""
-        spike_ids = self.supervisor.clustering.spikes_per_cluster[cluster_id]
+        spike_ids = self.supervisor.clustering.cluster_spikes(cluster_id)
         st = self.model.spike_templates[spike_ids]
         template_ids, counts = np.unique(st, return_counts=True)
         ind = np.argmax(counts)
@@ -1815,7 +1821,7 @@ class TemplateMixin:
         """
         return cluster_templates(
             self.model,
-            self.supervisor.clustering.spikes_per_cluster[cluster_id],
+            self.supervisor.clustering.cluster_spikes(cluster_id),
             self._get_template_totals(),
             counts=self.get_template_counts(cluster_id),
         )
@@ -2056,7 +2062,7 @@ class TemplateMixin:
 
     def _get_kilosort_refractoriness(self, cluster_id):
         """Return Kilosort 4's refractoriness metrics `(R12, Q12)` of a cluster, or None."""
-        spike_ids = self.supervisor.clustering.spikes_per_cluster[cluster_id]
+        spike_ids = self.supervisor.clustering.cluster_spikes(cluster_id)
         return kilosort_refractoriness(self.model.spike_times[spike_ids])
 
     def _kilosort_contam_pct(self, cluster_id):
@@ -2484,12 +2490,15 @@ class TemplateMixin:
         )
 
     def _get_all_templates(self, cluster_ids):
-        """Get the template waveforms of a set of clusters."""
+        """Get the template waveforms of a set of clusters: for a cluster with spikes from several
+        templates, the template of most of them, as `get_template_for_cluster()`."""
         out = {}
         for cluster_id in cluster_ids:
             waveforms = self._get_template_waveforms(cluster_id)
+            # The masks are the number of spikes of every template, relative to the largest one.
+            largest = np.argmax(waveforms.masks[:, 0])
             out[cluster_id] = Bunch(
-                template=waveforms.data[0, ...],
+                template=waveforms.data[largest, ...],
                 channel_ids=waveforms.channel_ids,
             )
         return out
@@ -4943,8 +4952,20 @@ class BaseController:
                     tooltip='Update this view when the selected clusters change',
                 )
 
-                # Show selected clusters when adding new views in the GUI.
-                view.on_select(cluster_ids=self.supervisor.selected_clusters)
+                # Show selected clusters when adding new views in the GUI, as in the other views:
+                # the clusters selected in both tables, or the merged cluster of a merge preview.
+                # The unit preview shows its units itself, in the views that can show them.
+                cluster_ids = self.supervisor.selected
+                if self.supervisor.clustering.merge_preview is not None:
+                    cluster_ids = self._displayed_clusters(cluster_ids)
+                if view.max_n_clusters:
+                    cluster_ids = cluster_ids[: view.max_n_clusters]
+                if isinstance(view, BaseGlobalView):
+                    # These views take the colors from the sender of the selection.
+                    view.on_select(sender=self.supervisor, cluster_ids=cluster_ids)
+                else:
+                    view._update_cluster_color_indices(self.supervisor, cluster_ids)
+                    view.on_select(cluster_ids=cluster_ids)
 
         # Rank similar clusters with the similarity chosen in a previous session, if any.
         saved_similarity = gui.state.get('similarity', None)
@@ -4969,7 +4990,7 @@ class BaseController:
 
         @connect(sender=gui)
         def on_layout_changed(sender, created):
-            # Attaching a view shows the clusters selected in the Cluster View only.
+            # Update the views as after a selection, for example to show the units of a preview.
             cluster_ids = self._displayed_clusters(self.supervisor.selected)
             for view in created:
                 if isinstance(view, ManualClusteringView):

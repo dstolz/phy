@@ -332,6 +332,13 @@ class Clustering:
         self._cluster_ids = preview.cluster_ids
         return True
 
+    def cluster_spikes(self, cluster_id):
+        """Return the spikes of a cluster, as `spikes_per_cluster[cluster_id]`, but also those of a
+        cluster that `preview_merge()` hides: its id still designates the same spikes."""
+        if self._merge_preview is not None and cluster_id in self._merge_preview.spikes:
+            return self._merge_preview.spikes[cluster_id]
+        return self.spikes_per_cluster[cluster_id]
+
     # Unit preview
     # --------------------------------------------------------------------------
 

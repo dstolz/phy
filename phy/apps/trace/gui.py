@@ -43,6 +43,9 @@ def create_trace_gui(obj, *, allow_python_execution=False, **kwargs):
         The NumPy data type of the raw binary file.
     offset : int
         The header offset in bytes.
+    order : str
+        Order of the data file. Only `C`, where the values of all channels at one time are next
+        to each other, is supported: `F` (Fortran) raises an error.
     allow_python_execution : bool
         Execute params.py as Python only when explicitly enabled for trusted files.
         Requires phylib with the trusted configuration API.
@@ -50,6 +53,10 @@ def create_trace_gui(obj, *, allow_python_execution=False, **kwargs):
     """
 
     gui_name = 'TraceGUI'
+
+    if kwargs.get('order') not in (None, 'C'):
+        # The readers would ignore it and show scrambled traces.
+        raise ValueError('Raw data files in Fortran order are not supported.')
 
     # Preserve the input label while resolving all parts of a params.py recording.
     obj = Path(obj).resolve()
@@ -66,7 +73,8 @@ def create_trace_gui(obj, *, allow_python_execution=False, **kwargs):
     kwargs = {
         k: v
         for k, v in kwargs.items()
-        if k in ('sample_rate', 'n_channels_dat', 'dtype', 'offset')
+        # An option that is not given on the command line is None.
+        if k in ('sample_rate', 'n_channels_dat', 'dtype', 'offset') and v is not None
     }
     traces = get_ephys_reader(source, **kwargs)
     if traces is None:
@@ -116,7 +124,7 @@ def trace_gui(obj, **kwargs):  # pragma: no cover
     dtype : str
         The NumPy data type of the raw binary file.
     order : str
-        Order of the data file: `C` or `F` (Fortran).
+        Order of the data file. Only `C` is supported.
 
     """
 

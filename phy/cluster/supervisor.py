@@ -3282,7 +3282,10 @@ class Supervisor:
 
     def n_spikes(self, cluster_id):
         """Number of spikes in a given cluster."""
-        return len(self.clustering.spikes_per_cluster.get(cluster_id, []))
+        try:
+            return len(self.clustering.cluster_spikes(cluster_id))
+        except KeyError:
+            return 0
 
     # Clustering actions
     # -------------------------------------------------------------------------
