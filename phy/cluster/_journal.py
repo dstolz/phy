@@ -238,10 +238,22 @@ class CurationJournal:
         }
         event.update(_plain(fields))
         line = json.dumps(event, separators=(',', ':'), allow_nan=False)
+        if not seq and self._ends_with_half_a_line():
+            # Keep this event apart from what a session that was killed left: it would be
+            # lost with it.
+            line = '\n' + line
         with self.path.open('a', encoding='utf8') as stream:
             stream.write(line + '\n')
         self._seq += 1
         return seq
+
+    def _ends_with_half_a_line(self):
+        """Whether the last line of the file was not written to its end."""
+        if not self.path.exists() or not self.path.stat().st_size:
+            return False
+        with self.path.open('rb') as stream:
+            stream.seek(-1, 2)
+            return stream.read(1) != b'\n'
 
     def disable(self, error):
         """Stop writing for the rest of the session, and say so once."""
@@ -506,15 +518,18 @@ class JournalRecorder:
         state = supervisor.selection.state
         selected, similar = list(state.cluster_ids), list(state.similar_ids)
         fields = {'cluster_ids': selected, 'similar_ids': similar}
+        # In Merge mode, the clusters staged in the Merge View, which are not in `cluster_ids`.
+        staged = list(state.merge_ids) if state.merge is not None else []
         if state.merge is not None:
             fields['mode'] = 'merge'
-        selection = (tuple(selected), tuple(similar), fields.get('mode'))
+            fields['merge_ids'] = staged
+        selection = (tuple(selected), tuple(similar), fields.get('mode'), tuple(staged))
         if selection == self._last_selection:
             # The views were only told again of the same selection.
             return
         self._last_selection = selection
         fields.update(self._answered_request())
-        rows = self._rows(supervisor.cluster_view, selected)
+        rows = self._rows(supervisor.cluster_view, selected or staged)
         rows += self._rows(supervisor.similarity_view, similar, MAX_ROWS - len(rows))
         if rows:
             fields['rows'] = rows

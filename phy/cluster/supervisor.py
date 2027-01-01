@@ -98,6 +98,11 @@ def _count(items, noun):
     return f'{len(items)} {noun}{"" if len(items) == 1 else "s"}'
 
 
+def _without_new_ids(values, new_cluster_id):
+    """Return a dictionary `{cluster_id: value}` without the ids that no cluster has had yet."""
+    return {c: v for c, v in values.items() if isinstance(c, str) or c < new_cluster_id}
+
+
 def _ensure_all_ints(l):
     if l is None or l == []:
         return
@@ -342,7 +347,12 @@ class TaskLogger:
             kwargs,
             output,
         )
-        args = [a.tolist() if isinstance(a, np.ndarray) else a for a in args]
+        # This history lasts as long as the session: keep no list of the spikes given to an
+        # action, or of every spike of the changed clusters, in it.
+        args = [f'<{a.size} values>' if isinstance(a, np.ndarray) else a for a in args]
+        if isinstance(output, UpdateInfo):
+            output = UpdateInfo(**{**output, 'spike_ids': []})
+            output.pop('spike_clusters', None)
         task = (sender, name, args, kwargs, output)
         # Avoid successive duplicates (even if sender is different).
         if not self._history or self._history[-1][1:] != task[1:]:
@@ -1518,7 +1528,16 @@ class Supervisor:
         self._save_spikes_per_cluster()
 
         # Create the ClusterMeta instance.
-        self.cluster_meta = create_cluster_meta(cluster_groups or {}, self.cluster_labels)
+        # A label file may have rows of clusters without spikes. Those of the ids that new
+        # clusters will get are left out: a new cluster would take them for its own.
+        new_cluster_id = self.clustering.new_cluster_id()
+        self.cluster_meta = create_cluster_meta(
+            _without_new_ids(cluster_groups or {}, new_cluster_id),
+            {
+                name: _without_new_ids(values, new_cluster_id)
+                for name, values in self.cluster_labels.items()
+            },
+        )
 
         # Checked against the metric and label names, so after the cluster metadata.
         self.similarity_columns = similarity_columns
@@ -1654,7 +1673,12 @@ class Supervisor:
         new_cluster_id = self.clustering.new_cluster_id()
         if self.context:
             logger.log(5, 'Save the new cluster id: %d.', new_cluster_id)
-            self.context.save('new_cluster_id', {'new_cluster_id': new_cluster_id})
+            try:
+                self.context.save('new_cluster_id', {'new_cluster_id': new_cluster_id})
+            except OSError as e:
+                # The next action saves it again. An exception here would stop the action
+                # before the tables know of it: they would keep the clusters that are gone.
+                logger.warning('Could not save the new cluster id: %s', e)
 
     def _save_gui_state(self, gui):
         """Save the GUI state with the cluster view and similarity view."""
@@ -3195,7 +3219,8 @@ class Supervisor:
             return
         if cluster_ids is None:
             cluster_ids = self.selected
-        cluster_ids = tuple(map(int, cluster_ids))
+        # A cluster typed twice is merged once.
+        cluster_ids = tuple(dict.fromkeys(map(int, cluster_ids)))
         if len(cluster_ids) <= 1:
             if merge_mode:
                 logger.warning('Select at least one additional candidate before merging.')
@@ -3222,30 +3247,37 @@ class Supervisor:
             )
         elif to is not None:
             to = int(to)
-        # A merge synchronously emits several related table mutations: metadata
-        # inheritance, addition of the merged cluster, and removal of its
-        # ancestors. Fit each attached table once after the complete operation
-        # instead of rescanning every row after every intermediate mutation.
-        with ExitStack() as stack:
-            for table_name in ('cluster_view', 'similarity_view', 'merge_view'):
-                table = getattr(self, table_name, None)
-                if table is not None:
-                    stack.enter_context(table.batch_update())
-            out = self.clustering.merge(list(cluster_ids), to=to)
-        if not task_logger_processing:
-            if merge_mode:
-                self._finish_merge(out, selection_before)
-            else:
-                self._select_after_merge(out, selection_before)
         controllers = [self.clustering]
         if proposition_id is not None:
-            self.merge_propositions.commit_prepared(review_before, prepared_review)
             controllers.append(self.merge_propositions)
-        self._refresh_propositions()
-        if proposition_id is not None:
-            self._set_merge_mode_ui(False)
-            self._hide_merge_view()
-            self.merge_propositions_view.select_key(proposition_id)
+        with self._global_history.register_on_error(
+            *controllers,
+            description='merge',
+            selection_before=selection_before,
+            workflow_context=workflow_context,
+        ):
+            # A merge synchronously emits several related table mutations: metadata
+            # inheritance, addition of the merged cluster, and removal of its
+            # ancestors. Fit each attached table once after the complete operation
+            # instead of rescanning every row after every intermediate mutation.
+            with ExitStack() as stack:
+                for table_name in ('cluster_view', 'similarity_view', 'merge_view'):
+                    table = getattr(self, table_name, None)
+                    if table is not None:
+                        stack.enter_context(table.batch_update())
+                out = self.clustering.merge(list(cluster_ids), to=to)
+            if not task_logger_processing:
+                if merge_mode:
+                    self._finish_merge(out, selection_before)
+                else:
+                    self._select_after_merge(out, selection_before)
+            if proposition_id is not None:
+                self.merge_propositions.commit_prepared(review_before, prepared_review)
+            self._refresh_propositions()
+            if proposition_id is not None:
+                self._set_merge_mode_ui(False)
+                self._hide_merge_view()
+                self.merge_propositions_view.select_key(proposition_id)
         self._global_history.action(
             *controllers,
             description='merge',
@@ -3307,10 +3339,13 @@ class Supervisor:
             return
         selection_before = self.selection.snapshot()
         task_logger = getattr(self, 'task_logger', None)
-        out = self.clustering.split(spike_ids, spike_clusters_rel=spike_clusters_rel)
-        if not getattr(task_logger, '_processing', False):
-            self._select_after_split(out)
-        self._refresh_propositions()
+        with self._global_history.register_on_error(
+            self.clustering, description='split', selection_before=selection_before
+        ):
+            out = self.clustering.split(spike_ids, spike_clusters_rel=spike_clusters_rel)
+            if not getattr(task_logger, '_processing', False):
+                self._select_after_split(out)
+            self._refresh_propositions()
         self._global_history.action(
             self.clustering,
             description='split',
@@ -3346,7 +3381,8 @@ class Supervisor:
         # Label only the cluster of the split spikes: the remaining spikes of the old
         # clusters also get new ids, and keep the group they inherited.
         new_ids = np.unique(self.clustering.spike_clusters[spike_ids])
-        self.cluster_meta.set('group', [int(c) for c in new_ids], group)
+        with self._global_history.register_on_error(self.cluster_meta, to_current_action=True):
+            self.cluster_meta.set('group', [int(c) for c in new_ids], group)
         self._global_history.add_to_current_action(self.cluster_meta)
         return out
 
@@ -3387,7 +3423,10 @@ class Supervisor:
                 self.gui.status_message = message
             return
         selection_before = self.selection.snapshot()
-        self.cluster_meta.set(name, cluster_ids, value)
+        with self._global_history.register_on_error(
+            self.cluster_meta, description=f'label:{name}', selection_before=selection_before
+        ):
+            self.cluster_meta.set(name, cluster_ids, value)
         self._global_history.action(
             self.cluster_meta,
             description=f'label:{name}',
@@ -3795,17 +3834,23 @@ class Supervisor:
         """Move spikes of any clusters to one new noise cluster, as one undo step, and keep the
         selection on the same units. Return the update and the id of the noise cluster."""
         selection_before = self.selection.snapshot()
-        out = self.clustering.split(spike_ids)
-        noise_id = int(self.clustering.spike_clusters[spike_ids[0]])
-        self.cluster_meta.set('group', [noise_id], 'noise')
-        # The rest of a trimmed cluster has a new id.
-        new_ids = {int(old): int(new) for old, new in out.descendants if new != noise_id}
-        change = self.selection.set_normal_selection(
-            tuple(new_ids.get(c, c) for c in selection_before.cluster_ids),
-            tuple(new_ids.get(c, c) for c in selection_before.similar_ids),
-        )
-        self._apply_selection_change(change)
-        self._refresh_propositions()
+        with self._global_history.register_on_error(
+            self.clustering,
+            self.cluster_meta,
+            description='trim_artifact_spikes',
+            selection_before=selection_before,
+        ):
+            out = self.clustering.split(spike_ids)
+            noise_id = int(self.clustering.spike_clusters[spike_ids[0]])
+            self.cluster_meta.set('group', [noise_id], 'noise')
+            # The rest of a trimmed cluster has a new id.
+            new_ids = {int(old): int(new) for old, new in out.descendants if new != noise_id}
+            change = self.selection.set_normal_selection(
+                tuple(new_ids.get(c, c) for c in selection_before.cluster_ids),
+                tuple(new_ids.get(c, c) for c in selection_before.similar_ids),
+            )
+            self._apply_selection_change(change)
+            self._refresh_propositions()
         self._global_history.action(
             self.clustering,
             self.cluster_meta,
@@ -3904,6 +3949,11 @@ class Supervisor:
         it is. An update is a tuple `(field, cluster_ids, value)`."""
         selection_before = self.selection.snapshot()
         with ExitStack() as stack:
+            stack.enter_context(
+                self._global_history.register_on_error(
+                    self.cluster_meta, description=description, selection_before=selection_before
+                )
+            )
             for table_name in ('cluster_view', 'similarity_view', 'merge_view'):
                 table = getattr(self, table_name, None)
                 if table is not None:
@@ -4263,13 +4313,19 @@ class Supervisor:
                 logger.warning('Only the active merge proposition can be rejected.')
                 return
         self.merge_propositions.project_live_ids(self.clustering.cluster_ids)
-        self.merge_propositions.reject(key)
-        self._refresh_propositions()
-        next_key = self._pending_proposition_relative_to(key, 'next', ordered_keys)
-        if next_key is not None:
-            self._activate_merge_proposition(self.merge_propositions_view, next_key)
-        elif self.selection.state.is_merge_mode:
-            self._cancel_merge_mode()
+        with self._global_history.register_on_error(
+            self.merge_propositions,
+            description=f'reject merge proposition {key}',
+            selection_before=before,
+            workflow_context=workflow_before,
+        ):
+            self.merge_propositions.reject(key)
+            self._refresh_propositions()
+            next_key = self._pending_proposition_relative_to(key, 'next', ordered_keys)
+            if next_key is not None:
+                self._activate_merge_proposition(self.merge_propositions_view, next_key)
+            elif self.selection.state.is_merge_mode:
+                self._cancel_merge_mode()
         self._global_history.action(
             self.merge_propositions,
             description=f'reject merge proposition {key}',
@@ -4301,15 +4357,20 @@ class Supervisor:
             self._cancel_merge_mode()
         before = self.selection.snapshot()
         self.merge_propositions.project_live_ids(self.clustering.cluster_ids)
-        try:
-            self.merge_propositions.reset(key)
-        except ValueError as e:
-            logger.warning('%s', e)
+        with self._global_history.register_on_error(
+            self.merge_propositions,
+            description=f'reset merge proposition {key}',
+            selection_before=before,
+        ):
+            try:
+                self.merge_propositions.reset(key)
+            except ValueError as e:
+                logger.warning('%s', e)
+                self._refresh_propositions()
+                self.merge_propositions_view.select_key(key)
+                return
             self._refresh_propositions()
-            self.merge_propositions_view.select_key(key)
-            return
-        self._refresh_propositions()
-        self._activate_merge_proposition(self.merge_propositions_view, key)
+            self._activate_merge_proposition(self.merge_propositions_view, key)
         self._global_history.action(
             self.merge_propositions,
             description=f'reset merge proposition {key}',

@@ -723,7 +723,9 @@ def _parse_journal_session(index, events, out, effort_cap):
         elif kind == 'save':
             saved, n_saves = len(out), n_saves + 1
         elif kind == 'select':
-            add(journal_event, t, 'select', cluster_ids=journal_event['cluster_ids'], **extra)
+            # In Merge mode, the clusters shown are those staged in the Merge View.
+            cluster_ids = journal_event.get('merge_ids') or journal_event['cluster_ids']
+            add(journal_event, t, 'select', cluster_ids=cluster_ids, **extra)
             if journal_event.get('similar_ids'):
                 add(
                     journal_event,

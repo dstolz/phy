@@ -37,6 +37,43 @@ def _extend_spikes(spike_ids, spike_clusters):
     return extended_spike_ids
 
 
+def _last_assignment_of_each_spike(spike_ids, spike_clusters_rel):
+    """Remove the repeated spikes of an assignment. The last cluster given to a spike is kept,
+    and the order of the others does not change."""
+    if np.all(spike_ids[1:] > spike_ids[:-1]):
+        return spike_ids, spike_clusters_rel
+    unique, last = np.unique(spike_ids[::-1], return_index=True)
+    if len(unique) == len(spike_ids):
+        return spike_ids, spike_clusters_rel
+    kept = np.sort(len(spike_ids) - 1 - last)
+    return spike_ids[kept], _as_array(spike_clusters_rel)[kept]
+
+
+def _checked_spikes_per_cluster(spikes_per_cluster, spike_clusters):
+    """Return a cached `spikes_per_cluster` with the spikes in increasing order, or None if it is
+    not that of `spike_clusters`, for example because the dataset was sorted again."""
+    checked, n_spikes = {}, 0
+    for cluster_id, spike_ids in spikes_per_cluster.items():
+        spike_ids = np.asarray(spike_ids)
+        if spike_ids.ndim != 1 or not len(spike_ids) or spike_ids.dtype.kind not in 'iu':
+            return None
+        if not np.all(spike_ids[1:] > spike_ids[:-1]):
+            # A cache saved after a split of several clusters in an earlier version may not be
+            # in increasing order.
+            spike_ids = np.sort(spike_ids)
+            if not np.all(spike_ids[1:] > spike_ids[:-1]):
+                return None
+        if spike_ids[0] < 0 or spike_ids[-1] >= len(spike_clusters):
+            return None
+        if not np.all(spike_clusters[spike_ids] == cluster_id):
+            return None
+        checked[cluster_id] = spike_ids
+        n_spikes += len(spike_ids) if cluster_id >= 0 else 0
+    # Every spike listed is in its cluster, once: the cache is right if none is missing. It may
+    # be without the unclustered spikes, whose cluster is -1.
+    return checked if n_spikes == np.count_nonzero(spike_clusters >= 0) else None
+
+
 def _concatenate_spike_clusters(*pairs):
     """Concatenate a list of pairs (spike_ids, spike_clusters)."""
     pairs = [(_as_array(x), _as_array(y)) for (x, y) in pairs]
@@ -79,15 +116,22 @@ def _extend_assignment(spike_ids, old_spike_clusters, spike_clusters_rel, new_cl
     )
 
 
+def _unique_pairs(x, y, x_ids, y_ids):
+    """Return the sorted list of the different pairs `(x[i], y[i])`, given the sorted different
+    values of `x` and `y`."""
+    pairs = np.unique(np.searchsorted(x_ids, x) * len(y_ids) + np.searchsorted(y_ids, y))
+    return list(zip(x_ids[pairs // len(y_ids)].tolist(), y_ids[pairs % len(y_ids)].tolist()))
+
+
 def _assign_update_info(spike_ids, old_spike_clusters, new_spike_clusters):
     old_clusters = _unique(old_spike_clusters)
     new_clusters = _unique(new_spike_clusters)
     largest_old_cluster = np.bincount(old_spike_clusters).argmax()
-    descendants = list(set(zip(old_spike_clusters, new_spike_clusters)))
+    descendants = _unique_pairs(old_spike_clusters, new_spike_clusters, old_clusters, new_clusters)
     update_info = UpdateInfo(
         description='assign',
-        spike_ids=list(spike_ids),
-        spike_clusters=list(new_spike_clusters),
+        spike_ids=spike_ids.tolist(),
+        spike_clusters=new_spike_clusters.tolist(),
         added=list(new_clusters),
         deleted=list(old_clusters),
         descendants=descendants,
@@ -149,18 +193,22 @@ class Clustering:
         self._n_spikes = len(self._spike_clusters)
         self._spike_ids = np.arange(self._n_spikes).astype(np.int64)
         # We can pass the precomputed spikes_per_cluster dictionary for
-        # performance reasons. Its spikes must be in increasing order, which a cache saved after
-        # a split of several clusters in an earlier version may not respect.
+        # performance reasons. It is recomputed if it is not that of these spike clusters.
         if spikes_per_cluster:
-            spikes_per_cluster = {
-                c: ids if np.all(np.diff(ids) >= 0) else np.sort(ids)
-                for c, ids in spikes_per_cluster.items()
-            }
+            spikes_per_cluster = _checked_spikes_per_cluster(
+                spikes_per_cluster, self._spike_clusters
+            )
+            if spikes_per_cluster is None:
+                logger.info('The cached spikes of the clusters are out of date: recompute them.')
         self._update_cluster_ids(to_add=spikes_per_cluster)
-        self._new_cluster_id_0 = int(new_cluster_id or self._spike_clusters.max() + 1)
+        # A cached id may be that of an earlier sorting of the dataset, with fewer clusters.
+        self._new_cluster_id_0 = int(new_cluster_id or 0)
+        if self._n_spikes or not new_cluster_id:
+            self._new_cluster_id_0 = max(
+                self._new_cluster_id_0, int(self._spike_clusters.max()) + 1
+            )
         self._new_cluster_id = self._new_cluster_id_0
         assert self._new_cluster_id >= 0
-        assert np.all(self._spike_clusters < self._new_cluster_id)
         # Keep a copy of the original spike clusters assignment.
         self._spike_clusters_base = self._spike_clusters.copy()
 
@@ -469,7 +517,7 @@ class Clustering:
         largest_old_cluster = np.bincount(self.spike_clusters[spike_ids]).argmax()
         up = UpdateInfo(
             description='merge',
-            spike_ids=list(spike_ids),
+            spike_ids=spike_ids.tolist(),
             added=[to],
             deleted=list(cluster_ids),
             descendants=descendants,
@@ -509,7 +557,8 @@ class Clustering:
             raise ValueError('The first argument should be a list or an array.')
 
         self._end_previews()
-        cluster_ids = sorted(cluster_ids)
+        # A repeated cluster would have its spikes twice in `spikes_per_cluster`.
+        cluster_ids = sorted(set(cluster_ids))
         if not set(cluster_ids) <= set(self.cluster_ids):
             raise ValueError('Some clusters do not exist.')
 
@@ -603,6 +652,10 @@ class Clustering:
             raise ValueError('Some spikes do not exist.')
         if spike_ids.max() >= self._n_spikes:
             raise ValueError('Some spikes do not exist.')
+        # Two views may request the same spikes.
+        spike_ids, spike_clusters_rel = _last_assignment_of_each_spike(
+            spike_ids, spike_clusters_rel
+        )
 
         # Normalize the spike-cluster assignment such that
         # there are only new or dead clusters, not modified clusters.

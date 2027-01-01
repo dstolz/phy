@@ -43,7 +43,7 @@ Every event has `schema_version` (1), `session_id` (that of `phy_curation_histor
 |---|---|
 | `session_start` | `session` (software versions), `dataset_id`, `dataset_path`, `classifier_model`, and `clusters`: every cluster with its number of spikes and its group, before any action |
 | `views` | The names of the views of the GUI |
-| `select` | `cluster_ids`, `similar_ids`, `rows` (what the cluster tables show of at most 8 of them), and `action` with `request_seq` when the selection follows from an action and a person did not make it |
+| `select` | `cluster_ids`, `similar_ids`, `rows` (what the cluster tables show of at most 8 of them), and `action` with `request_seq` when the selection follows from an action and a person did not make it. In Merge mode, `mode` is `merge`, `cluster_ids` is empty and `merge_ids` lists the clusters staged in the Merge View, whose `rows` are recorded: there is an event each time that they change |
 | `action_requested` | `name` and `args` of an action asked for in the GUI. A list longer than 20 is recorded as its length |
 | `merge` | `deleted`, `added` (id, number of spikes, inherited group), `action`, `request_seq` |
 | `split` | `deleted`, `added`, `descendants`, `spikes`, `origins`, `action`, `request_seq` |
@@ -65,6 +65,8 @@ Details:
   split was asked for: `waveform_box` with its boxes, `amplitude_threshold`, `seeds`, or
   `lasso` with its polygon. The views are read, not changed; `test_split_origin_of_the_views`
   fails if a view renames what is read.
+- **Half a line.** A session that is killed, or whose disk is full, can leave half a line.
+  `read_journal` leaves it out, and the next session starts on a line of its own.
 - **Bulk acceptance.** There is no event of its own: the `label` events have the action
   `accept_suggestions_above`, and the request has the threshold.
 - **Not recorded.** The verdict of the merge preview; the values of the similarity view are in

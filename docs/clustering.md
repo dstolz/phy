@@ -845,8 +845,8 @@ Computed columns cannot be changed with a label. These include `n_spikes`, `amp`
 The Template GUI records every curation action of a session in `phy_curation_journal.jsonl`, in
 the dataset directory, one line per event:
 
-* the clusters that you select, with what the cluster table shows of them, and the clusters that
-  phy selects by itself after an action;
+* the clusters that you select or stage in the Merge View, with what the cluster table shows of
+  them, and the clusters that phy selects by itself after an action;
 * every merge, split and change of group or label, with the action that made it. A split has
   the spikes that it took, the clusters that it made, and how it was made: the boxes of the
   Waveform View, the threshold of the Amplitude View, the lasso or the seeds;

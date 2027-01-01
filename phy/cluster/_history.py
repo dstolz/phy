@@ -1,5 +1,6 @@
 """History class for undo stack."""
 
+from contextlib import contextmanager
 from dataclasses import dataclass, replace
 
 # ------------------------------------------------------------------------------
@@ -139,6 +140,14 @@ class CurationHistoryEntry:
     workflow_context_after: object = None
 
 
+def _undo_position(controller):
+    """Return how many changes a controller of a `GlobalHistory` can undo."""
+    if isinstance(controller, History):
+        return controller.current_position
+    stack = getattr(controller, '_undo_stack', None)
+    return (controller._history if stack is None else stack).current_position
+
+
 class GlobalHistory(History):
     """Merge several controllers with different undo stacks."""
 
@@ -176,6 +185,40 @@ class GlobalHistory(History):
             controllers=item.controllers + (controller,),
         )
 
+    @contextmanager
+    def register_on_error(self, *controllers, to_current_action=False, **context):
+        """Keep this history in step with the controllers when the code inside raises.
+
+        A controller records a change, then emits an event. When a handler of this event raises,
+        the change is made but the caller never registers it with `action()`: the next undo
+        would undo it in place of an earlier action. Here, every change that the controllers
+        recorded before the exception is registered as one action, with the given `context`, or
+        added to the current action. Nothing is done when the code inside succeeds.
+
+        """
+        unique = list({id(controller): controller for controller in controllers}.values())
+        before = [_undo_position(controller) for controller in unique]
+        start = self.current_position
+        try:
+            yield
+        except Exception:
+            # An action started meanwhile, by a handler, has registered its own changes.
+            meanwhile = [
+                id(controller)
+                for entry in self._history[start + 1 : self._index + 1]
+                for controller in entry.controllers
+            ]
+            changed = []
+            for controller, position in zip(unique, before):
+                n_changes = _undo_position(controller) - position - meanwhile.count(id(controller))
+                changed.extend([controller] * n_changes)
+            if to_current_action:
+                for controller in changed:
+                    self.add_to_current_action(controller)
+            elif changed:
+                self.action(*changed, **context)
+            raise
+
     def update_current_context(self, **kwargs):
         """Update contextual fields on the current action before undoing it."""
         self._history[self._index] = replace(self.current_item, **kwargs)
@@ -189,6 +232,26 @@ class GlobalHistory(History):
             )
             self.restore_context(selection, context, direction)
 
+    def _apply(self, entry, selection, direction):
+        """Undo or redo an action in all its controllers, then restore the context.
+
+        When a handler of the event of one controller raises, the others still follow, so that
+        their stacks stay in step with this one. The first exception is raised at the end.
+
+        """
+        ups, error = [], None
+        for controller in entry.controllers:
+            try:
+                ups.append(getattr(controller, direction)())
+            except Exception as e:
+                error = error or e
+        try:
+            self._restore(entry, selection, direction)
+        finally:
+            if error is not None:
+                raise error
+        return tuple(ups)
+
     def undo(self):
         """Undo the last action.
 
@@ -199,8 +262,7 @@ class GlobalHistory(History):
         if entry is None:
             ups = ()
         else:
-            ups = tuple(controller.undo() for controller in entry.controllers)
-            self._restore(entry, entry.selection_before, 'undo')
+            ups = self._apply(entry, entry.selection_before, 'undo')
         if self.process_ups is not None:
             return self.process_ups(ups)
         else:
@@ -216,8 +278,7 @@ class GlobalHistory(History):
         if entry is None:
             ups = ()
         else:
-            ups = tuple(controller.redo() for controller in entry.controllers)
-            self._restore(entry, entry.selection_after, 'redo')
+            ups = self._apply(entry, entry.selection_after, 'redo')
         if self.process_ups is not None:
             return self.process_ups(ups)
         else:
