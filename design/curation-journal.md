@@ -23,7 +23,7 @@ did. That needs two things:
 | Autonomy aimed at | Apply without review what is right often enough; queue the rest |
 | Gate | A kind of proposal is usable without review only above the confidence from which its precision, at the lower bound of its 95% interval, reaches the target (0.99 by default), on recordings that the proposer did not learn from |
 | Who acted | Every journal event has an `actor`. Only the events of a person are ground truth |
-| How a model is reached | A Claude Code session that runs the commands and reads and writes the files below. phy calls no model and holds no key |
+| How a model is reached | A Claude Code session that runs the commands and reads and writes the files below, or the Claude API through `phy review-claude` (decided on 1 January 2027; [claude-review.md](claude-review.md)). phy holds no key |
 | Contract with any proposer | A file of proposals in the sorter's cluster ids (section 5) |
 | What a log is worth | The saved files are the truth. A log or a journal is used only where it agrees with them |
 | Applying noise without review | A setting chosen for a dataset or a run, off by default: whether mua units are used depends on the project (decided on 31 December 2026, after the scores of section 6) |
@@ -265,11 +265,12 @@ Next, in this order, each one gated by the benchmark on recordings held out by a
    `user`, and are not ground truth until a person checks them. The journal says whether a
    group was ever set by a person, which removes the limit noted in `unit-classifier.md`
    section 8.
-2. A tool surface for Claude Code sessions: list the clusters of a dataset, draw one picture of
+2. Done ([claude-review.md](claude-review.md)): a tool surface for Claude Code sessions: list the clusters of a dataset, draw one picture of
    a cluster or of a pair without a window (matplotlib; the OpenGL views draw nothing without
    one), and write files of proposals. Merges as `curation.json`, which the Merge Propositions
    dock already reviews.
 3. Proposers of merges and splits, with a model reviewing only the proposals that the
-   benchmark shows to be uncertain.
+   benchmark shows to be uncertain. `phy review-claude` makes such proposals; they are not
+   scored yet.
 4. A written rulebook taken from the journals and their notes, and an audit of past decisions
    against it.

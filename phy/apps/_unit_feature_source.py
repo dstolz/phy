@@ -85,14 +85,14 @@ class UnitFeatureSource:
             'templates_normalized': bool(self.normalized),
         }
 
-    def _raw_waveforms(self, spike_ids, channel_ids):
+    def raw_waveforms(self, spike_ids, channel_ids, n_spikes=N_RAW_SPIKES):
         """Return the raw waveforms of evenly sampled spikes on some channels, with the
         median of every waveform subtracted and the default high-pass filter applied."""
         model = self.model
         stored = getattr(model, 'spike_waveforms', None)
         if stored is not None:
             spike_ids = np.intersect1d(spike_ids, stored.spike_ids)
-        sample = sample_spikes_evenly(np.asarray(spike_ids), N_RAW_SPIKES)
+        sample = sample_spikes_evenly(np.asarray(spike_ids), n_spikes)
         if not len(sample):
             return None
         try:
@@ -128,7 +128,7 @@ class UnitFeatureSource:
         channel_ids = waveform.channel_ids[order]
         template = waveform.data[:, order]
 
-        raw = self._raw_waveforms(spike_ids, channel_ids) if self.has_raw else None
+        raw = self.raw_waveforms(spike_ids, channel_ids) if self.has_raw else None
         amplitudes = getattr(model, 'amplitudes', None)
         return compute_unit_features(
             template,

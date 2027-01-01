@@ -288,6 +288,19 @@ uv sync --dev --extra labdb
 
 phy runs without it; only those three commands need it.
 
+## Claude API support
+
+`phy review-claude`, which [reviews a sorting with Claude](cli.md#review-a-sorting-with-claude),
+needs the `anthropic` package. In a source checkout:
+
+```bash
+uv sync --dev --extra claude
+```
+
+It also needs credentials of the Claude API, which phy does not store. The other commands and the
+GUI run without either. `uv sync` keeps only the extras that you name: name those that you already
+use too, as in `uv sync --dev --extra classifier --extra claude`.
+
 ## Unit classifier support
 
 The [unit classifier](clustering.md#first-pass-group-suggestions), which suggests a group for

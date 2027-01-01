@@ -12,7 +12,7 @@ architecture behind them.
 
 - `uv sync --dev` creates `.venv`. `pyproject.toml` pins uv `>=0.11.8,<0.13`
   (`[tool.uv] required-version`); an older uv refuses every `uv run`. CI uses uv 0.11.31 and adds
-  the extras `recluster`, `classifier` and `labdb`.
+  the extras `recluster`, `classifier`, `labdb` and `claude`.
 - Python 3.10–3.12, PyQt5 5.15 only.
 - phylib (cortex-lab/phylib) is a separate package: data loading (`phylib.io.model.TemplateModel`,
   trace readers), the event bus, `Bunch`, mock data and shared pytest fixtures. Bugs often span

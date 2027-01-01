@@ -65,6 +65,14 @@ a dataset. Section 3 has the rules of the journal with their regression tests, s
 file format that any proposer writes, and section 6 the scores of the existing baselines on the
 curated datasets.
 
+## Review with Claude
+
+The [Claude review specification](claude-review.md) records how Claude proposes groups, merges
+and splits, from a Claude Code session or through the Claude API: what is reviewed, what is
+sent, how the answers are kept, and the rules that keep the proposals scorable. Nothing in it
+changes a dataset, except `phy review-merges`, which writes `curation.json`. The proposals have
+not been scored on real recordings yet.
+
 ## Amplitude-threshold splitting
 
 The [amplitude-threshold splitting implementation plan](amplitude-threshold-splitting.md)

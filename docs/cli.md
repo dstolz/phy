@@ -298,6 +298,92 @@ gives the precision of the group of recordings in which it is lowest.
 `--write-baselines DIR` writes the proposals of the baselines, which also serve as examples of
 the file format. `--output` writes the whole report as JSON.
 
+## Review a sorting with Claude
+
+These commands have Claude, the model of Anthropic, look at the clusters of a sorting and propose
+groups, merges and splits. Nothing is applied: the result is a file of proposals, which
+[`curation-benchmark`](#curation-replay-and-benchmark) scores and whose merges you accept or
+reject in phy. How good the proposals are on your recordings is not known until you score them:
+do so on a few curated recordings before you rely on them.
+
+They show the clusters as the sorter left them, before any curation, and never the groups that
+you gave. They write nothing in the dataset directories, except `review-merges`.
+
+### With the Claude API
+
+```bash
+phy review-claude path/to/params.py -o review --dry-run
+phy review-claude --recursive /path/to/sorted -o review --limit 50
+```
+
+`review-claude` picks what is worth a look, sends one request for each, and writes
+`proposals.json` in the output directory, which must be outside the datasets:
+
+* for each cluster with at least 50 spikes, its group and whether to split it. The clusters that
+  the [unit classifier](#unit-classifier) calls noise with confidence are left out
+  (`--max-noise-confidence`, 0.95 by default); `--all` keeps them;
+* for each pair of clusters that could be one neuron, by the similarity of their templates, their
+  waveforms and their cross-correlogram, whether to merge them.
+
+`--review units` or `--review merges` asks for one of the two.
+
+**Cost and data.** The API is billed by use, apart from a claude.ai subscription. The command
+says about what the run will cost and asks before it sends anything; `--dry-run` only says it,
+and `--limit` bounds a run. Each request sends to Anthropic a picture of one or two clusters
+(waveforms, correlograms, amplitudes, features) with their metrics, and no name, path or date.
+The default model, `claude-opus-5-6`, needs the 30-day data retention of Anthropic: an
+organization with zero data retention has to choose another with `--model`. `--effort` sets how
+much Claude thinks, and so most of the cost.
+
+**Batches.** Requests go in batches, at half the price; the answers come within minutes to a day.
+You can stop the command, or use `--no-wait`, and run it again later: it reads the answers that
+are there, and asks only what it never asked. The answers are kept in the `reviews` directory of
+the output, and none is paid twice. `--now` sends the requests one by one instead, at the full
+price. If the safety filters of the model decline such a request, another Claude model answers
+it, and `source` in the proposals names it.
+
+**Setup.** This needs the [`claude` extra](installation.md#claude-api-support) and credentials of
+the Claude API. phy stores none:
+
+```bash
+ant auth login   # or set ANTHROPIC_API_KEY, ant CLI: https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart
+```
+
+### With a Claude Code session
+
+A Claude Code session, or a person, can do the same step by step, without the API or its
+credentials:
+
+```bash
+phy review-list path/to/params.py            # the clusters to review, with their metrics
+phy review-list path/to/params.py --merges   # the pairs that could be one neuron
+phy review-picture path/to/params.py 3 7 -o pair.png
+phy review-add path/to/params.py merge 3 7 -o proposals.json \
+    --confidence 0.9 --rationale "Same waveform, and a refractory period between them"
+phy review-add path/to/params.py label 12 --value noise -o proposals.json --confidence 0.98
+```
+
+`review-list --json` writes JSON, and `--all` also lists what is clearly noise. `review-picture`
+draws one cluster or compares two, without opening a window. `review-add` adds one proposal
+(`label`, `merge` or `split`) to a file, in place of one of the same kind about the same
+clusters. To start, ask for example: *Review the sorting in path/to/params.py with the
+`phy review-*` commands. Look at the picture of every candidate merge, and write your proposals in
+proposals.json.*
+
+### Use the proposals
+
+```bash
+phy curation-replay --recursive /path/to/curated -o replay
+phy curation-benchmark replay --proposals review
+phy review-merges path/to/params.py review/proposals.json --min-confidence 0.7
+```
+
+The first two score the proposals against what you did. `review-merges` writes the proposed
+merges, the surest first, in the `curation.json` of the dataset, where the Merge Propositions view
+shows them for you to accept or reject. It leaves out the merges of clusters that you changed
+since the sorter, and does not replace an existing `curation.json` without `--force`. Groups and
+splits are not shown in phy yet.
+
 ## Match units between sessions
 
 ```bash

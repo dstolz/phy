@@ -25,7 +25,7 @@ jobs:
         test-data: "true"
 
     - name: Install locked dependencies
-      run: uv sync --frozen --dev --extra recluster --extra classifier --extra labdb
+      run: uv sync --frozen --dev --extra recluster --extra classifier --extra labdb --extra claude
 
     - name: Install phylib from upstream master
       run: uv pip install --python .venv "phylib @ git+https://github.com/cortex-lab/phylib.git@master"

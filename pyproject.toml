@@ -60,6 +60,10 @@ recluster = [
 classifier = [
     "scikit-learn>=1.7",
 ]
+# The review of a sorting with the Claude API (`phy review-claude`; docs/cli.md).
+claude = [
+    "anthropic>=2,<3",
+]
 # The lab database's browser and the recording of saves (`phy db-browse`, `phy db-roots`,
 # `phy db-send`; docs/database.md). The client is pinned by commit.
 labdb = [

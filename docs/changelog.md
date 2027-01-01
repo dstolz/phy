@@ -33,6 +33,13 @@ behavior they verify rather than listed separately.
   review, for the sorter's labels, the unit classifier, template similarity, the amplitude dip
   test, or a file of proposals from any other source. Neither writes in the dataset directories.
   See [Curation replay and benchmark](cli.md#curation-replay-and-benchmark).
+- `phy review-claude` has Claude review the uncertain clusters and the candidate merges of a
+  sorting through the Claude API, and writes its proposals of groups, merges and splits in a file
+  that `phy curation-benchmark` scores. It tells the cost and asks before it sends anything, and
+  needs the new optional `claude` extra. `phy review-list`, `phy review-picture` and
+  `phy review-add` let a Claude Code session, or a person, do the same step by step, and
+  `phy review-merges` shows the proposed merges in the Merge Propositions view. Nothing is applied
+  to a dataset. See [Review a sorting with Claude](cli.md#review-a-sorting-with-claude).
 - **Button bars**: every view, and each cluster table, has a bar of small icon buttons for the
   functions of its menu, with tooltips. **View > Button bars** shows them always, while the mouse is
   over the view (the default), or never, and an arrow in the title bar opens and closes the bar of

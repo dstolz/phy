@@ -473,6 +473,252 @@ def cli_curation_benchmark(
 
 
 # ------------------------------------------------------------------------------
+# Review with Claude
+# ------------------------------------------------------------------------------
+
+
+@phycli.command('review-list')
+@click.argument('params-path', type=click.Path(exists=True, dir_okay=False))
+@click.option('--merges', is_flag=True, help='List the candidate merges instead of the clusters.')
+@click.option('--all', 'all_units', is_flag=True, help='Also take what is clearly noise.')
+@click.option('--json', 'as_json', is_flag=True, help='Write JSON.')
+@_python_execution_option
+@click.pass_context
+def cli_review_list(
+    ctx, params_path, merges=False, all_units=False, as_json=False, allow_python_execution=False
+):
+    """List what there is to review in a sorting, with its metrics.
+
+    These are the clusters of the sorter, before any curation, without those with very few
+    spikes and those that the unit classifier calls noise with confidence. With --merges, they
+    are the pairs of clusters that could be one neuron. The groups that a person gave are not
+    shown.
+
+    Nothing is written.
+
+    """
+    from ._review import review_list
+
+    try:
+        review_list(
+            params_path,
+            merges=merges,
+            all_units=all_units,
+            as_json=as_json,
+            allow_python_execution=allow_python_execution,
+            echo=click.echo,
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+
+
+@phycli.command('review-picture')
+@click.argument('params-path', type=click.Path(exists=True, dir_okay=False))
+@click.argument('unit-ids', nargs=-1, required=True, type=int)
+@click.option(
+    '--output',
+    '-o',
+    required=True,
+    type=click.Path(dir_okay=False),
+    help='The PNG file to write, outside the dataset.',
+)
+@_python_execution_option
+@click.pass_context
+def cli_review_picture(ctx, params_path, unit_ids, output=None, allow_python_execution=False):
+    """Draw one cluster of the sorter, or compare two, in a PNG file.
+
+    UNIT_IDS are one or two cluster ids of the sorter. The picture shows the waveforms, the
+    correlograms, the amplitudes over the recording and the features, without opening a window.
+
+    """
+    from ._review import review_picture
+
+    try:
+        review_picture(
+            params_path,
+            unit_ids,
+            output,
+            allow_python_execution=allow_python_execution,
+            echo=click.echo,
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+
+
+@phycli.command('review-add')
+@click.argument('params-path', type=click.Path(exists=True, dir_okay=False))
+@click.argument('kind', type=click.Choice(['label', 'merge', 'split']))
+@click.argument('unit-ids', nargs=-1, required=True, type=int)
+@click.option(
+    '--output',
+    '-o',
+    required=True,
+    type=click.Path(dir_okay=False),
+    help='The file of proposals to add to, outside the dataset. It is made if needed.',
+)
+@click.option(
+    '--value', type=click.Choice(['good', 'mua', 'noise']), help='The group, for a label.'
+)
+@click.option(
+    '--confidence',
+    required=True,
+    type=click.FloatRange(0, 1),
+    help='How sure the proposal is, from 0 to 1.',
+)
+@click.option('--rationale', help='Why, in a sentence or two.')
+@click.option('--source', help='Who proposes it.')
+@_python_execution_option
+@click.pass_context
+def cli_review_add(ctx, params_path, kind, unit_ids, output=None, **kwargs):
+    """Add one proposal to a file of proposals. Nothing is applied to the dataset.
+
+    KIND is label, merge or split, and UNIT_IDS the cluster ids of the sorter. A proposal of the
+    same kind about the same clusters is replaced. `phy curation-benchmark` scores the file, and
+    `phy review-merges` shows its merges in phy.
+
+    """
+    from ._review import review_add
+
+    try:
+        review_add(params_path, output, kind, unit_ids, echo=click.echo, **kwargs)
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+
+
+@phycli.command('review-merges')
+@click.argument('params-path', type=click.Path(exists=True, dir_okay=False))
+@click.argument('proposals-path', type=click.Path(exists=True))
+@click.option(
+    '--min-confidence',
+    type=click.FloatRange(0, 1),
+    default=0.5,
+    show_default=True,
+    help='Leave out the merges below this confidence.',
+)
+@click.option('--force', is_flag=True, help='Replace a curation.json that exists.')
+@click.option(
+    '--output',
+    '-o',
+    type=click.Path(dir_okay=False),
+    help='Write there instead of curation.json next to PARAMS_PATH.',
+)
+@_python_execution_option
+@click.pass_context
+def cli_review_merges(ctx, params_path, proposals_path, **kwargs):
+    """Show the merges of a file of proposals in the Merge Propositions dock of phy.
+
+    The command writes them, the surest first, in the curation.json of the dataset, where each
+    waits for a person to accept or reject it. Merges of clusters that were changed since the
+    sorter are left out. No other file of the dataset is changed.
+
+    """
+    from ._review_proposals import write_merge_propositions
+
+    try:
+        path, n_written, n_changed = write_merge_propositions(
+            params_path, proposals_path, **kwargs
+        )
+    except ValueError as e:
+        raise click.ClickException(str(e)) from e
+    click.echo(f'Wrote {n_written} merges in {path}.')
+    if n_changed:
+        click.echo(f'Left out {n_changed} merges: their clusters were changed since the sorter.')
+
+
+@phycli.command('review-claude')
+@click.argument('params-paths', nargs=-1, required=True, type=click.Path(exists=True))
+@click.option(
+    '--recursive',
+    '-r',
+    is_flag=True,
+    help=(
+        'Take every params.py below each directory given as PARAMS_PATH, except in '
+        'directories whose name starts with a dot.'
+    ),
+)
+@click.option(
+    '--output',
+    '-o',
+    required=True,
+    type=click.Path(file_okay=False),
+    help='Directory for the answers and the proposals, outside the datasets.',
+)
+@click.option(
+    '--review',
+    'reviews',
+    multiple=True,
+    type=click.Choice(['units', 'merges']),
+    help='What to review: both by default.',
+)
+@click.option('--model', default='claude-opus-5-6', show_default=True, help='The Claude model.')
+@click.option(
+    '--effort',
+    type=click.Choice(['low', 'medium', 'high', 'xhigh', 'max']),
+    default='medium',
+    show_default=True,
+    help='How much Claude thinks. More costs more.',
+)
+@click.option(
+    '--now',
+    is_flag=True,
+    help='Send the requests one by one, at twice the price of a batch.',
+)
+@click.option(
+    '--no-wait',
+    is_flag=True,
+    help='Do not wait for the batches: run the command again later to read the answers.',
+)
+@click.option('--limit', type=click.IntRange(1), help='The most reviews to ask for in this run.')
+@click.option('--all', 'all_units', is_flag=True, help='Also review what is clearly noise.')
+@click.option(
+    '--max-noise-confidence',
+    type=click.FloatRange(0, 1),
+    default=0.95,
+    show_default=True,
+    help='Skip the clusters that the unit classifier calls noise with this confidence or more.',
+)
+@click.option(
+    '--dry-run', is_flag=True, help='Only say what would be sent and about what it would cost.'
+)
+@click.option('--yes', '-y', is_flag=True, help='Do not ask before sending.')
+@_python_execution_option
+@click.pass_context
+def cli_review_claude(ctx, params_paths, output=None, reviews=(), no_wait=False, yes=False, **kw):
+    """Have Claude review sortings through the Claude API, and write its proposals.
+
+    For each uncertain cluster, Claude proposes a group and says whether to split it; for each
+    pair of clusters that could be one neuron, whether to merge them. The command writes
+    proposals.json in the output directory, which `phy curation-benchmark` scores and whose
+    merges `phy review-merges` shows in phy. Nothing is written in the dataset directories.
+
+    The API is billed by use. Each request sends to Anthropic a picture of one or two clusters
+    with their metrics, without the name or the path of the dataset. The command says about what
+    it will cost and asks before it sends anything. Answers are kept in the output directory, so
+    a second run asks only what has no answer.
+
+    This needs the optional `anthropic` package and credentials of the Claude API.
+
+    """
+    from ._review_claude import claude_review
+
+    kinds = {'units': 'unit', 'merges': 'pair'}
+    try:
+        result = claude_review(
+            params_paths,
+            output,
+            kinds=tuple(kinds[name] for name in reviews or kinds),
+            wait=not no_wait,
+            confirm=None if yes else lambda text: click.confirm(f'{text} Send them?'),
+            echo=click.echo,
+            **kw,
+        )
+    except (ImportError, ValueError) as e:
+        raise click.ClickException(str(e)) from e
+    if result['failed']:
+        ctx.exit(1)
+
+
+# ------------------------------------------------------------------------------
 # Unit matching between sessions
 # ------------------------------------------------------------------------------
 

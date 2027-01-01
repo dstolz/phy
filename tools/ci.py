@@ -112,7 +112,7 @@ def parse_sections(values, base):
 # ---- commands ----------------------------------------------------------------------------------
 
 LINT_PATHS = ('phy', 'scripts/diagnose_graphics.py', 'scripts/tests')
-EXTRAS = ('--extra', 'recluster', '--extra', 'classifier', '--extra', 'labdb')
+EXTRAS = ('--extra', 'recluster', '--extra', 'classifier', '--extra', 'labdb', '--extra', 'claude')
 # The test dataset, from GitHub, which refuses a request now and then: try again for about a minute.
 # `force` replaces the file that an interrupted download leaves, which is otherwise taken as it is.
 DOWNLOAD = """
