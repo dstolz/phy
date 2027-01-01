@@ -335,6 +335,10 @@ class OutlierPreview:
         def on_view_attached(view, gui):
             if gui is self.gui:
                 self._attach_wheel(view)
+                # The new view missed the event that told the others what to draw, and is not
+                # connected to it yet.
+                if hasattr(view, '_on_split_preview_changed'):
+                    view._on_split_preview_changed(self, contains=self.contains)
 
         self._handlers = (
             on_select,

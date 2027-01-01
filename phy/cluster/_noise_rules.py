@@ -597,13 +597,30 @@ class FeatureReference:
 
 def _feature_distance(features, center, dims, precision):
     """Return the Mahalanobis distance of the features of every spike to the center of the
-    cluster, NaN for a spike without any of the compared features. A missing feature counts as
-    the center, and the distance is scaled to the number of compared features."""
+    cluster, NaN for a spike without any of the compared features. The distance of a spike that
+    lacks some of them is that of its other features, with the covariance of these features
+    alone, scaled to the number of compared features."""
     x = np.asarray(features, dtype=np.float64).reshape((len(features), -1))[:, dims] - center
     known = np.isfinite(x)
     x[~known] = 0
     n_known = known.sum(axis=1)
     squared = np.einsum('ij,jk,ik->i', x, precision, x)
+    # The full precision matrix takes the missing features to be at the center, which makes the
+    # distance too large when the features are correlated.
+    partial = np.flatnonzero((n_known > 0) & (n_known < known.shape[1]))
+    if len(partial):
+        # There are few patterns of missing features: a sorter saves those of a spike on the
+        # channels of its template.
+        patterns, index = np.unique(known[partial], axis=0, return_inverse=True)
+        index = index.reshape(-1)
+        for i, has in enumerate(patterns):
+            spikes = partial[index == i]
+            # Inverse of the covariance of the known features, from the blocks of the precision.
+            across = precision[np.ix_(has, ~has)]
+            inner = np.linalg.solve(precision[np.ix_(~has, ~has)], across.T)
+            marginal = precision[np.ix_(has, has)] - across @ inner
+            y = x[np.ix_(spikes, has)]
+            squared[spikes] = np.einsum('ij,jk,ik->i', y, marginal, y)
     with np.errstate(divide='ignore', invalid='ignore'):
         return np.sqrt(np.maximum(squared, 0) * known.shape[1] / n_known)
 

@@ -508,9 +508,10 @@ the two clusters.
   clusters and their slow common changes, but not a sharp peak at zero.
 * **Use**: a pair is checked at first when it has at least 5 coincident pairs and clearly more
   than chance (probability below 0.001 for a Poisson count). Only the checked pairs are drawn in
-  orange and moved. Check or uncheck a pair to decide yourself.
+  orange and moved. Check or uncheck a pair to decide yourself: the pair keeps your choice
+  when other clusters change, until you switch to another search.
 * **Which spike moves**: of the two spikes of a pair, the one in the cluster with the smaller
-  amplitude (the `Amplitude` column of the Cluster View); if the amplitude of a cluster is not
+  amplitude (the `amp` column of the Cluster View); if the amplitude of a cluster is not
   known, the one in the cluster with fewer spikes. In one cluster, the later spike moves. The
   **Moves from** column names the cluster and the number of spikes. The other spike of a pair
   always stays: a spike only counts as a duplicate of a spike that is kept.

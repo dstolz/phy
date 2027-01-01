@@ -64,6 +64,14 @@ def _n_pairs_within_train(times, lag):
     return int(np.sum(last - np.arange(1, len(times) + 1)))
 
 
+def _is_within(times_a, times_b, lag):
+    """Whether every spike of `times_a` has a spike of `times_b` at most `lag` apart, for sorted
+    times."""
+    first = np.searchsorted(times_b, times_a - lag - _EPSILON, side='left')
+    last = np.searchsorted(times_b, times_a + lag + _EPSILON, side='right')
+    return last > first
+
+
 def coincident_pairs(times_a, times_b, window):
     """Find the spikes of two sorted spike trains that are within `window` of each other.
 
@@ -285,7 +293,8 @@ def find_double_counted(
     with itself gives its repeated spikes (`repeated_spikes`): the later one is the duplicate.
 
     The duplicates are found from the cluster ranked first down: a spike is a duplicate only
-    of a spike that is itself kept, so the two spikes of a pair are never both taken.
+    of a spike that is itself kept, so the two spikes of a pair are never both taken. The
+    repeated spikes of a cluster are compared with the spikes that the other pairs leave.
 
     Parameters
     ----------
@@ -353,12 +362,14 @@ def find_double_counted(
 
     # The spikes that every cluster keeps, as a mask over its spikes.
     kept = {c: np.ones(n_spikes[c], dtype=bool) for c in cluster_ids}
-    for (a, b), result in results.items():
-        if a == b and result.included:
-            index = repeated_spikes(times[a], window)
-            kept[a][index] = False
-            result.spike_ids = ids[a][index]
     for loser in order:
+        within = results.get((loser, loser))
+        repeated = _NO_SPIKES
+        if within is not None and within.included:
+            # Of several detections in this cluster, the first one is compared with the others.
+            repeated = repeated_spikes(times[loser], window)
+            kept[loser][repeated] = False
+        keepers = []
         for (a, b), result in results.items():
             if a == b or not result.included or result.loser != loser:
                 continue
@@ -373,6 +384,20 @@ def find_double_counted(
             taken = loser_index[taken]
             kept[loser][taken] = False
             result.spike_ids = ids[loser][taken]
+            keepers.append(times[keeper][keeper_index])
+        if not len(repeated):
+            continue
+        # The first spike of a group may have been taken above. A later spike of the group is a
+        # duplicate only if it is near another spike that stays, of this cluster or of one that
+        # it was compared with. Without one, the first of these later spikes stays.
+        keepers.append(times[loser][kept[loser]])
+        alone = np.ones(len(repeated), dtype=bool)
+        for keeper_times in keepers:
+            alone &= ~_is_within(times[loser][repeated], keeper_times, window)
+        alone = repeated[alone]
+        stays = np.setdiff1d(alone, alone[repeated_spikes(times[loser][alone], window)])
+        kept[loser][stays] = True
+        within.spike_ids = ids[loser][np.setdiff1d(repeated, stays)]
 
     by_cluster = {c: ids[c][~kept[c]] for c in cluster_ids if not kept[c].all()}
     spike_ids = np.sort(np.concatenate(list(by_cluster.values()))) if by_cluster else _NO_SPIKES

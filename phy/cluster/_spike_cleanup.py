@@ -93,6 +93,7 @@ _WHOLE = ('min_parts', 'min_spikes')
 # Bounds of the work and of the tables.
 MAX_SELECTED_CLUSTERS = 12
 MAX_NEIGHBOURS = 40
+# The pairs of clusters are all listed; this is for the table of the synchronous artifacts.
 MAX_ROWS = 60
 # Number of shifted spike trains that give the chance level of the synchronous events.
 N_SHUFFLES = 3
@@ -461,7 +462,7 @@ class SpikeCleanupPanel(QWidget):
         (see `cluster_ranking`), or None before the first one."""
         if rule == 'amplitude':
             loser = (
-                'the spike of the cluster with the <b>smaller amplitude</b> (the Amplitude '
+                'the spike of the cluster with the <b>smaller amplitude</b> (the amp '
                 'column of the Cluster View)'
             )
         elif rule is None:
@@ -1084,8 +1085,8 @@ class SpikeCleanup:
 
         @connect(event='cluster', sender=supervisor)
         def on_cluster(sender, up):
-            # The clusters of the pairs have new ids. An action emits several of these events.
-            self._choices = {}
+            # The choices of the user stay: a cluster that changes gets a new id, and an undo
+            # brings the same cluster back. An action emits several of these events.
             self._search_later(0)
 
         @connect(event='split_selection_activated')
@@ -1097,11 +1098,19 @@ class SpikeCleanup:
         def on_clear_split_previews(sender):
             return self.exit('Spike cleanup left.')
 
+        @connect(event='view_attached')
+        def on_view_attached(view, gui):
+            # The new view missed the event that told the others what to draw, and is not
+            # connected to it yet.
+            if gui is self.gui and hasattr(view, '_on_split_preview_changed'):
+                view._on_split_preview_changed(self, contains=self.contains)
+
         self._handlers = (
             on_select,
             on_cluster,
             on_split_selection_activated,
             on_clear_split_previews,
+            on_view_attached,
         )
 
     def _disconnect(self):
@@ -1468,7 +1477,8 @@ class SpikeCleanup:
             panel.set_duplicate_help(found.rule)
             panel.set_duplicates(
                 self._duplicate_summary(),
-                found.pairs[:MAX_ROWS],
+                # All of them: a pair without a row could not be unchecked.
+                found.pairs,
                 found.distances,
                 self.parameters['duplicate_window'],
             )
