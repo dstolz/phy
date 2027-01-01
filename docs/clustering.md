@@ -839,6 +839,11 @@ cluster_id	neurontype
 299	interneuron
 ```
 
+Everything after the name is the value. It is stored as you typed it, spaces, dashes and commas
+included (`:l layer 2-3`), and only a number, such as `5` or `-0.5`, is stored as a number. There is
+one exception: after a value of one word, a last word that is a cluster ID, a range (`3-6`) or a list
+(`3,5`) gives the clusters to label, instead of the selected clusters.
+
 Computed columns cannot be changed with a label. These include `n_spikes`, `amp`, `ch`, `depth`,
 `fr`, the unit classifier's `pred` and `pred_conf`, and Kilosort's `KSLabel`, `ContamPct`, and `Amplitude`, which phy
 [computes for new clusters](dataset.md). The status bar says so; use another label name instead.

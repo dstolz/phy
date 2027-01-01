@@ -40,10 +40,10 @@ def _parse_arg(s):
 
 
 def _parse_list(s):
-    """Parse a comma-separated list of values (strings or numbers)."""
-    # Range: 'x-y'
-    if '-' in s:
-        m, M = map(_parse_arg, s.split('-'))
+    """Parse a range of ids, or a comma-separated list of values (strings or numbers)."""
+    # Range: 'x-y'. Any other dash belongs to a number or to a text: '-1', '1e-3', 'pre-motor'.
+    if re.fullmatch(r'\d+-\d+', s):
+        m, M = map(int, s.split('-'))
         return list(range(m, M + 1))
     # List of ids: 'x,y,z'
     elif ',' in s:
@@ -57,10 +57,27 @@ def _parse_snippet(s):
     return tuple(map(_parse_list, s.split(' ')))
 
 
-def _prompt_args(title, docstring, default=None):
+def parse_value(s):
+    """Parse a value to store: a number written in the usual way, or the text itself.
+
+    A text that only looks like a number, such as `007` or `nan`, a range or a list stays a text.
+
+    """
+    s = s.strip()
+    number = r'-?(?:(?:0|[1-9]\d*)(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?'
+    return _parse_arg(s) if re.fullmatch(number, s) else s
+
+
+def parse_text(s):
+    """Parse the arguments of an action that takes a single text, such as an expression."""
+    return (s.strip(),)
+
+
+def _prompt_args(title, docstring, default=None, parser=None):
     """Display a prompt dialog requesting function arguments.
 
     'default' is a function returning the default value for the proposed input dialog.
+    'parser' is a function returning the tuple of arguments written in a text.
 
     """
     # There are args, need to display the dialog.
@@ -78,8 +95,11 @@ def _prompt_args(title, docstring, default=None):
     if not ok or not s:
         return
     # Parse user-supplied arguments and call the function.
-    args = _parse_snippet(s)
-    return args
+    try:
+        return (parser or _parse_snippet)(s)
+    except Exception as e:
+        logger.warning('Invalid arguments `%s`: %s', s, str(e))
+        return
 
 
 # -----------------------------------------------------------------------------
@@ -234,7 +254,8 @@ def _create_qaction(gui, in_button_bar=False, **kwargs):
         if kwargs.get('checkable'):
             args = (is_checked,) + args
         if kwargs.get('prompt'):
-            args += _prompt_args(title, docstring, default=kwargs.get('prompt_default')) or ()
+            default, parser = kwargs.get('prompt_default'), kwargs.get('parser')
+            args += _prompt_args(title, docstring, default=default, parser=parser) or ()
             if not args:  # pragma: no cover
                 logger.debug('User cancelled input prompt, aborting.')
                 return
@@ -405,6 +426,7 @@ class Actions:
         checked=False,
         set_busy=False,
         prompt_default=None,
+        parser=None,
         show_shortcut=True,
         icon=None,
         toolbar=False,
@@ -434,6 +456,12 @@ class Actions:
             Whether to use a busy cursor while performing the action.
         prompt_default : str
             The default text in the input text box, if prompt is True.
+        parser : function
+            Take the text that the user writes after the name of a snippet or in the dialog, and
+            return the tuple of arguments of the callback function. By default, the words of the
+            text are the arguments: a word can be a number, a text, a range of ids (`3-6`), or a
+            list (`a,b`). An action that takes a text as is, such as an expression, needs
+            `phy.gui.actions.parse_text`.
         docstring : str
             The action docstring, to be displayed in the status bar when hovering over the action
             item in the menu. By default, the function's docstring.
@@ -587,8 +615,18 @@ class Actions:
         """Get a QAction instance from its name."""
         return self._actions_dict[name].qaction if name in self._actions_dict else None
 
+    def _parse_args(self, name, text):
+        """Return the arguments written in a text for an action, given by its name or alias."""
+        action = self._actions_dict[self._aliases.get(name, name)]
+        return (action.parser or _parse_snippet)(text)
+
     def run(self, name, *args):
-        """Run an action as specified by its name."""
+        """Run an action as specified by its name.
+
+        An action that is disabled is not run. Running a checkable action toggles it, or checks or
+        unchecks it with an argument.
+
+        """
         assert isinstance(name, str)
         # Resolve the alias if it is an alias.
         name = self._aliases.get(name, name)
@@ -598,6 +636,14 @@ class Actions:
             raise ValueError(f"Action `{name}` doesn't exist.")
         if not name.startswith('_'):
             logger.debug('Execute action `%s`.', name)
+        if not action.qaction.isEnabled():
+            logger.warning('Action `%s` is unavailable.', name)
+            return
+        if action.checkable and len(args) <= 1:
+            # The callback gets the new state from the QAction, which the menus and buttons show.
+            if not args or bool(args[0]) != action.qaction.isChecked():
+                action.qaction.trigger()
+            return
         try:
             return action.callback(*args)
         except TypeError as e:
@@ -690,12 +736,14 @@ class Snippets:
 
     # Allowed characters in snippet mode.
     # A Qt shortcut will be created for every character.
-    _snippet_chars = r'abcdefghijklmnopqrstuvwxyz0123456789 ,.;?!_-+~=*/\(){}[]<>&|'
+    _snippet_chars = r'abcdefghijklmnopqrstuvwxyz0123456789 ,.;?!_-+~=*/\(){}[]<>&|' + '\'"'
 
     def __init__(self, gui):
         self.gui = gui
         self._status_message = gui.status_message
         self._command = ''
+        # The QActions that the snippet mode disabled, to enable when leaving it.
+        self._silenced_actions = []
 
         self.actions = Actions(gui, name='Snippets', menu='&File')
 
@@ -778,20 +826,16 @@ class Snippets:
         """
         assert snippet[0] == ':'
         snippet = snippet[1:]
-        snippet_args = _parse_snippet(snippet)
-        name = snippet_args[0]
+        name, has_args, text = snippet.partition(' ')
 
         logger.debug('Processing snippet `%s`.', snippet)
         try:
             # Try to run the snippet on all attached Actions instances.
             for actions in self.gui.actions:
-                try:
-                    actions.run(name, *snippet_args[1:])
+                if actions._aliases.get(name, name) in actions:
+                    args = actions._parse_args(name, text) if has_args else ()
+                    actions.run(name, *args)
                     return
-                except ValueError:
-                    # This Actions instance doesn't contain the requested
-                    # snippet, trying the next attached Actions instance.
-                    pass
             logger.warning("Couldn't find action `%s`.", name)
         except Exception as e:
             logger.warning('Error when executing snippet: "%s".', str(e))
@@ -817,7 +861,11 @@ class Snippets:
         # Silent all actions except the Snippets actions.
         for actions in self.gui.actions:
             if actions != self.actions:
-                actions.disable()
+                for action in actions._actions_dict.values():
+                    # Those that are already disabled stay so when leaving the snippet mode.
+                    if action.qaction.isEnabled():
+                        action.qaction.setEnabled(False)
+                        self._silenced_actions.append(action.qaction)
         self.actions.enable()
 
         self.command = ':'
@@ -830,10 +878,10 @@ class Snippets:
         # activated.
         self.gui.status_message = self._status_message
 
-        # Re-enable all actions except the Snippets actions.
+        # Re-enable the actions that the snippet mode disabled.
         self.actions.disable()
-        for actions in self.gui.actions:
-            if actions != self.actions:
-                actions.enable()
+        for action in self._silenced_actions:
+            action.setEnabled(True)
+        self._silenced_actions = []
         # The `:` shortcut should always be enabled.
         self.actions.enable('enable_snippet_mode')

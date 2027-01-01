@@ -47,6 +47,7 @@ from PyQt5.QtCore import (
     QCoreApplication,
     QModelIndex,
     QMimeData,
+    QItemSelection,
     QItemSelectionModel,
     QSortFilterProxyModel,
     qInstallMessageHandler,
@@ -408,8 +409,10 @@ def busy_cursor(activate=True):
         yield
     else:
         set_busy(True)
-        yield
-        set_busy(False)
+        try:
+            yield
+        finally:
+            set_busy(False)
 
 
 def screenshot_default_path(widget, dir=None):

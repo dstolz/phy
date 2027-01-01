@@ -285,6 +285,10 @@ class HistogramView(ScalingMixin, ManualClusteringView):
 
     def set_n_bins(self, n_bins):
         """Set the number of bins in the histogram."""
+        # The number is saved with the view: a wrong one would break the next sessions too.
+        if n_bins < 1:
+            logger.warning('The number of bins must be at least 1.')
+            return
         self.n_bins = n_bins
         logger.debug('Change number of bins to %d for %s.', n_bins, self.__class__.__name__)
         self.plot()

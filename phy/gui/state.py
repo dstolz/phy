@@ -82,16 +82,14 @@ def _recursive_update(d, u):
     return d
 
 
-def _nested_keys(value, prefix=''):
-    """Return dotted paths for all leaves in a nested mapping."""
-    out = set()
-    for key, item in value.items():
-        path = f'{prefix}.{key}' if prefix else key
-        if isinstance(item, Mapping):
-            out.update(_nested_keys(item, path))
-        else:
-            out.add(path)
-    return out
+def _view_keys(d):
+    """Return the keys `ViewName.field_name` of a state. The value of a field can be a dict."""
+    return {
+        f'{name}.{field}'
+        for name, fields in d.items()
+        if isinstance(fields, Mapping) and '.' not in name
+        for field in fields
+    }
 
 
 def _get_local_data(d, local_keys):
@@ -99,7 +97,7 @@ def _get_local_data(d, local_keys):
     of the form `ViewName.field_name`."""
     out = Bunch()
     for key in local_keys:
-        key1, key2 = key.split('.')
+        key1, key2 = key.split('.', 1)
         val = d.get(key1, {}).get(key2, None)
         # Discard None values
         if val is None:
@@ -119,7 +117,7 @@ def _get_global_data(d, local_keys):
     d = deepcopy(_filter_nested_dict(d))
     d.update(dict.fromkeys(nones))
     for key in local_keys:
-        key1, key2 = key.split('.')
+        key1, key2 = key.split('.', 1)
         # Remove that key.
         if key1 in d:
             d[key1].pop(key2, None)
@@ -156,6 +154,8 @@ class GUIState(Bunch):
     ):
         super().__init__(**kwargs)
         self._loaded_local_keys = set()
+        # Names of the views that gave their state during this session.
+        self._updated_views = set()
         self._path = Path(path) if path else None
         if self._path:
             ensure_dir_exists(str(self._path.parent))
@@ -192,6 +192,7 @@ class GUIState(Bunch):
         if name not in self:
             self[name] = Bunch()
         self[name].update(state)
+        self._updated_views.add(name)
         local_keys = {
             key.split('.', 1)[1] for key in self._local_keys if key.startswith(f'{name}.')
         }
@@ -231,19 +232,30 @@ class GUIState(Bunch):
         # If values already exist, they are updated.
         if self._local_path and self._local_path.exists():
             local_data = _load_state(self._local_path)
-            self._loaded_local_keys = _nested_keys(local_data)
+            self._loaded_local_keys = _view_keys(local_data)
             _recursive_update(self, local_data)
+            # The dict of a local field replaces the global one: the two are not merged.
+            for key in self._loaded_local_keys:
+                name, field = key.split('.', 1)
+                self[name][field] = local_data[name][field]
+
+    @property
+    def _saved_local_keys(self):
+        """The local keys, with those of the local file that belong to the views that this session
+        did not create: nothing else tells that they are local."""
+        names = self._updated_views | {key.split('.', 1)[0] for key in self._local_keys}
+        kept = [k for k in self._loaded_local_keys if k.split('.', 1)[0] not in names]
+        return list(self._local_keys) + sorted(kept)
 
     @property
     def _global_data(self):
         """Select non-private fields in the GUI state."""
-        return _get_global_data(self, self._local_keys)
+        return _get_global_data(self, self._saved_local_keys)
 
     @property
     def _local_data(self):
         """Select fields for the local GUI state."""
-        # Select only keys included in self._local_keys.
-        return _get_local_data(self, self._local_keys)
+        return _get_local_data(self, self._saved_local_keys)
 
     def _save_global(self):
         """Save the entire GUIState to the global file."""
@@ -252,13 +264,13 @@ class GUIState(Bunch):
         save_json(str(path), self._global_data)
 
     def _save_local(self):
-        """Only save local fields (keys are in self._local_keys).
+        """Only save local fields (keys are in self._saved_local_keys).
 
         Need to recursively go through the nested dictionaries to get all fields.
 
         """
         path = self._local_path
-        if not self._local_path or not self._local_keys:
+        if not self._local_path or not self._saved_local_keys:
             return
         assert self._local_path
 

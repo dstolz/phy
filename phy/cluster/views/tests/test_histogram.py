@@ -151,3 +151,16 @@ def test_histogram_view_settings(qtbot, gui, monkeypatch):
     assert v.n_bins == 20
     assert set(v.local_state_attrs) == {'n_bins', 'x_min', 'x_max'}
     _stop_and_close(qtbot, v)
+
+
+def test_histogram_view_typed_number_of_bins(qtbot, gui):
+    """A negative number can be typed, but there is no histogram with such a number of bins."""
+    v = HistogramView(cluster_stat=lambda cluster_id: Bunch(data=np.array([0.1, 0.2])))
+    v.attach(gui)
+    v.on_select(cluster_ids=[0])
+    for snippet in (':hn -1', ':hn 0'):
+        gui.snippets.run(snippet)
+        assert v.n_bins == 100
+    gui.snippets.run(':hn 20')
+    assert v.n_bins == 20
+    _stop_and_close(qtbot, v)

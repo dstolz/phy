@@ -7,6 +7,7 @@
 
 import inspect
 import logging
+import re
 import sys
 from collections import Counter
 from contextlib import ExitStack
@@ -18,7 +19,7 @@ from types import MappingProxyType
 import numpy as np
 from phylib.utils import Bunch, connect, emit, unconnect
 
-from phy.gui.actions import Actions
+from phy.gui.actions import Actions, _parse_snippet, parse_text, parse_value
 from phy.gui.button_bar import set_button
 from phy.gui.icons import get_icon
 from phy.gui.qt import (
@@ -806,6 +807,27 @@ SUGGESTED_GROUPS = ('good', 'mua', 'noise')
 BULK_ACCEPTED_FIELD = 'bulk_accepted'
 
 
+def _parse_label_args(text):
+    """Parse `name value`, where the value is stored as it is written, spaces included.
+
+    A third and last word that is an id, a range or a list of ids gives the clusters to label.
+
+    """
+    name, _, value = text.strip().partition(' ')
+    if not value:
+        return (name,)
+    words = value.split()
+    if len(words) == 2 and re.fullmatch(r'\d+(?:-\d+|(?:,\d+)+)?', words[1]):
+        return (name, parse_value(words[0]), *_parse_snippet(words[1]))
+    return name, parse_value(value)
+
+
+def _parse_move_args(text):
+    """Parse `group which`, where only the clusters to move can be a range or a list."""
+    group, *which = text.strip().split(' ')
+    return (parse_value(group), *(arg for word in which for arg in _parse_snippet(word)))
+
+
 class ActionCreator:
     """Companion class to the Supervisor that manages the related GUI actions."""
 
@@ -979,7 +1001,7 @@ class ActionCreator:
         self.edit_actions.separator()
 
         # Move.
-        self.add(w, 'move', prompt=True, n_args=2)
+        self.add(w, 'move', prompt=True, n_args=2, parser=_parse_move_args)
         for which in ('best', 'similar', 'all'):
             for group in ('noise', 'mua', 'good', 'unsorted'):
                 self.add(
@@ -1058,6 +1080,7 @@ class ActionCreator:
             'label',
             prompt=True,
             n_args=2,
+            parser=_parse_label_args,
             icon='tag',
             tooltip='Label the selected clusters: type a name, then a value',
         )
@@ -1173,6 +1196,7 @@ class ActionCreator:
             'filter',
             prompt=True,
             n_args=1,
+            parser=parse_text,
             tooltip='Show only the clusters that match a condition…',
         )
         self.add(w, 'sort', prompt=True, n_args=1)

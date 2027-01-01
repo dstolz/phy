@@ -10,10 +10,12 @@ import inspect
 import json
 import logging
 import math
+import operator
 import re
 from collections.abc import Mapping
 from contextlib import contextmanager
 from functools import partial
+from itertools import groupby
 
 import numpy as np
 from phylib.utils import connect, emit
@@ -40,6 +42,7 @@ from .qt import (
     QEvent,
     QGridLayout,
     QHeaderView,
+    QItemSelection,
     QItemSelectionModel,
     QLabel,
     QLineEdit,
@@ -297,6 +300,12 @@ class _TableFilterValidator(ast.NodeVisitor):
             self.visit(value)
 
     def visit_UnaryOp(self, node):
+        # The only other unary operator is the sign of a number.
+        is_sign = isinstance(node.op, (ast.USub, ast.UAdd))
+        if is_sign and isinstance(node.operand, ast.Constant):
+            is_sign = type(node.operand.value) in (int, float)
+            if is_sign:
+                return
         if not isinstance(node.op, ast.Not):
             raise ValueError
         self.visit(node.operand)
@@ -320,6 +329,47 @@ class _TableFilterValidator(ast.NodeVisitor):
         raise ValueError
 
 
+def _ordering(compare):
+    """Return an ordering comparison that is False, as with NaN, when the values have no order,
+    for example when a row has no value."""
+
+    def wrapped(left, right):
+        try:
+            return bool(compare(left, right))
+        except (TypeError, ValueError):
+            return False
+
+    return wrapped
+
+
+# The ordering comparisons, by a name that no column can have in an expression.
+_FILTER_ORDERINGS = {
+    '<': _ordering(operator.lt),
+    '<=': _ordering(operator.le),
+    '>': _ordering(operator.gt),
+    '>=': _ordering(operator.ge),
+}
+_FILTER_ORDERING_NAMES = {ast.Lt: '<', ast.LtE: '<=', ast.Gt: '>', ast.GtE: '>='}
+
+
+class _TableFilterOrderings(ast.NodeTransformer):
+    """Replace the ordering comparisons of a validated expression with `_FILTER_ORDERINGS`."""
+
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        operands = [node.left, *node.comparators]
+        tests = []
+        for left, op, right in zip(operands, node.ops, operands[1:]):
+            name = _FILTER_ORDERING_NAMES.get(type(op))
+            if name is None:
+                tests.append(ast.Compare(left=left, ops=[op], comparators=[right]))
+            else:
+                func = ast.Name(id=name, ctx=ast.Load())
+                tests.append(ast.Call(func=func, args=[left, right], keywords=[]))
+        # `a < b < c` means `a < b and b < c`.
+        return tests[0] if len(tests) == 1 else ast.BoolOp(op=ast.And(), values=tests)
+
+
 def _compile_filter_expr(expr, allowed_names):
     """Compile a filter expression into a Python predicate."""
     if not expr:
@@ -329,14 +379,24 @@ def _compile_filter_expr(expr, allowed_names):
     translated = re.sub(r'\bnull\b', 'None', translated)
     translated = re.sub(r'\btrue\b', 'True', translated)
     translated = re.sub(r'\bfalse\b', 'False', translated)
-    tree = ast.parse(translated, mode='eval')
+    tree = ast.parse(translated.strip(), mode='eval')
     _TableFilterValidator(allowed_names).visit(tree)
+    tree = ast.fix_missing_locations(_TableFilterOrderings().visit(tree))
     code = compile(tree, '<table-filter>', 'eval')
+    # A column that a row does not have is empty, like a column set to None.
+    names = dict.fromkeys(allowed_names)
+    names.update(_FILTER_ORDERINGS, __builtins__={})
 
     def predicate(row):
-        return bool(eval(code, {'__builtins__': {}}, row))
+        return bool(eval(code, names, row))
 
     return predicate, True
+
+
+def _selection_color(index):
+    """Return the RGB color of a selected row, given its position in the selection."""
+    r, g, b = colormaps.default[index % len(colormaps.default)] * 255
+    return int(r), int(g), int(b)
 
 
 def _text_sort_key(value):
@@ -511,7 +571,8 @@ class _TableProxyModel(QSortFilterProxyModel):
         try:
             return self._predicate(row)
         except Exception:
-            return True
+            # Commands such as Select all act on the rows shown: show only those that match.
+            return False
 
     def lessThan(self, left, right):
         rows = self.sourceModel()._rows
@@ -545,7 +606,7 @@ class _TableItemDelegate(QStyledItemDelegate):
 
         column = self._table.columns[index.column()]
         row_id = row.get('id')
-        is_selected = row_id in self._table._selected_ids
+        is_selected = self._table._is_selected(row_id)
 
         opt = QStyleOptionViewItem(option)
         self.initStyleOption(opt, index)
@@ -815,6 +876,8 @@ class Table(QWidget):
         self.value_names = list(value_names or self.columns)
         self.data = list(data or [])
         self._selected_ids = []
+        # A list of selected ids and its {row id: position}, see `_selected_positions()`.
+        self._positions = (None, {})
         # (row id, view row) of the last selected row when the table last kept it in view.
         self._revealed_selection = None
         self._hovered_row_id = None
@@ -961,7 +1024,7 @@ class Table(QWidget):
         if not 0 <= index.row() < len(visible):
             return ()
         clicked = visible[index.row()]
-        if self._drag_selected_rows and clicked in self._selected_ids:
+        if self._drag_selected_rows and self._is_selected(clicked):
             return tuple(self._selected_visible_ids())
         return (clicked,)
 
@@ -1030,7 +1093,7 @@ class Table(QWidget):
                 self._interaction_overlay.setGeometry(self.table_view.viewport().geometry())
         if obj is self.table_view.viewport() and event.type() == QEvent.MouseMove:
             index = self.table_view.indexAt(event.pos())
-            row_id = self._visible_ids()[index.row()] if index.isValid() else None
+            row_id = self._id_for_proxy_index(index)
             self._set_hovered_row(row_id)
         if obj is self.table_view.viewport() and event.type() == QEvent.Leave:
             self._set_hovered_row(None)
@@ -1056,7 +1119,7 @@ class Table(QWidget):
             if event.modifiers() == Qt.NoModifier:
                 index = self.table_view.indexAt(event.pos())
                 if index.isValid():
-                    emit('row_right_click', self, self._visible_ids()[index.row()])
+                    emit('row_right_click', self, self._id_for_proxy_index(index))
             # Prevent Qt's default right-click handling from changing the table selection.
             return True
         if (
@@ -1197,6 +1260,10 @@ class Table(QWidget):
             return None
         return self._model._rows[source_index.row()]
 
+    def _id_for_proxy_index(self, proxy_index):
+        row = self._row_for_proxy_index(proxy_index)
+        return None if row is None else row['id']
+
     def _fit_columns(self):
         # Establish widths from the first populated payload, then retain them.
         # Qt's ResizeToContents mode otherwise revisits every cell after each
@@ -1286,23 +1353,34 @@ class Table(QWidget):
         return [row_id for row_id in self._visible_ids() if self._is_navigable_id(row_id)]
 
     def _selected_visible_ids(self):
-        visible = set(self._visible_ids())
-        return [row_id for row_id in self._selected_ids if row_id in visible]
+        return [
+            row_id for row_id in self._selected_ids if self._proxy_index_for_id(row_id).isValid()
+        ]
+
+    def _selected_positions(self):
+        """Return {row id: position} of the selected ids. Painting needs it for every cell.
+
+        It is made again for every new list: do not change `_selected_ids` in place.
+
+        """
+        ids, positions = self._positions
+        if ids is not self._selected_ids:
+            positions = {row_id: i for i, row_id in enumerate(self._selected_ids)}
+            self._positions = (self._selected_ids, positions)
+        return positions
+
+    def _is_selected(self, row_id):
+        return row_id in self._selected_positions()
 
     def _selection_background(self, row_id):
-        if row_id not in self._selected_ids:
+        if not self._is_selected(row_id):
             return None
-        pos = self._selected_color_index(row_id)
-        colors = list(colormaps.default * 255)
-        r, g, b = colors[pos % len(colors)]
-        return QColor(int(r), int(g), int(b), 160)
+        r, g, b = _selection_color(self._selected_color_index(row_id))
+        return QColor(r, g, b, 160)
 
     def _foreground_color(self, row, column):
-        if column == 'id' and row.get('id') in self._selected_ids:
-            pos = self._selected_color_index(row.get('id'))
-            colors = list(colormaps.default * 255)
-            r, g, b = colors[pos % len(colors)]
-            if _is_bright((int(r), int(g), int(b))):
+        if column == 'id' and self._is_selected(row.get('id')):
+            if _is_bright(_selection_color(self._selected_color_index(row.get('id')))):
                 return QColor('#000000')
         group = row.get('group')
         if group in self._group_colors:
@@ -1314,20 +1392,20 @@ class Table(QWidget):
     def _selected_color_index(self, row_id):
         if self._selected_index_by_id is not None and row_id in self._selected_index_by_id:
             return self._selected_index_by_id[row_id]
-        return self._selected_ids.index(row_id) + self._selected_index_offset
+        return self._selected_positions()[row_id] + self._selected_index_offset
 
     def _refresh_selection(self):
         selection_model = self.table_view.selectionModel()
         if selection_model is None:
             return
         selection_model.clearSelection()
-        for row_id in self._selected_visible_ids():
-            index = self._proxy_index_for_id(row_id)
-            if index.isValid():
-                selection_model.select(
-                    index,
-                    QItemSelectionModel.Select | QItemSelectionModel.Rows,
-                )
+        # Select all the rows at once, with one range for the rows that follow each other.
+        rows = sorted(self._proxy_index_for_id(i).row() for i in self._selected_visible_ids())
+        selection = QItemSelection()
+        for _, group in groupby(enumerate(rows), key=lambda item: item[1] - item[0]):
+            block = [row for _, row in group]
+            selection.select(self._proxy.index(block[0], 0), self._proxy.index(block[-1], 0))
+        selection_model.select(selection, QItemSelectionModel.Select | QItemSelectionModel.Rows)
         selection_model.setCurrentIndex(QModelIndex(), QItemSelectionModel.NoUpdate)
         self._reveal_moved_selection()
         self.table_view.viewport().update()
@@ -1453,6 +1531,7 @@ class Table(QWidget):
             predicate, valid = _compile_filter_expr(self._filter_text, self._filterable_names)
         except Exception:
             predicate, valid = None, False
+            logger.warning('Invalid filter `%s`: every row is shown.', self._filter_text)
         self._proxy.set_filter_predicate(predicate if valid else None)
         self._filter_is_active = valid
 
@@ -1519,7 +1598,7 @@ class Table(QWidget):
         return visible.index(selected[-1])
 
     def _on_row_clicked(self, index):
-        row_id = self._visible_ids()[index.row()]
+        row_id = self._id_for_proxy_index(index)
         mods = QApplication.keyboardModifiers()
         if mods & Qt.ControlModifier or mods & Qt.MetaModifier:
             self.select_toggle(row_id)
@@ -1536,16 +1615,15 @@ class Table(QWidget):
         self.table_view.viewport().update()
 
     def get_selected_ids(self):
-        visible = set(self._visible_ids())
-        return [row_id for row_id in self._selected_ids if row_id in visible]
+        return self._selected_visible_ids()
 
     def select_toggle(self, row_id):
         self._prepare_selection_mutation()
         before_ids = tuple(self._selected_ids)
         if row_id in self._selected_ids:
-            self._selected_ids.remove(row_id)
+            self._selected_ids = [other for other in self._selected_ids if other != row_id]
         else:
-            self._selected_ids.append(row_id)
+            self._selected_ids = [*self._selected_ids, row_id]
         self._refresh_selection()
         return self._emit_selected(
             mutation=self._selection_mutation(before_ids, SelectionIntent.TOGGLE)
@@ -1562,9 +1640,10 @@ class Table(QWidget):
             return self.select([row_id], _selection_intent=SelectionIntent.EXTEND)
         clicked = visible.index(row_id)
         imin, imax = sorted((anchor, clicked))
-        for visible_id in visible[imin : imax + 1]:
-            if visible_id not in self._selected_ids:
-                self._selected_ids.append(visible_id)
+        selected = self._selected_positions()
+        self._selected_ids = self._selected_ids + [
+            visible_id for visible_id in visible[imin : imax + 1] if visible_id not in selected
+        ]
         self._refresh_selection()
         return self._emit_selected(
             mutation=self._selection_mutation(before_ids, SelectionIntent.EXTEND)

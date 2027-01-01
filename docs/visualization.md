@@ -118,6 +118,9 @@ You can filter the list of clusters shown in the cluster view, in the `filter` t
 * `group == 'good'` : only show good clusters
 * `n_spikes > 10000` : only show clusters that have more than 10,000 spikes
 * `group != 'noise' && depth >= 1000` : only show non-noise clusters at a depth larger than 1000
+* `quality < 3 || quality == null` : also show the clusters without a value, which `<`, `<=`, `>` and `>=` leave out
+
+If the expression is not valid, all clusters are shown and the status bar says so.
 
 ![image](https://user-images.githubusercontent.com/1942359/58951225-d8920780-8790-11e9-8b3c-a048f929875b.png)
 

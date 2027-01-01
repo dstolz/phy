@@ -13,6 +13,7 @@ from functools import partial
 
 from phylib.utils import Bunch, emit
 
+from .actions import parse_text
 from .qt import (
     QActionGroup,
     QDockWidget,
@@ -527,7 +528,7 @@ class ViewLayouts:
         toolbar.addSeparator()
         actions.separator(submenu='Layouts')
 
-        @actions.add(submenu='Layouts', show_shortcut=False)
+        @actions.add(submenu='Layouts', show_shortcut=False, parser=parse_text)
         def rename_layout(*words):
             """Rename the current view layout."""
             if words:
