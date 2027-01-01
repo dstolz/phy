@@ -30,9 +30,13 @@ INIT_VERSION_RE = re.compile(r"(?m)^__version__ = '([^']+)'")
 PYPIRC_PATH = Path.home() / '.pypirc'
 
 
-def run(cmd: list[str], *, cwd: Path | None = None) -> None:
+def run(cmd: list[str], *, cwd: Path | None = None, token: str | None = None) -> None:
     print('+', ' '.join(cmd))
-    subprocess.run(cmd, cwd=cwd, check=True)
+    env = None
+    if token is not None:
+        # In the environment of the child only: the command line is printed and logged.
+        env = {**os.environ, 'UV_PUBLISH_TOKEN': token}
+    subprocess.run(cmd, cwd=cwd, check=True, env=env)
 
 
 def read_pypirc_section(section: str) -> dict[str, str]:
@@ -64,7 +68,7 @@ def get_token_from_pypirc(section: str) -> str:
     return ''
 
 
-def get_testpypi_publish_args() -> list[str]:
+def get_testpypi_publish_token() -> str:
     token = get_publish_token('TESTPYPI_TOKEN', 'TEST_PYPI_TOKEN', 'UV_PUBLISH_TOKEN')
     if not token:
         token = get_token_from_pypirc('testpypi')
@@ -75,15 +79,10 @@ def get_testpypi_publish_args() -> list[str]:
             f'[testpypi] in {PYPIRC_PATH}. Username/password uploads are no longer '
             'supported by PyPI/TestPyPI.'
         )
-    return [
-        '--publish-url',
-        TESTPYPI_PUBLISH_URL,
-        '--token',
-        token,
-    ]
+    return token
 
 
-def get_pypi_publish_args() -> list[str]:
+def get_pypi_publish_token() -> str:
     token = get_publish_token('PYPI_TOKEN', 'UV_PUBLISH_TOKEN')
     if not token:
         token = get_token_from_pypirc('pypi')
@@ -93,10 +92,7 @@ def get_pypi_publish_args() -> list[str]:
             f'username=__token__ and password=<token> under [pypi] in {PYPIRC_PATH}. '
             'Username/password uploads are no longer supported by PyPI/TestPyPI.'
         )
-    return [
-        '--token',
-        token,
-    ]
+    return token
 
 
 def read_text(path: Path) -> str:
@@ -215,7 +211,7 @@ def publish_testpypi_dev() -> int:
     base_version = get_current_version()
     existing_versions = fetch_testpypi_versions()
     dev_version = get_next_dev_version(base_version, existing_versions)
-    publish_args = get_testpypi_publish_args()
+    token = get_testpypi_publish_token()
 
     print(f'Base version:      {base_version}')
     print(f'Chosen dev build:  {dev_version}')
@@ -230,10 +226,12 @@ def publish_testpypi_dev() -> int:
             [
                 'uv',
                 'publish',
-                *publish_args,
+                '--publish-url',
+                TESTPYPI_PUBLISH_URL,
                 dist_glob,
             ],
             cwd=stage_dir,
+            token=token,
         )
     finally:
         shutil.rmtree(stage_dir.parent, ignore_errors=True)
@@ -255,11 +253,19 @@ def publish_pypi() -> int:
         raise RuntimeError(
             f'Refusing to publish dev version {version!r} to PyPI. Set pyproject.toml to the final version first.'
         )
-    publish_args = get_pypi_publish_args()
+    token = get_pypi_publish_token()
 
     print(f'Publishing final version to PyPI: {version}')
-    run(['uv', 'build'], cwd=REPO_ROOT)
-    run(['uv', 'publish', *publish_args], cwd=REPO_ROOT)
+    # `uv publish` uploads all of `dist/` by default, where earlier builds leave their files.
+    # Build into a new folder, and upload the wheel and the sdist found there.
+    with tempfile.TemporaryDirectory(prefix='phy-release-') as dist:
+        run(['uv', 'build', '--out-dir', dist], cwd=REPO_ROOT)
+        files = [*Path(dist).glob('*.whl'), *Path(dist).glob('*.tar.gz')]
+        # Keep the exact files that are uploaded, for the post-release checks.
+        dist_dir = REPO_ROOT / 'dist'
+        dist_dir.mkdir(exist_ok=True)
+        files = [shutil.copy2(file, dist_dir) for file in files]
+    run(['uv', 'publish', *map(str, files)], cwd=REPO_ROOT, token=token)
     return 0
 
 

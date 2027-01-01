@@ -15,11 +15,34 @@ import os
 import sys
 from pathlib import Path
 
+from phylib.utils import event as _event
 from phylib.utils._misc import _fullname
 
 from .config import load_master_config
 
 logger = logging.getLogger(__name__)
+
+
+# ------------------------------------------------------------------------------
+# Events
+# ------------------------------------------------------------------------------
+
+
+def _emit_isolated(name, sender, *args):
+    """Like phylib's `emit()`, but a handler that raises does not stop the next ones."""
+    emitter = _event._EVENT
+    if emitter.is_silent:
+        return
+    # In the order of `emit()`: the `last=True` handlers at the end.
+    callbacks = sorted(emitter._callbacks, key=lambda c: bool(c[-1].get('last', None)))
+    for event, only, f, _ in callbacks:
+        if event != name or not (only is None or only == sender):
+            continue
+        try:
+            f(sender, *args)
+        except Exception as e:
+            handler = f'{f.__module__}.{f.__qualname__}' if hasattr(f, '__qualname__') else f
+            logger.error('Error in %s, on %s: %s', handler, name, e, exc_info=True)
 
 
 # ------------------------------------------------------------------------------

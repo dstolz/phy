@@ -81,6 +81,7 @@ import json
 import logging
 import os
 import platform
+import re
 import shlex
 import signal
 import subprocess
@@ -425,9 +426,16 @@ def gl_observation(canvas):
 
 def redact(text):
     paths = [(str(Path.home()), '<HOME>'), (str(Path.cwd()), '<CWD>')]
+    # Windows paths are not case-sensitive.
+    flags = re.IGNORECASE if os.name == 'nt' else 0
     for path, replacement in sorted(paths, key=lambda item: -len(item[0])):
-        if path not in ('/', '.'):
-            text = text.replace(path, replacement)
+        if path in ('/', '.'):
+            continue
+        # Also with the forward slashes of Qt, and escaped as in the JSON of the events.
+        forms = {path, path.replace('\\', '/')}
+        forms |= {json.dumps(form, ensure_ascii=a)[1:-1] for form in forms for a in (True, False)}
+        for form in sorted(forms, key=len, reverse=True):
+            text = re.sub(re.escape(form), lambda _, new=replacement: new, text, flags=flags)
     return text
 
 

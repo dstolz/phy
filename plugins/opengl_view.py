@@ -133,16 +133,16 @@ class MyOpenGLView(ManualClusteringView):
         We iterate through all selected clusters.
         """
         for idx, cluster_id in enumerate(cluster_ids):
-            bunch = bunchs[cluster_id]
+            template = bunchs[cluster_id]
 
             """
-            In this example, we just keep the peak channel. Note that `bunch.template` is a
-            2D array `(n_samples, n_channels)` where `n_channels` in the number of "best"
+            In this example, we just keep the peak channel. Note that `template` is a
+            3D array `(1, n_samples, n_channels)` where `n_channels` is the number of "best"
             channels for the cluster. The channels are sorted by decreasing template amplitude,
-            so the first one is the peak channel. The channel ids can be found in
-            `bunch.channel_ids`.
+            so the first one is the peak channel. The channel ids can be found in the
+            `channel_ids` attribute of the object returned by `self.templates()`.
             """
-            y = bunch.template[:, 0]
+            y = template[0, :, 0]
 
             """
             We decide to use, on the x axis, values ranging from -1 to 1. This is the

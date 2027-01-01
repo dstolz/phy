@@ -45,14 +45,14 @@ pattern = re.compile(r'```text\nKeyboard shortcuts for (\w+)\n([^`]+)\n```')
 docs_dir = Path(__file__).parent.parent / 'docs/'
 files = docs_dir.glob('*.md')
 for file in files:
-    contents = file.read_text()
+    contents = file.read_text(encoding='utf-8')
     for m in reversed(list(pattern.finditer(contents))):
         view_name = m.group(1)
         shortcuts = view_shortcuts[view_name]
         i = m.start(2)
         j = m.end(2)
         contents = contents[:i] + shortcuts + contents[j:]
-        file.write_text(contents)
+        file.write_text(contents, encoding='utf-8', newline='\n')
         print(f'Inserted shortcuts for {view_name} in {file}.')
 
 
@@ -70,10 +70,10 @@ all_shortcuts = (
 
 pattern = re.compile(r'```text\nAll keyboard shortcuts\n\n([^`]+)\n```')
 shortcuts_file = docs_dir / 'shortcuts.md'
-contents = shortcuts_file.read_text()
+contents = shortcuts_file.read_text(encoding='utf-8')
 m = pattern.search(contents)
 i = m.start(1)
 j = m.end(1)
 contents = contents[:i] + all_shortcuts + contents[j:]
-shortcuts_file.write_text(contents)
+shortcuts_file.write_text(contents, encoding='utf-8', newline='\n')
 print(f'Inserted all shortcuts in {shortcuts_file}.')

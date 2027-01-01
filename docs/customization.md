@@ -161,11 +161,11 @@ This object provides a lightweight generic GUI with the following features:
 
 #### Actions
 
-Default menus are accessible with `gui.file_actions`, `gui.select_actions`, and so on. These are instances of the `Actions` class. The main method of `Actions` is `Actions.add()`. This method has many arguments, see the Plugins section for a few examples, and the API documentation for more details.
+Default menus are accessible with `gui.file_actions`, `gui.view_actions` and `gui.help_actions`, and those of the clusters with `controller.supervisor.select_actions` and `controller.supervisor.actions` (the Edit menu). These are instances of the `Actions` class. The main method of `Actions` is `Actions.add()`. This method has many arguments, see the Plugins section for a few examples, and the API documentation for more details.
 
 An action added to a view with `view.actions.add()` appears in the view menu and in the [button bar](gui.md#button-bars) of the view. Give it an `icon`, the hexadecimal code of a [Font Awesome 5 icon](https://fontawesome.com/v5/search?m=free&s=solid), and a short `tooltip`: otherwise its button has a generic icon, and its tooltip is the action name. Two codes joined by `+`, as in `f53f+f0da`, draw the second icon small in the corner of the first one. Pass `view_button=False` for an action that needs no button. `view.actions.add_view_submenu()` sets the icon and the tooltip of a submenu.
 
-An action of the main menus, such as one added with `gui.edit_actions.add()`, shows its `icon` in the menu, and in the main toolbar with `toolbar=True`. It can be a Font Awesome code, drawn in black, or the name of one of phy's color icons, such as `icon='merge'`. The names are the keys of `ICONS` in `phy/gui/icons.py`, and a badge can follow a `+`, as in `icon='filter+accept'`. The button bars of the views only have Font Awesome icons.
+An action of the main menus, such as one added with `gui.view_actions.add()`, shows its `icon` in the menu, and in the main toolbar with `toolbar=True`. It can be a Font Awesome code, drawn in black, or the name of one of phy's color icons, such as `icon='merge'`. The names are the keys of `ICONS` in `phy/gui/icons.py`, and a badge can follow a `+`, as in `icon='filter+accept'`. The button bars of the views only have Font Awesome icons.
 
 
 #### GUI state

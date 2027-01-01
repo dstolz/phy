@@ -21,7 +21,7 @@ class ExampleClusterStatsPlugin(IPlugin):
             the original data used to compute the histogram, rather than the histogram itself.
 
             """
-            return Bunch(data=controller.get_features(cluster_id).data)
+            return Bunch(data=controller._get_features(cluster_id).data)
 
         def create_view():
             """Create and return a histogram view."""

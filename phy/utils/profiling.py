@@ -134,7 +134,7 @@ def _enable_pdb():  # pragma: no cover
     from PyQt5.QtCore import pyqtRemoveInputHook
 
     pyqtRemoveInputHook()
-    sys.excepthook = ultratb.FormattedTB(mode='Verbose', color_scheme='Linux', call_pdb=True)
+    sys.excepthook = ultratb.FormattedTB(mode='Verbose', call_pdb=True)
 
 
 def _memory_usage():  # pragma: no cover

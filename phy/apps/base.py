@@ -96,7 +96,7 @@ from phy.gui.widgets import IPythonView, view_settings_dialog
 from phy.utils._cluster_files import resolve_model_metadata
 from phy.utils.color import colormaps
 from phy.utils.context import Context, _cache_methods
-from phy.utils.plugin import attach_plugins
+from phy.utils.plugin import _emit_isolated, attach_plugins
 
 from ._classifier import (
     CONFIDENCE_COLUMN,
@@ -5144,10 +5144,8 @@ class BaseController:
             self._journal.views(lambda: list(gui.views))
             self._add_journal_note_action(gui)
 
-        try:
-            with _record_handlers(self, self._plugin_handlers):
-                emit('gui_ready', self, gui)
-        except Exception as e:  # pragma: no cover
-            logger.error(e)
+        # A plugin that fails here must not keep the others from setting up.
+        with _record_handlers(self, self._plugin_handlers):
+            _emit_isolated('gui_ready', self, gui)
 
         return gui

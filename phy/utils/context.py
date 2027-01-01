@@ -7,7 +7,11 @@
 import inspect
 import logging
 import os
+import pickle
+import secrets
 import shutil
+import time
+from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
 from pickle import UnpicklingError, dump, load
@@ -32,6 +36,50 @@ def _cache_methods(obj, memcached, cached):  # pragma: no cover
     for name in cached:
         f = getattr(obj, name)
         setattr(obj, name, obj.context.cache(f))
+
+
+@contextmanager
+def _replacing(path):
+    """Yield a temporary path, moved over `path` once it has been written.
+
+    An interrupted write leaves the previous file, not a truncated one.
+
+    """
+    # The files of earlier writes that were killed. A recent one may be that of another process.
+    for old in path.parent.glob(f'.{path.name}.*.tmp'):
+        try:
+            if time.time() - old.stat().st_mtime > 3600:
+                old.unlink()
+        except OSError:
+            continue
+    tmp = path.parent / f'.{path.name}.{secrets.token_hex(8)}.tmp'
+    try:
+        yield tmp
+        if path.exists():
+            shutil.copymode(path, tmp)
+        try:
+            os.replace(tmp, path)
+        except PermissionError:
+            # Windows does not replace a file that another program has open, but can write in it.
+            shutil.copyfile(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _is_truncated_pickle(path, error):
+    """Whether the loading error of a pickle file comes from a missing end."""
+    # The errors of pickle and joblib at the end of a file.
+    if isinstance(error, EOFError) or any(
+        s in str(error) for s in ('EOF', 'truncated', 'exhausted')
+    ):
+        return True
+    # Another error: the file is empty, or without its last byte, the STOP opcode.
+    with open(path, 'rb') as fd:
+        first = fd.read(1)
+        if not first:
+            return True
+        fd.seek(-1, os.SEEK_END)
+        return first == pickle.PROTO and fd.read() != pickle.STOP
 
 
 class Context:
@@ -99,7 +147,11 @@ class Context:
             self._memory = Memory(location=self.cache_dir, mmap_mode=None, verbose=self.verbose)
             logger.debug('Initialize joblib cache dir at `%s`.', self.cache_dir)
             logger.debug('Reducing the size of the cache if needed.')
-            self._memory.reduce_size()
+            try:
+                self._memory.reduce_size(bytes_limit=self.cache_limit)
+            except TypeError:  # pragma: no cover
+                # joblib < 1.3 has no argument here.
+                logger.debug('This version of joblib cannot limit the size of the cache.')
         except ImportError:  # pragma: no cover
             logger.warning('Joblib is not installed. Install it with `conda install joblib`.')
             self._memory = None
@@ -118,12 +170,15 @@ class Context:
     def load_memcache(self, name):
         """Load the memcache from disk (pickle file), if it exists."""
         path = self.cache_dir / 'memcache' / (f'{name}.pkl')
+        cache = {}
         if path.exists():
             logger.debug('Load memcache for `%s`.', name)
-            with open(str(path), 'rb') as fd:
-                cache = load(fd)
-        else:
-            cache = {}
+            try:
+                with open(str(path), 'rb') as fd:
+                    cache = load(fd)
+            except Exception as e:
+                # Only values that can be computed again.
+                logger.warning('Ignoring the unreadable cache %s: %s.', path, e)
         self._memcache[name] = cache
         return cache
 
@@ -132,7 +187,7 @@ class Context:
         for name, cache in self._memcache.items():
             path = self.cache_dir / 'memcache' / (f'{name}.pkl')
             logger.debug('Save memcache for `%s`.', name)
-            with open(str(path), 'wb') as fd:
+            with _replacing(path) as tmp, open(tmp, 'wb') as fd:
                 dump(cache, fd)
 
     def _clear_results(self):
@@ -196,7 +251,8 @@ class Context:
         if kind == 'json':
             save_json(path, data)
         else:
-            save_pickle(path, data)
+            with _replacing(path) as tmp:
+                save_pickle(tmp, data)
 
     def load(self, name, location='local'):
         """Load a dictionary saved in the cache directory.
@@ -217,7 +273,14 @@ class Context:
         if path.exists():
             try:
                 return load_pickle(path)
-            except UnpicklingError as error:
+            except Exception as error:
+                # Left by an interrupted write: as if there were no cache. A complete file that
+                # is rejected is preserved and reported.
+                if _is_truncated_pickle(path, error):
+                    logger.warning('Ignoring the truncated cache %s: %s.', path, error)
+                    return {}
+                if not isinstance(error, UnpicklingError):
+                    raise
                 raise UnpicklingError(
                     f'Cannot load pickle cache {path}: {error} '
                     'The file has been preserved. Regenerate only derived caches; '

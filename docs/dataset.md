@@ -367,6 +367,9 @@ rebuilt from `spike_clusters.npy` on the next launch. Do not remove saved spike
 assignments, cluster metadata, or an entire `.phy` directory to resolve a single
 cache error. Plugin-specific caches need their own migration procedure.
 
+A pickle cache that an interrupted write left incomplete is not a rejected one:
+Phy ignores it with a warning and builds it again.
+
 The execution option for Python configuration files does not relax pickle
 restrictions. Joblib's separate function/memory caching and third-party loaders
 are also outside these restrictions.

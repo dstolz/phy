@@ -29,11 +29,12 @@ class ExampleActionPlugin(IPlugin):
                 gui.status_message = 'Hello world'
 
             # We add a separator at the end of the Select menu.
-            gui.select_actions.separator()
+            # The Select menu belongs to the supervisor, not to the GUI.
+            controller.supervisor.select_actions.separator()
 
             # Add an action to a new submenu called "My submenu". This action displays a prompt
             # dialog with the default value 10.
-            @gui.select_actions.add(
+            @controller.supervisor.select_actions.add(
                 submenu='My submenu', shortcut='ctrl+c', prompt=True, prompt_default=lambda: 10
             )
             def select_n_first_clusters(n_clusters):

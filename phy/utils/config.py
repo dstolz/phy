@@ -49,12 +49,12 @@ def _default_config(config_dir=None):
     # Plugin example:
     #
     # class MyPlugin(IPlugin):
-    #     def attach_to_cli(self, cli):
-    #         # you can create phy subcommands here with click
+    #     def attach_to_controller(self, controller):
+    #         # customize the GUI here
     #         pass
 
     c = get_config()
-    c.Plugins.dirs = [r'{path}']
+    c.Plugins.dirs = [{str(path)!r}]
     """)
 
 
@@ -67,7 +67,8 @@ def load_master_config(config_dir=None):
     if not path.exists():
         ensure_dir_exists(path.parent)
         logger.debug('Creating default phy config file at `%s`.', path)
-        path.write_text(_default_config(config_dir=config_dir))
+        # traitlets reads config files as UTF-8, whatever the locale encoding.
+        path.write_text(_default_config(config_dir=config_dir), encoding='utf-8')
     assert path.exists()
     try:
         return load_config(path)

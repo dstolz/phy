@@ -115,6 +115,10 @@ def _iter_methods(klass, package=None):
         if inspect.isfunction(member) or inspect.ismethod(member):
             if inspect.isdatadescriptor(member):
                 continue
+            # Only there with QT_QPA_PLATFORM=offscreen (a stand-in for QOpenGLWindow), and the
+            # documentation must not depend on the environment.
+            if member.__qualname__ == 'QOpenGLWindow.grabFramebuffer':
+                continue
             yield member
 
 
@@ -240,7 +244,7 @@ def generate_api_doc(package, subpackages, path=None):
     if path is None:
         return out
     else:
-        with open(path, 'w') as f:
+        with open(path, 'w', encoding='utf-8', newline='\n') as f:
             f.write('\n'.join([_.rstrip() for _ in out.splitlines()]))
 
 

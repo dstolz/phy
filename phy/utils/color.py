@@ -292,10 +292,16 @@ class ClusterColorSelector:
         """Precompute the value range for all clusters."""
         self.cluster_ids = cluster_ids
         values = self.get_values(self.cluster_ids)
+        if values is not None and np.issubdtype(values.dtype, np.number):
+            # Only the values that the colormap can show: not those of the clusters without a
+            # value, and only the positive ones on a logarithmic scale.
+            values = values[np.isfinite(values)]
+            if self._logarithmic:
+                values = values[values > 0]
         if values is not None and len(values):
             self.vmin, self.vmax = values.min(), values.max()
-        else:  # pragma: no cover
-            self.vmin, self.vmax = 0, 1
+        else:
+            self.vmin, self.vmax = (1, 1) if self._logarithmic else (0, 1)
 
     def map(self, values):
         """Convert values to colors using the selected colormap.
@@ -311,13 +317,17 @@ class ClusterColorSelector:
         colors : array-like (2D, shape[1] == 3)
 
         """
-        if self._logarithmic:
-            assert np.all(values > 0)
-            values = np.log(values)
-            vmin, vmax = np.log(self.vmin), np.log(self.vmax)
-        else:
-            vmin, vmax = self.vmin, self.vmax
         assert values is not None
+        vmin, vmax = self.vmin, self.vmax
+        if np.issubdtype(values.dtype, np.floating):
+            # A cluster without a value takes the color of the lowest one.
+            values = np.where(np.isfinite(values), values, vmin)
+        if self._logarithmic:
+            # The range can still be that of another scale.
+            vmin = vmin if vmin > 0 else 1
+            vmax = vmax if vmax > 0 else vmin
+            values = np.log(np.where(values > 0, values, vmin))
+            vmin, vmax = np.log(vmin), np.log(vmax)
         # Use categorical or continuous colormap depending on the categorical option.
         f = (
             _categorical_colormap
@@ -328,7 +338,17 @@ class ClusterColorSelector:
 
     def _get_cluster_value(self, cluster_id):
         """Return the field value for a given cluster."""
-        return self._fun(cluster_id) if callable(self._fun) else self._fun or 0
+        if not callable(self._fun):
+            return self._fun or 0
+        try:
+            value = self._fun(cluster_id)
+        except Exception as e:
+            # A metric may not exist for a cluster, for example one that a merge preview hides.
+            logger.debug('No color value for cluster %s: %s.', cluster_id, e)
+            return 0 if self._categorical else np.nan
+        if value is None and not self._categorical:
+            return np.nan
+        return value
 
     def get(self, cluster_id, alpha=None):
         """Return the RGBA color of a single cluster."""

@@ -158,9 +158,14 @@ if ($Script) {
 } else {
     $runArgs += @('-m', 'pytest')
     $named = $false
+    # the value of one of these options is not a test, even when a folder has its name (-k plugins)
+    $valueOptions = @('-k', '-m', '-p', '-o', '-n', '-W', '-c', '--deselect', '--ignore', '--ignore-glob', '--repeat')
+    $isValue = $false
     foreach ($a in $PytestArgs) {
-        if ($a.StartsWith('-')) { continue }
-        if (Test-Path -LiteralPath (($a -split '::')[0])) { $named = $true; break }
+        if ($isValue) { $isValue = $false; continue }
+        if ($a.StartsWith('-')) { $isValue = $valueOptions -ccontains $a; continue }
+        # relative to the repository, where pytest runs, not to the caller's folder
+        if (Test-Path -LiteralPath ([IO.Path]::Combine($repo, ($a -split '::')[0]))) { $named = $true; break }
     }
     if (-not $named) {
         switch ($Target) {
@@ -310,10 +315,11 @@ function Show-ActionNeeded([string] $title) {
 
 # ---- environment ---------------------------------------------------------------------------------
 
-# the run inherits this PowerShell's environment; these two make the log live and UTF-8
-if (-not $env:PYTHONUNBUFFERED) { $env:PYTHONUNBUFFERED = '1' }
-if (-not $env:PYTHONIOENCODING) { $env:PYTHONIOENCODING = 'utf-8' }
-if ($Visible -and -not $env:QT_QPA_PLATFORM) { $env:QT_QPA_PLATFORM = 'windows' }
+# the run inherits this PowerShell's environment, set below and restored when the run is over
+$savedEnv = @{}
+foreach ($name in 'PYTHONUNBUFFERED', 'PYTHONIOENCODING', 'QT_QPA_PLATFORM') {
+    $savedEnv[$name] = [Environment]::GetEnvironmentVariable($name)
+}
 
 # ---- run ----------------------------------------------------------------------------------------
 
@@ -351,6 +357,10 @@ $told = $false
 $lastCheck = Get-Date
 $exited = $false
 try {
+    # these two make the log live and UTF-8
+    if (-not $env:PYTHONUNBUFFERED) { $env:PYTHONUNBUFFERED = '1' }
+    if (-not $env:PYTHONIOENCODING) { $env:PYTHONIOENCODING = 'utf-8' }
+    if ($Visible -and -not $env:QT_QPA_PLATFORM) { $env:QT_QPA_PLATFORM = 'windows' }
     $desktopName = $Desktop
     if ($Visible) { $desktopName = '' }
     try {
@@ -392,13 +402,19 @@ try {
 } finally {
     # Ctrl+C or any error: never leave the run (python and its children) behind
     if ($proc -and -not $exited -and -not $proc.HasExited) { Stop-ProcessTree $proc.Id }
+    # the script runs in the caller's session: later commands must not inherit these
+    foreach ($name in $savedEnv.Keys) {
+        if ($null -eq $savedEnv[$name]) { Remove-Item "env:$name" -ErrorAction SilentlyContinue }
+        else { Set-Item "env:$name" $savedEnv[$name] }
+    }
 }
 Start-Sleep -Milliseconds 200
 $text = Read-NewText
 if ($text) { Write-Host -NoNewline $text }
 
-# keep the newest logs
-Get-ChildItem $LogDir -Filter '*.log' -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending |
+# keep the newest logs of this script; -LogDir may hold the logs of others
+Get-ChildItem $LogDir -Filter '*.log' -ErrorAction SilentlyContinue |
+    Where-Object { $_.Name -match '^\d{8}_\d{6}_\d{3}_\d+\.log$' } | Sort-Object LastWriteTime -Descending |
     Select-Object -Skip $Keep | Remove-Item -Force -ErrorAction SilentlyContinue
 
 # ---- summary ------------------------------------------------------------------------------------

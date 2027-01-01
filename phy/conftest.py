@@ -9,6 +9,7 @@ import os
 import unittest
 import warnings
 from functools import wraps
+from itertools import groupby
 
 import matplotlib
 import numpy as np
@@ -92,9 +93,36 @@ def pytest_generate_tests(metafunc):  # pragma: no cover
         metafunc.parametrize('tmp_ct', range(count))
 
 
+def _repeat_test_cases(items, count):
+    """Apply --repeat to the methods of TestCase classes, which cannot be parametrized.
+
+    The selected methods of a class run in order, `count` times, each time with a new class node and
+    so with a new `setUpClass`: the methods of a class can be successive steps on one GUI. Every
+    round has its own node ids, since xdist runs the tests with the same id only once.
+
+    """
+    out = []
+    for parent, group in groupby(items, key=lambda item: item.parent):
+        group = list(group)
+        out += group
+        cls = getattr(parent, 'obj', None)
+        if not (isinstance(cls, type) and issubclass(cls, unittest.TestCase)):
+            continue
+        for i in range(1, count):
+            node = type(parent).from_parent(parent.parent, name=parent.name)
+            methods = {method.name: method for method in node.collect()}
+            for item in group:
+                method = methods[item.name]
+                method._nodeid = f'{method.nodeid}[{i}]'
+                out.append(method)
+    items[:] = out
+
+
 @pytest.hookimpl(tryfirst=True)  # Some versions of xdist read the groups in the same hook.
 def pytest_collection_modifyitems(session, config, items):
     """Run app tests after the rest of the suite, and keep the tests of a class together."""
+    if config.option.repeat is not None:
+        _repeat_test_cases(items, int(config.option.repeat))
     if config.pluginmanager.hasplugin('xdist'):
         # The tests of a TestCase are successive steps on one GUI. With `--dist loadgroup`, a group
         # runs in order in one process, and any other test in whichever process is free.
