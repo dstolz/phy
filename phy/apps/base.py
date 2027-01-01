@@ -1146,6 +1146,8 @@ class FeatureMixin:
         features on this channel."""
         if self.model.features is None:
             return
+        if not len(spike_ids):
+            return np.zeros(0)
         channel_id = channel_id if channel_id is not None else channel_ids[0]
         bunch = self._get_spike_features(spike_ids, [channel_id])
         features = bunch.get('data', None)
@@ -4065,6 +4067,7 @@ class BaseController:
             else:
                 subset_chunks = True
         # Go through each cluster in order to select spikes from each.
+        n_unavailable = 0
         for cluster_id in cluster_ids:
             if cluster_id is not None:
                 n_cluster = selected_counts.get(cluster_id, n)
@@ -4091,7 +4094,11 @@ class BaseController:
             spike_times = None if for_split else self._get_spike_times_reordered(spike_ids)
             amplitudes = self._resolve_spike_amplitudes(spike_ids, name, first_cluster)
             if amplitudes is None:
-                continue
+                # The view tells the clusters apart by their position in the list: leaving one out
+                # would show the spikes of the next ones as those of another cluster.
+                n_unavailable += 1
+                spike_ids, amplitudes = spike_ids[:0], np.zeros(0)
+                spike_times = None if for_split else spike_times[:0]
             assert amplitudes.shape == spike_ids.shape
             if spike_times is not None:
                 assert spike_times.shape == spike_ids.shape
@@ -4102,7 +4109,8 @@ class BaseController:
                     spike_times=spike_times,
                 )
             )
-        return out
+        # No amplitude of this type in the dataset.
+        return out if n_unavailable < len(out) else []
 
     def _resolve_spike_amplitudes(self, spike_ids, name, first_cluster):
         """Evaluate one amplitude type in the canonical amplitude-view context."""
@@ -4847,8 +4855,8 @@ class BaseController:
                 logarithmic=logarithmic,
                 cluster_filter=is_good if name == 'good_only' else None,
             )
-        # Default color scheme.
-        if not hasattr(view, 'color_scheme_name'):
+        # Default color scheme, unless the GUI state has another one.
+        if view._requested_color_scheme not in view.color_schemes.keys():
             view.color_schemes.set('random')
 
     def _create_quality_actions(self, gui):

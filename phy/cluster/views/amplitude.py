@@ -643,6 +643,13 @@ class AmplitudeView(
         self.clear_amplitude_split_threshold()
         super().on_select(cluster_ids=cluster_ids, **kwargs)
 
+    def _on_selection_deferred(self, cluster_ids):
+        # Also if the clusters are the same: a new selection ends the choice of a channel, and the
+        # amplitudes of a split would be those of another channel than the ones drawn here.
+        if self._has_split_selection():
+            self.clear_split_selection()
+        super()._on_selection_deferred(cluster_ids)
+
     def on_cluster(self, up):
         self.clear_amplitude_split_threshold()
 

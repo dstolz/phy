@@ -236,10 +236,13 @@ class ManualClusteringView:
             # Keep the public selection state current while retaining only the
             # latest small payload needed to redraw the view when it is shown.
             cluster_ids = list(cluster_ids)
+            self._on_selection_deferred(cluster_ids)
             self.cluster_ids = cluster_ids
             self._pending_selection = (cluster_ids, dict(kwargs))
             return
         self._pending_selection = None
+        if isinstance(self.canvas, PlotCanvas):
+            self.canvas.set_outdated(False)
         # A new selection is plotted without highlighted clusters.
         self._highlighted_cluster_ids = frozenset()
 
@@ -263,6 +266,18 @@ class ManualClusteringView:
 
         # We launch this function in the thread pool.
         worker = Worker(_worker)
+
+        # The worker catches the exceptions: without this, the view would go on showing the
+        # previous clusters as if they were the selected ones.
+        failures = []
+
+        @worker.signals.error.connect
+        def error(info):
+            _, exception, tb = info
+            name = getattr(self, 'name', self.__class__.__name__)
+            logger.error('%s could not show clusters %s:\n%s', name, cluster_ids, tb)
+            failures.append(str(exception) or type(exception).__name__)
+            self._on_plot_failed()
 
         # Once the worker has finished in the thread, the finished signal is raised,
         # and the callback function below runs on the main GUI thread.
@@ -291,7 +306,11 @@ class ManualClusteringView:
             self.canvas.update()
             emit('is_busy', self, False)
             self._lock = None
-            self.update_status()
+            if not failures:
+                self.update_status()
+            elif hasattr(self, 'dock'):
+                clusters = ', '.join(map(str, cluster_ids))
+                self.dock.set_status(f'Could not show {clusters}: {failures[0]}')
             self._flush_pending_selection()
 
         # Start the task on the thread pool, and let the OpenGL canvas know that we're
@@ -309,6 +328,16 @@ class ManualClusteringView:
             # This is for OpenGL views, without threading.
             worker.run()
             self._lock = None
+
+    def _on_plot_failed(self):
+        """Draw nothing until the next plot: the plotted data are not those of the selection."""
+        self._displayed_bunchs = ()
+        if isinstance(self.canvas, PlotCanvas):
+            self.canvas.set_outdated(True)
+
+    def _on_selection_deferred(self, cluster_ids):
+        """Called instead of `on_select()` while the view is hidden, before `self.cluster_ids`
+        changes. The views clear here what the user has drawn on the previous clusters."""
 
     def _is_dock_hidden(self):
         """Whether the dock is hidden, as in a view layout without this view. The dock of an
@@ -520,7 +549,9 @@ class ManualClusteringView:
 
         @self._set_floating.set
         def _set_floating():
-            self.dock.setFloating(False)
+            # The GUI may have just restored a dock that the user had left floating.
+            if not self.dock.isFloating():
+                self.dock.setFloating(False)
 
         emit('view_attached', self, gui)
 
@@ -689,7 +720,9 @@ class BaseGlobalView:
         assert isinstance(cluster_ids, list)
         if not cluster_ids:
             return
-        self._update_cluster_color_indices(sender, cluster_ids)
+        # Without a sender, the view plots a selection, or a part of it, whose colors are known.
+        if sender is not None:
+            self._update_cluster_color_indices(sender, cluster_ids)
         self.cluster_ids = cluster_ids  # selected clusters
 
 
@@ -704,6 +737,9 @@ class BaseColorView(BaseWheelMixin):
         self.color_schemes = RotatingProperty()
         # The schemes that color some of the clusters only, {name: function cluster_id => bool}.
         self._color_scheme_filters = {}
+        # The last color scheme that was chosen. The GUI state is restored before the schemes of
+        # the GUI are added: the view takes the saved one when it is added.
+        self._requested_color_scheme = None
         self.add_color_scheme(fun=0, name='blank', colormap='blank', categorical=True)
 
     def add_color_scheme(
@@ -747,8 +783,11 @@ class BaseColorView(BaseWheelMixin):
             categorical=categorical,
             logarithmic=logarithmic,
         )
+        is_new = field not in self.color_schemes.keys()
         self.color_schemes.add(field, cs)
         self._color_scheme_filters[field] = cluster_filter
+        if is_new and field == self._requested_color_scheme:
+            self.color_schemes.set(field)
 
     def is_cluster_highlighted(self, cluster_id):
         """Whether the current color scheme highlights a cluster: every cluster, unless the
@@ -772,6 +811,7 @@ class BaseColorView(BaseWheelMixin):
     def _neighbor_color_scheme(self, dir=+1):
         name = self.color_schemes._neighbor(dir=dir)
         logger.debug('Switch to `%s` color scheme in %s.', name, self.__class__.__name__)
+        self._requested_color_scheme = name
         self.update_color()
         self.update_select_color()
         self.update_status()
@@ -799,8 +839,10 @@ class BaseColorView(BaseWheelMixin):
     def color_scheme(self, color_scheme):
         """Change the current color scheme."""
         logger.debug('Set color scheme to %s.', color_scheme)
+        self._requested_color_scheme = color_scheme
         self.color_schemes.set(color_scheme)
         self.update_color()
+        self.update_select_color()
         self.update_status()
 
     def attach(self, gui):
@@ -999,6 +1041,8 @@ class SplitSelectionMixin:
     _split_preview = None
     # The displayed spikes that the previewed split selection would split off.
     _split_preview_spike_ids = _NO_SPIKES
+    # The clusters that the lasso of this view was drawn on, or None without a lasso.
+    _lasso_cluster_ids = None
 
     # Hooks
     # -------------------------------------------------------------------------
@@ -1150,6 +1194,23 @@ class SplitSelectionMixin:
         """
         self.canvas.lasso.clear()
 
+    def _clear_outdated_lasso(self, cluster_ids):
+        """Clear the lasso of this view if it was drawn on other clusters than these: the split
+        action would take their spikes, at the scale of the previous plot."""
+        if self._lasso_cluster_ids not in (None, frozenset(cluster_ids or ())):
+            self.canvas.lasso.clear()
+
+    def on_select(self, cluster_ids=None, **kwargs):
+        self._clear_outdated_lasso(cluster_ids)
+        super().on_select(cluster_ids=cluster_ids, **kwargs)
+
+    def _on_selection_deferred(self, cluster_ids):
+        # Also if only the order of the clusters changes: the axes may depend on it, and the view
+        # does not plot the clusters again under the lasso.
+        if self._lasso_cluster_ids is not None and cluster_ids != list(self.cluster_ids or ()):
+            self.canvas.lasso.clear()
+        super()._on_selection_deferred(cluster_ids)
+
     def _leave_unit_preview(self):
         """Show the selected cluster again if the view shows the units proposed for it, to start a
         split selection that needs one cluster. This clears the seeds of the Feature View, like
@@ -1185,6 +1246,11 @@ class SplitSelectionMixin:
             # so that clearing them cannot clear the preview.
             if len(polygon):
                 self.activate_split_selection()
+                # After that, as the view may have just left a preview of proposed units.
+                if self._lasso_cluster_ids is None:
+                    self._lasso_cluster_ids = frozenset(self.cluster_ids or ())
+            else:
+                self._lasso_cluster_ids = None
             self._on_own_lasso_changed()
 
         @connect(event='split_selection_activated')

@@ -673,6 +673,13 @@ class FeatureView(
         self._update_hovered_spike_visual()
         self.canvas.update()
 
+    def _on_plot_failed(self):
+        super()._on_plot_failed()
+        # The mouse must not find the spikes of the previous clusters.
+        self._hover_points = []
+        self._point_batches = []
+        self._displayed_features = ()
+
     def attach(self, gui):
         """Attach the view to the GUI."""
         super().attach(gui)

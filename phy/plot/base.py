@@ -74,6 +74,9 @@ class BaseVisual:
     _init_keywords = ()
 
     _hidden = False
+    # Whether the data is no longer valid: the visual is not drawn until it gets new data, see
+    # `BaseCanvas.set_outdated()`.
+    _outdated = False
 
     def __init__(self):
         self.gl_primitive_type = None
@@ -89,6 +92,7 @@ class BaseVisual:
 
     def emit_visual_set_data(self):
         """Emit canvas.visual_set_data event after data has been set in the visual."""
+        self._outdated = False
         emit('visual_set_data', self.canvas, self)
 
     # Visual definition
@@ -612,6 +616,13 @@ class BaseCanvas(QOpenGLWindow):
                 v.close()
                 del v
 
+    def set_outdated(self, outdated=True):
+        """Stop drawing the data of the visuals, except those marked `clearable=False`, until each
+        of them gets new data, or draw them again with `outdated=False`."""
+        for v in self.visuals:
+            if v.get('clearable', True):
+                v.visual._outdated = bool(outdated)
+
     def remove(self, *visuals):
         """Remove some visuals objects from the canvas."""
         visuals = [v for v in visuals if v is not None]
@@ -762,7 +773,8 @@ class BaseCanvas(QOpenGLWindow):
                 if size != self._size:
                     visual.on_resize(*size)
                 # Do not draw if there are no vertices.
-                if not visual._hidden and visual.n_vertices > 0 and size[0] > 10 and size[1] > 10:
+                is_shown = not visual._hidden and not visual._outdated and visual.n_vertices > 0
+                if is_shown and size[0] > 10 and size[1] > 10:
                     logger.log(5, 'Draw visual `%s`.', visual)
                     visual.on_draw()
             self._size = size

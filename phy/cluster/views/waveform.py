@@ -28,8 +28,6 @@ from phy.plot.visuals import (  # noqa
     TextVisual,
     UniformPlotVisual,
     UniformScatterVisual,
-    _max,
-    _min,
 )
 from phy.utils.color import selected_cluster_color
 
@@ -295,6 +293,17 @@ class _SplitProgress:
 # -----------------------------------------------------------------------------
 # Waveform view
 # -----------------------------------------------------------------------------
+
+
+def _finite_extremum(arr, fun):
+    """Return the minimum or maximum (`fun`) of the finite values of an array, 0 without any."""
+    if arr is None or not arr.size:
+        return 0
+    value = fun(arr)
+    if not np.isfinite(value):
+        arr = arr[np.isfinite(arr)]
+        value = fun(arr) if arr.size else 0
+    return value
 
 
 def _get_box_pos(bunchs, channel_ids):
@@ -644,6 +653,8 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         self.filtered_tags = ()
         self.wave_duration = 0.0  # updated in the plotting method
         self.data_bounds = None
+        # Whether `data_bounds` is only a default, as the displayed clusters had no waveforms.
+        self._has_default_bounds = False
         self.sample_rate = sample_rate
         self._status_suffix = ''
         self._displayed_bunchs = ()
@@ -820,16 +831,16 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         return lower, upper
 
     def _get_data_bounds(self, bunchs):
+        """Return the y axis bounds, or None if no cluster has waveforms to scale it to."""
         # Error bands must fit in the boxes too.
-        extents = []
-        for b in bunchs:
-            band = self._error_band_edges(b)
-            extents.append(band if band is not None else (b.data, b.data))
-        m = min(_min(lower) for lower, _ in extents)
-        M = max(_max(upper) for _, upper in extents)
+        extents = [(b.data, b.data) for b in bunchs]
+        extents += [band for band in map(self._error_band_edges, bunchs) if band is not None]
+        # A cluster may have no spike with a waveform, and its mean is then NaN.
+        m = [_finite_extremum(lower, np.min) for lower, _ in extents]
+        M = [_finite_extremum(upper, np.max) for _, upper in extents]
         # Symmetrize on the y axis.
-        M = max(abs(m), abs(M))
-        return [-1, -M, +1, M]
+        M = max((abs(value) for value in m + M), default=0)
+        return [-1, -M, +1, M] if M > 0 else None
 
     def get_clusters_data(self):
         if self.waveforms_type not in self.waveforms:
@@ -1152,9 +1163,10 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
                 self._plot_traces(bunch, bunch.foreground)
         if mixed:
             self._plot_mixed_traces(bunchs)
-        self.canvas.update_visual(self.tick_visual)
-        self.canvas.update_visual(self.line_visual)
-        self.canvas.update_visual(self._current_visual)
+        for visual in (self.tick_visual, self.line_visual, self._current_visual):
+            self.canvas.update_visual(visual)
+            # Without any waveform, the visual keeps those of the previous clusters.
+            visual._outdated = not visual._acc.items
         if self.error_band_visual._acc.items:
             self.canvas.update_visual(self.error_band_visual)
             self.error_band_visual.show()
@@ -1644,7 +1656,11 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
         # Update the Boxed box positions as a function of the selected channels.
         self._update_boxes()
 
-        self.data_bounds = self.data_bounds or self._get_data_bounds(bunchs)
+        if self.data_bounds is None or self._has_default_bounds:
+            # Do not keep the default bounds for the next clusters.
+            data_bounds = self._get_data_bounds(bunchs)
+            self._has_default_bounds = data_bounds is None
+            self.data_bounds = data_bounds or [-1, -1, +1, +1]
 
         # The waveforms of the split preview of another view, among those now displayed.
         self._update_split_preview(redraw=False)
