@@ -13,7 +13,7 @@ from functools import wraps
 from timeit import default_timer
 
 import numpy as np
-from phylib.utils import Bunch, connect, emit
+from phylib.utils import Bunch, connect, emit, unconnect
 
 from phy._graphics import _warn_context_failure
 from phy.gui.qt import QOpenGLContext, QOpenGLWidget, QOpenGLWindow, Qt, _QOpenGLWindow
@@ -869,6 +869,10 @@ class BaseCanvas(QOpenGLWindow):
         test cleanup.
         """
         from os import environ
+
+        # The event registry would keep the canvas, and the data of all its visuals.
+        senders = (self, getattr(self, 'panzoom', None), getattr(self, 'layout', None))
+        unconnect(*(sender for sender in senders if sender is not None))
 
         if environ.get('QT_QPA_PLATFORM') == 'offscreen' and isinstance(self, _QOpenGLWindow):
             self.hide()

@@ -11,6 +11,7 @@ datasets: it changes no cluster and no label of either.
 # ------------------------------------------------------------------------------
 
 import logging
+import threading
 import warnings
 from pathlib import Path
 
@@ -28,6 +29,7 @@ from phy.gui.qt import (
     Qt,
     QVBoxLayout,
     QWidget,
+    TaskCancelledError,
     Worker,
     mockable,
     pyqtSignal,
@@ -165,6 +167,8 @@ class UnitMatchView(QWidget):
         self._busy = False
         self._outdated = False
         self._token = 0
+        # Set when the view is closed, to stop the computation.
+        self._cancelled = threading.Event()
         self._matches = {}
         self._unmatched = {}
 
@@ -340,6 +344,7 @@ class UnitMatchView(QWidget):
             self._closed = True
             # A result still being computed is dropped when it arrives.
             self._token += 1
+            self._cancelled.set()
             unconnect(on_close_view)
             unconnect(on_close)
             unconnect(on_closed)
@@ -358,7 +363,7 @@ class UnitMatchView(QWidget):
             if self.actions in gui.actions:
                 gui.actions.remove(self.actions)
 
-        @connect(sender=gui)
+        @connect(event='close_accepted', sender=gui)
         def on_close(sender):
             gui.state.update_view_state(self, self.state)
 
@@ -375,6 +380,7 @@ class UnitMatchView(QWidget):
             self.dock.close()
         else:
             self._closed = True
+            self._cancelled.set()
             unconnect(self, self.table)
             super().close()
 
@@ -422,7 +428,17 @@ class UnitMatchView(QWidget):
         self._status(f'Unit matching: reading {path}')
 
         def progress(message):
+            # The view may be deleted, and the dataset be about to close.
+            if self._cancelled.is_set():
+                raise TaskCancelledError()
             self._progress.emit(str(message))
+
+        def compute(*args):
+            try:
+                return self._compute(*args)
+            except TaskCancelledError:
+                # Not an error to report: `_done()` ignores the result of a closed view.
+                return None
 
         # The curation is copied on the GUI thread, so that the worker thread compares a
         # consistent curation whatever is done meanwhile.
@@ -435,7 +451,7 @@ class UnitMatchView(QWidget):
             else:
                 self._done(token, out, None)
             return
-        worker = Worker(self._compute, curation, path, params, groups, progress)
+        worker = Worker(compute, curation, path, params, groups, progress)
         worker.signals.result.connect(lambda out: self._done(token, out, None))
         worker.signals.error.connect(lambda err: self._done(token, None, str(err[1])))
         thread_pool().start(worker)
@@ -692,6 +708,16 @@ class UnitMatchMixin:
 
     _new_views = ('UnitMatchView',)
 
+    def __init__(self, *args, **kwargs):
+        # Held while a worker thread may read the model, which must not be closed meanwhile.
+        self._unit_match_lock = threading.Lock()
+        super().__init__(*args, **kwargs)
+
+    def close(self, close_model=True):
+        """Release files owned by the controller, once a matching that is running has stopped."""
+        with self._unit_match_lock:
+            super().close(close_model=close_model)
+
     def _set_view_creator(self):
         super()._set_view_creator()
         self.view_creator['UnitMatchView'] = self.create_unit_match_view
@@ -699,6 +725,12 @@ class UnitMatchMixin:
     def _unit_match_compute(self, curation, other_params_path, params, groups, progress):
         """Match the units of this session, as currently curated, with the saved curation of
         another dataset. Runs on a worker thread: it only reads the model."""
+        with self._unit_match_lock:
+            if self._model_closed:
+                raise TaskCancelledError()
+            return self._unit_match_sessions(curation, other_params_path, params, groups, progress)
+
+    def _unit_match_sessions(self, curation, other_params_path, params, groups, progress):
         spike_clusters, cluster_groups = curation
         here = Path(self.dir_path) / 'params.py'
         label_a, label_b = um.session_labels([here, other_params_path])

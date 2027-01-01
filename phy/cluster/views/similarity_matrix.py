@@ -562,10 +562,10 @@ class SimilarityMatrixView(ManualClusteringView):
             if self.cluster_ids and not self._closed:
                 self.plot()
 
-        @connect(sender=self.dock)
-        def on_close_dock_widget(sender):
+        @connect(sender=self)
+        def on_close_view(view, gui):
             # The other views must not stay highlighted after the view is closed.
             self._set_hover(None)
             self._emit_preview()
             unconnect(on_similarity_changed)
-            unconnect(on_close_dock_widget)
+            unconnect(on_close_view)

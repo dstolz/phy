@@ -3003,7 +3003,7 @@ class Supervisor:
             supervisor=self,
         )
 
-        connect(self._save_gui_state, event='close', sender=gui)
+        connect(self._save_gui_state, event='close_accepted', sender=gui)
 
         @connect(event='close_view')
         def on_close_view(view, sender):
@@ -3103,30 +3103,24 @@ class Supervisor:
             self._set_busy(any(self._busy.values()))
 
         @connect(sender=gui)
-        def on_close(e):
+        def on_close_accepted(sender):
             # The event registry holds strong references to senders and callbacks.
             # Release every object owned by this attachment before Qt destroys its
             # widgets; otherwise deleted QWidget wrappers can survive until Python
             # interpreter shutdown and make Qt teardown nondeterministic.
-            views = (
-                self.cluster_view,
-                self.similarity_view,
-                self.merge_view,
-                self.merge_propositions_view,
-            )
-            docks = tuple(view.dock for view in views if view is not None)
-            unconnect(
+            # The GUI releases its own handlers, and those of the views, once it is closed.
+            owned = (
                 on_is_busy,
                 self._merge_close_callback,
-                gui,
                 self,
                 self.action_creator,
                 self.clustering,
                 self.cluster_meta,
                 self.merge_propositions,
-                *views,
-                *docks,
             )
+            # Leave None out: it would remove every handler of the process that has no sender or
+            # is not a method.
+            unconnect(*(item for item in owned if item is not None))
             self._merge_close_callback = None
 
         @connect(sender=self.cluster_view)

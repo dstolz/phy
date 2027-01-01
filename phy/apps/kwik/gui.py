@@ -266,10 +266,13 @@ def kwik_gui(path, channel_group=None, clustering=None, **kwargs):  # pragma: no
     _require_klusta()
     create_app()
     controller = KwikController(path, channel_group=channel_group, clustering=clustering, **kwargs)
-    gui = controller.create_gui()
-    gui.show()
-    run_app()
-    gui.close()
+    try:
+        gui = controller.create_gui()
+        gui.show()
+        run_app()
+        gui.close()
+    finally:
+        controller.close()
 
 
 def kwik_describe(path, channel_group=None, clustering=None):

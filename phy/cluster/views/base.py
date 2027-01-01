@@ -499,22 +499,21 @@ class ManualClusteringView:
                 gui.removeAction(action.qaction)
             if self.actions in gui.actions:
                 gui.actions.remove(self.actions)
-            unconnect(on_select)
-            unconnect(on_preview_clusters)
+            unconnect(on_select, on_preview_clusters, on_close_view, on_close, on_closed)
             gui.state.update_view_state(self, self.state)
             self.canvas.close()
             gc.collect(0)
 
-        @connect(sender=gui)
+        @connect(event='close_accepted', sender=gui)
         def on_close(sender):
             gui.state.update_view_state(self, self.state)
 
         @connect(sender=gui)
         def on_closed(sender):
-            # The views of a GUI that is closed are not closed one by one. Without this, the
-            # selections in another GUI would still reach this view, whose data may be closed.
+            # The GUI then closes its views one by one: until then, they must not react to each
+            # other.
             self._closed = True
-            unconnect(on_select, on_preview_clusters, on_closed)
+            unconnect(on_select, on_preview_clusters)
 
         # HACK: Fix bug on macOS where docked OpenGL widgets were not displayed at startup.
         self._set_floating = AsyncCaller(delay=5)

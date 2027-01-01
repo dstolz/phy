@@ -13,6 +13,7 @@ import math
 import os
 import shutil
 from collections import OrderedDict
+from contextlib import contextmanager
 from functools import partial, wraps
 from numbers import Integral
 from operator import itemgetter
@@ -369,6 +370,31 @@ class Selection(Bunch):
     @property
     def cluster_ids(self):
         return self.controller.supervisor.selected
+
+
+@contextmanager
+def _record_handlers(controller, handlers):
+    """Add to `handlers` the event handlers connected in this context, by plugins, without a sender
+    or to the events of the controller. Those of a GUI or a view are released with it."""
+    # phylib does not publish its list of callbacks.
+    emitter = connect.__self__
+
+    def key(callback):
+        event, sender, func, _ = callback
+        # Not the identity of the callback itself: `unconnect()` makes all of them anew.
+        return event, id(sender), id(func)
+
+    # This list keeps the callbacks alive, so that no new object takes one of their ids.
+    before = list(emitter._callbacks)
+    known = set(map(key, before))
+    try:
+        yield
+    finally:
+        handlers.extend(
+            callback[2]
+            for callback in emitter._callbacks
+            if key(callback) not in known and (callback[1] is None or callback[1] is controller)
+        )
 
 
 class StatusBarHandler(logging.Handler):
@@ -2926,12 +2952,14 @@ class BaseController:
         # can register callbacks to events raised during setup.
         # For example, 'request_cluster_metrics' to specify custom metrics
         # in the cluster and similarity views.
-        self.attached_plugins = attach_plugins(
-            self,
-            config_dir=config_dir,
-            plugins=kwargs.get('plugins'),
-            dirs=kwargs.get('plugin_dirs'),
-        )
+        self._plugin_handlers = []
+        with _record_handlers(self, self._plugin_handlers):
+            self.attached_plugins = attach_plugins(
+                self,
+                config_dir=config_dir,
+                plugins=kwargs.get('plugins'),
+                dirs=kwargs.get('plugin_dirs'),
+            )
 
         # Cache the methods specified in self._memcached and self._cached. All method names
         # are concatenated from the object's class parents and mixins.
@@ -2943,7 +2971,8 @@ class BaseController:
         # Set up the Selector instance, responsible for selecting the spikes for display.
         self._set_selector()
 
-        emit('controller_ready', self)
+        with _record_handlers(self, self._plugin_handlers):
+            emit('controller_ready', self)
 
     def close(self, close_model=True):
         """Release files owned by the controller.
@@ -2952,6 +2981,10 @@ class BaseController:
         recreate a GUI around the same model. Resource cleanup is therefore explicit.
         """
         self._trace_prefetch.close()
+        # The plugins are attached again to the next controller of this process: the handlers of
+        # this one would act on its GUI, with the data of this dataset.
+        unconnect(*self._plugin_handlers)
+        self._plugin_handlers.clear()
         unit_classifier = getattr(self, 'unit_classifier', None)
         if unit_classifier is not None:
             unit_classifier.close()
@@ -4827,20 +4860,21 @@ class BaseController:
             if real or not cluster_ids:
                 self.supervisor.select(real)
 
-        # Prompt save.
+        # Prompt save. Every handler must still be connected: this may save the curation, or leave
+        # the GUI open.
         @connect(sender=gui)
         def on_close(sender):
-            unconnect(on_view_attached, self)
-            unconnect(on_select_more, self)
-            unconnect(on_request_select, self)
-            unconnect(on_layout_changed)
-            unconnect(on_cluster)
             # Show save prompt if an action was done.
             do_prompt_save = kwargs.get('do_prompt_save', True)
-            if do_prompt_save and self.supervisor.is_dirty():  # pragma: no cover
+            if do_prompt_save and self.supervisor.is_dirty():
                 r = _prompt_save()
                 if r == 'save':
-                    self.supervisor.save()
+                    try:
+                        self.supervisor.save()
+                    except Exception as e:
+                        # Keep the GUI open, with the changes that are not saved.
+                        logger.error('The changes could not be saved: %s', e, exc_info=True)
+                        return False
                 elif r == 'cancel':
                     # Prevent closing of the GUI by returning False.
                     return False
@@ -4851,9 +4885,15 @@ class BaseController:
         handler.setLevel(logging.INFO)
         logging.getLogger('phy').addHandler(handler)
 
+        @connect(sender=gui)
+        def on_closed(sender):
+            unconnect(
+                on_view_attached, on_select_more, on_request_select, on_layout_changed, on_cluster
+            )
+
         # Save the memcache when closing the GUI.
-        @connect(sender=gui)  # noqa
-        def on_close(sender):  # noqa
+        @connect(sender=gui)
+        def on_close_accepted(sender):
             # Gather all GUI state attributes from views that are local and thus need
             # to be saved in the data directory.
             for view in list(gui.views):
@@ -4887,7 +4927,8 @@ class BaseController:
             self._add_journal_note_action(gui)
 
         try:
-            emit('gui_ready', self, gui)
+            with _record_handlers(self, self._plugin_handlers):
+                emit('gui_ready', self, gui)
         except Exception as e:  # pragma: no cover
             logger.error(e)
 

@@ -153,7 +153,7 @@ class OutlierPreview:
         for view in gui.views:
             self._add_method_actions(view)
 
-        @connect(sender=gui)
+        @connect(event='close_accepted', sender=gui)
         def on_close(sender):
             unconnect(on_close)
             unconnect(on_view_attached)

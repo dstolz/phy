@@ -820,7 +820,7 @@ class SpikeCleanup:
         )
         self.actions.separator()
 
-        @connect(sender=gui)
+        @connect(event='close_accepted', sender=gui)
         def on_close(sender):
             unconnect(on_close)
             gui.state['spike_cleanup'] = dict(self.parameters, selected_only=self.selected_only)

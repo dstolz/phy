@@ -94,7 +94,7 @@ class MergePreview:
     def attach(self, gui):
         """Restore the clusters when the GUI closes: the controller may outlive it."""
 
-        @connect(sender=gui)
+        @connect(event='close_accepted', sender=gui)
         def on_close(sender):
             unconnect(on_close)
             self.color_indices = None

@@ -149,7 +149,7 @@ class UnitPreview:
         def on_close_view(view, gui_):
             self._views = [v for v in self._views if v is not view]
 
-        @connect(sender=gui)
+        @connect(event='close_accepted', sender=gui)
         def on_close(sender):
             # The controller may outlive the GUI.
             self._stop()

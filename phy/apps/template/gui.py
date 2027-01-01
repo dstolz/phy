@@ -340,11 +340,15 @@ def template_gui(params_path, *, allow_python_execution=False, **kwargs):  # pra
 
     create_app()
     controller = TemplateController(model=model, dir_path=dir_path, **kwargs)
-    gui = controller.create_gui()
-    gui.show()
-    run_app()
-    gui.close()
-    controller.model.close()
+    try:
+        gui = controller.create_gui()
+        gui.show()
+        run_app()
+        gui.close()
+    finally:
+        # In `phy db-browse`, this process goes on with another dataset: release the log file, the
+        # journal and the plugins of this one, not only its model.
+        controller.close()
 
 
 def template_describe(params_path, *, allow_python_execution=False):

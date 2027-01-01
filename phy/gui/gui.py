@@ -11,7 +11,7 @@ from collections import defaultdict
 from functools import partial
 from itertools import zip_longest
 
-from phylib.utils import connect, emit
+from phylib.utils import connect, emit, unconnect
 
 from .actions import Actions, Snippets, _action_text, _get_shortcut_string
 from .button_bar import BUTTON_BAR_MODES, DEFAULT_BUTTON_BAR_MODE, ButtonBar
@@ -832,9 +832,11 @@ class GUI(QMainWindow):
     Events
     ------
 
-    close(gui)
+    close(gui): the window is about to close. A callback that returns False keeps it open.
+    close_accepted(gui): no callback kept the window open. The GUI state is not saved yet.
+    closed(gui): the window is closed, and the GUI state is saved.
     show(gui)
-    close_view(view, gui)
+    close_view(view, gui): a view is closed, by the user or because the GUI is closed.
 
     """
 
@@ -1158,12 +1160,13 @@ class GUI(QMainWindow):
         if self._closed:
             return
         _wait(250)
-        res = emit('close', self)
-        # Discard the close event if False is returned by one of the callback
-        # functions.
-        if False in res:  # pragma: no cover
+        # Discard the close event if False is returned by one of the callback functions, such as
+        # the save prompt. The user goes on working in the GUI then: nothing may be torn down in
+        # answer to `close`, only to `close_accepted` or `closed`.
+        if False in emit('close', self):
             e.ignore()
             return
+        emit('close_accepted', self)
         super().closeEvent(e)
         self._closed = True
 
@@ -1183,7 +1186,22 @@ class GUI(QMainWindow):
             self.state.save()
         finally:
             # Accepted closure releases resources even if saving geometry fails.
-            emit('closed', self)
+            try:
+                emit('closed', self)
+            finally:
+                self._release_handlers()
+
+    def _release_handlers(self):
+        """Close the views of the closed GUI, and disconnect the event handlers of their docks and
+        of the GUI. Otherwise, the events of the next GUI of this process would reach them."""
+        views = self.views
+        for view in views:
+            try:
+                emit('close_view', view, self)
+            except Exception:
+                # The other views must still be released.
+                logger.warning('Could not close the view %s.', view, exc_info=True)
+        unconnect(self, *views, *(view.dock for view in views))
 
     def show(self):
         """Show the window."""
@@ -1394,6 +1412,8 @@ class GUI(QMainWindow):
                 # instead of a view created later with the same name.
                 self.removeDockWidget(dock)
                 dock.setObjectName('')
+                # The event registry would keep the closed view, and all its data.
+                unconnect(view, dock)
 
         dock.show()
         logger.log(5, 'Add %s to GUI.', name)

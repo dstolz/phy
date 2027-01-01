@@ -594,7 +594,7 @@ class QualityMetricsSession:
 
         connect(self._on_select, event='select', sender=supervisor)
         connect(self._apply_visibility, event='similarity_changed', sender=self.controller)
-        connect(self._on_close, event='close', sender=gui)
+        connect(self._on_close, event='close_accepted', sender=gui)
         self._apply_visibility()
 
     def _on_select(self, sender, cluster_ids, **kwargs):

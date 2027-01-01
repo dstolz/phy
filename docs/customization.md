@@ -236,9 +236,11 @@ The following events are raised with **Control+click** in specific views:
 ### GUI
 
 * `emit('add_view', gui, view)`: when a view is added to the GUI.
-* `emit('close_view', gui, view)`: when a view is closed in the GUI.
+* `emit('close_view', view, gui)`: when a view is closed in the GUI, by the user or because the GUI is closed.
 * `emit('show', gui)`: when the GUI is shown.
-* `emit('close', gui)`: when the GUI is closed.
+* `emit('close', gui)`: when the GUI is about to close. A callback that returns `False` keeps it open.
+* `emit('close_accepted', gui)`: when no callback kept the GUI open, before its state is saved.
+* `emit('closed', gui)`: when the GUI is closed.
 
 
 ## Examples of using the API
@@ -295,7 +297,13 @@ template_gui('params.py')
 
 The existing `close` event can be vetoed by a save prompt. Use
 `connect(callback, event='closed', sender=gui)` for cleanup that must happen only
-after closure is accepted. A cancelled prompt emits no `closed` event.
+after closure is accepted, or `close_accepted` if it changes the GUI state, which is
+saved between the two. A cancelled prompt emits neither of them.
+
+Once the GUI is closed, phy emits `close_view` for each of its views, then disconnects
+every callback whose sender is the GUI or one of its views. The callbacks that a plugin
+connects without a sender, in `attach_to_controller()` or in its `controller_ready` and
+`gui_ready` callbacks, are disconnected by `controller.close()`.
 
 Trace views keep their `traces(interval)` provider contract. Explicit navigation
 emits `trace_navigation(view, interval, direction, phase, serial)`: `direction` is
