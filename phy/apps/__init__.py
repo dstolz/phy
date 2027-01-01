@@ -684,7 +684,7 @@ def cli_review_merges(ctx, params_path, proposals_path, **kwargs):
 @_python_execution_option
 @click.pass_context
 def cli_review_claude(ctx, params_paths, output=None, reviews=(), no_wait=False, yes=False, **kw):
-    """Have Claude review sortings through the Claude API, and write its proposals.
+    """Have Claude review a sorting through the Claude API, and write its proposals.
 
     For each uncertain cluster, Claude proposes a group and says whether to split it; for each
     pair of clusters that could be one neuron, whether to merge them. The command writes
