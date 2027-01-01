@@ -145,10 +145,32 @@ class CorrelogramView(ScalingMixin, ManualClusteringView):
     def _on_canvas_resize(self, sender, width, height):
         self._update_display_scale(width, height)
 
+    def _get_sampled_bin_window(self):
+        """Return the sizes of the bins and of the window, in seconds, that the correlograms have.
+
+        The bins have a whole number of samples, and at least one: the lags do too. phylib's
+        `correlograms()` truncates the bin that it is given to whole samples, but not the number
+        of bins, and fails on a bin shorter than one sample.
+
+        """
+        n_samples = max(1, round(self.bin_size * self.sample_rate))
+        bin_size = n_samples / self.sample_rate
+        if int(self.sample_rate * bin_size) < n_samples:
+            # A rounding error would remove a sample.
+            bin_size = float(np.nextafter(bin_size, np.inf))
+        # A bin that is rounded up by next to nothing, as with a calibrated sample rate, must not
+        # remove the last bin on both sides.
+        window_size = self.window_size
+        n_half = int(0.5 * window_size / bin_size + 0.01)
+        if int(0.5 * window_size / bin_size) < n_half:
+            window_size = 2 * n_half * bin_size * (1 + 1e-9)
+        return bin_size, window_size
+
     def _get_correlograms_data(self):
         """Return pair counts and an optional baseline in the same count units."""
-        ccg = self.correlograms(self.cluster_ids, self.bin_size, self.window_size)
-        fr = self.firing_rate(self.cluster_ids, self.bin_size) if self.firing_rate else None
+        bin_size, window_size = self._get_sampled_bin_window()
+        ccg = self.correlograms(self.cluster_ids, bin_size, window_size)
+        fr = self.firing_rate(self.cluster_ids, bin_size) if self.firing_rate else None
         return ccg, fr
 
     def get_clusters_data(self, load_all=None):
@@ -172,6 +194,19 @@ class CorrelogramView(ScalingMixin, ManualClusteringView):
                 b.color = add_alpha(_override_hsv(b.color[:3], s=0.1, v=1))
             bunchs.append(b)
         return bunchs
+
+    def _get_refractory_lines(self, n_bins):
+        """Return the positions of the two refractory lines, in bins from the left edge.
+
+        The bin `center + k` has the lags from `k` to `k + 1` bins, and `center - k` the same
+        lags on the other side. The central bin has the lags shorter than one bin of both sides,
+        so the lines are never closer than its edges.
+
+        """
+        bin_size, _ = self._get_sampled_bin_window()
+        center = n_bins // 2
+        k = max(1.0, self.refractory_period / bin_size)
+        return center + 1 - k, center + k
 
     def _plot_pair(self, bunch):
         # Plot the histogram.
@@ -200,8 +235,7 @@ class CorrelogramView(ScalingMixin, ManualClusteringView):
             # )
 
         # Refractory period.
-        xrp0 = round((self.window_size * 0.5 - self.refractory_period) / self.bin_size)
-        xrp1 = round((self.window_size * 0.5 + self.refractory_period) / self.bin_size) + 1
+        xrp0, xrp1 = self._get_refractory_lines(bunch.data_bounds[2])
         ylim = bunch.data_bounds[3]
         pos = np.array([[xrp0, 0, xrp0, ylim], [xrp1, 0, xrp1, ylim]])
         self.line_visual.add_batch_data(
@@ -354,8 +388,10 @@ class CorrelogramView(ScalingMixin, ManualClusteringView):
 
     @property
     def status(self):
-        b, w = self.bin_size * 1000, self.window_size * 1000
-        return f'{w:.1f} ms ({b:.1f} ms)'
+        # The bin that the correlograms have, which may not be the one that was asked for.
+        b = f'{self._get_sampled_bin_window()[0] * 1000:.3f}'.rstrip('0')
+        b += '0' if b.endswith('.') else ''
+        return f'{self.window_size * 1000:.1f} ms ({b} ms)'
 
     def set_refractory_period(self, value):
         """Set the refractory period (in milliseconds)."""
@@ -388,9 +424,19 @@ class CorrelogramView(ScalingMixin, ManualClusteringView):
         """Decrease the window size."""
         self.set_window(1000 * self.window_size / 1.1)
 
+    def reset_scaling(self):
+        """Reset the window size to its default."""
+        window_size = type(self).window_size
+        # The window must stay longer than a bin.
+        bin_size = self.bin_size if self.bin_size < window_size else type(self).bin_size
+        self._set_bin_window(bin_size=bin_size, window_size=window_size)
+        self.plot()
+
     def on_mouse_wheel(self, e):  # pragma: no cover
         """Change the scaling with the wheel."""
         super().on_mouse_wheel(e)
         if e.modifiers == ('Alt',):
-            self._set_bin_window(bin_size=self.bin_size * 1.1**e.delta)
+            # Shorter bins than one sample would all look the same.
+            bin_size = max(1 / self.sample_rate, self.bin_size * 1.1**e.delta)
+            self._set_bin_window(bin_size=bin_size)
             self.plot()

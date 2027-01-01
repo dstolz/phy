@@ -27,6 +27,12 @@ def _get_pos_data_bounds(positions):
     positions, _ = get_non_overlapping_boxes(positions)
     x, y = positions.T
     xmin, ymin, xmax, ymax = x.min(), y.min(), x.max(), y.max()
+    # The visuals widen empty bounds like this. The distances between the markers of clusters that
+    # are close together are fractions of the bounds, and must not be 0 on a probe with one column.
+    if xmin == xmax:
+        xmin, xmax = xmin - 1, xmax + 1
+    if ymin == ymax:
+        ymin, ymax = ymin - 1, ymax + 1
     w = xmax - xmin
     h = ymax - ymin
     k = 0.05

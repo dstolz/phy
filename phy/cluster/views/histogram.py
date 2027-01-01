@@ -102,9 +102,12 @@ class HistogramView(ScalingMixin, ManualClusteringView):
     _state_attrs = ('n_bins', 'x_min', 'x_max')
     _local_state_attrs = ()
 
-    # Height of the tallest histogram, and range of the histograms, once the view has been plotted.
+    # Height of the histogram in the lowest subplot, which has the y axis, and range of the
+    # histograms, once the view has been plotted.
     _ylim = None
     _x_bounds = None
+    # End of the data of the displayed clusters, once the view has been plotted.
+    _data_x_max = None
 
     def __init__(self, cluster_stat=None):
         super().__init__()
@@ -161,11 +164,13 @@ class HistogramView(ScalingMixin, ManualClusteringView):
 
     def get_clusters_data(self, load_all=None):
         bunchs = []
+        x_maxs = []
         for i, cluster_id in enumerate(self.cluster_ids):
             bunch = self.cluster_stat(cluster_id)
             if not bunch.data.size:
                 continue
             bmin, bmax = bunch.data.min(), bunch.data.max()
+            x_maxs.append(_first_not_null(bunch.get('x_max', None), bmax))
             # Update self.x_max if it was not set before.
             self.x_min = _first_not_null(self.x_min, bunch.get('x_min', None), bmin)
             self.x_max = _first_not_null(self.x_max, bunch.get('x_max', None), bmax)
@@ -182,11 +187,15 @@ class HistogramView(ScalingMixin, ManualClusteringView):
             bunch.index = i
             bunch.cluster_id = cluster_id
             bunchs.append(bunch)
+        if x_maxs:
+            self._data_x_max = max(x_maxs)
         return bunchs
 
     def _get_data_bounds(self, bunchs):
         # Get the axes data bounds (the lowest subplot's extended to the whole canvas).
-        self._ylim = max(bunch.ylim for bunch in bunchs) if bunchs else 1
+        # Every histogram fills its subplot, whatever its height: the y axis, which is that of the
+        # lowest subplot, has the scale of the first cluster.
+        self._ylim = (bunchs[0].ylim or max(b.ylim for b in bunchs)) if bunchs else 1
         # The ticks of the axes are below the last histogram, and on the right of all of them.
         leave_room_for_ticks(self.canvas, self._ylim)
         self._x_bounds = (self.x_min, self.x_max)
@@ -246,7 +255,7 @@ class HistogramView(ScalingMixin, ManualClusteringView):
             self.set_x_min,
             alias=f'{self.alias_char}min',
             prompt=True,
-            prompt_default=lambda: self.x_min,
+            prompt_default=lambda: self._to_bin_unit(self.x_min),
             icon='f048',
             tooltip='Set the start of the x axis…',
         )
@@ -254,7 +263,7 @@ class HistogramView(ScalingMixin, ManualClusteringView):
             self.set_x_max,
             alias=f'{self.alias_char}max',
             prompt=True,
-            prompt_default=lambda: self.x_max,
+            prompt_default=lambda: self._to_bin_unit(self.x_max),
             icon='f051',
             tooltip='Set the end of the x axis…',
         )
@@ -282,6 +291,32 @@ class HistogramView(ScalingMixin, ManualClusteringView):
         if self.bin_unit == 'ms':
             value *= 1000
         self.set_x_max(value)
+
+    def increase(self):
+        """Increase the end of the x axis, up to the end of the data if it starts there."""
+        if self.x_max is None:
+            return
+        limit = self._scaling_param_max
+        if type(self).x_max is None and self._data_x_max is not None:
+            limit = self._data_x_max
+        # A range that is already longer does not shrink.
+        value = min(limit, self.x_max * self._scaling_param_increment)
+        self._set_scaling_value(max(self.x_max, value))
+
+    def reset_scaling(self):
+        """Reset the end of the x axis to its default: that of the view, or else of the data."""
+        # Without a default, the range is that of the data of the clusters, like in a new view.
+        x_max = _first_not_null(type(self).x_max, self._data_x_max)
+        if x_max is None:
+            return
+        self.x_max = x_max
+        if self.x_min is not None and self.x_min >= x_max:
+            self.x_min = type(self).x_min
+        self.plot()
+
+    def _to_bin_unit(self, value):
+        """Convert a value of the x axis from seconds to the unit of the view."""
+        return value * 1000 if self.bin_unit == 'ms' and value is not None else value
 
     def set_n_bins(self, n_bins):
         """Set the number of bins in the histogram."""
@@ -351,7 +386,7 @@ class HistogramView(ScalingMixin, ManualClusteringView):
                 {
                     'name': 'x_min',
                     'label': 'Range minimum',
-                    'default': self.x_min or 0,
+                    'default': self._to_bin_unit(self.x_min or 0),
                     'vtype': 'float',
                     'minimum': 0,
                     'maximum': 10**9,
@@ -362,7 +397,7 @@ class HistogramView(ScalingMixin, ManualClusteringView):
                 {
                     'name': 'x_max',
                     'label': 'Range maximum',
-                    'default': self.x_max or 0,
+                    'default': self._to_bin_unit(self.x_max or 0),
                     'vtype': 'float',
                     'minimum': 1e-6,
                     'maximum': 10**9,

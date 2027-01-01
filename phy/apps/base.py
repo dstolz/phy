@@ -4311,9 +4311,15 @@ class BaseController:
             if view.amplitudes_type == 'feature':
                 view.plot()
 
+        @connect
+        def on_selected_feature_changed(sender):
+            # They also depend on the channel and component clicked in the feature view.
+            on_selected_channel_changed(sender)
+
         @connect(sender=view)
         def on_close_view(view_, gui):
             unconnect(on_selected_channel_changed)
+            unconnect(on_selected_feature_changed)
             unconnect(on_close_view)
 
         return view

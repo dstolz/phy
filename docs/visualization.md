@@ -817,6 +817,7 @@ class CorrelogramLimitPlugin(IPlugin):
 ```
 
 The horizontal line shows the baseline firing rate. Vertical lines show the refractory period, which defaults to 2 ms. You can change it with the view menu or with the `:cr` snippet.
+The spike pairs closer together than the refractory period are between the two lines. With 1 ms bins and 2 ms, these are the central bin and one bin on each side. The central bin has the pairs closer than one bin, in both orders, so the lines are never inside it.
 
 The parameter `controller.n_spikes_correlograms` (100,000 by default) bounds
 the number of spikes per selected cluster. The default
@@ -826,6 +827,9 @@ auto- and cross-correlogram calculation. These spikes are picked randomly.
 See [Spike sampling and performance](performance.md) before increasing them.
 
 You can dynamically change the window size and bin size with control+mouse wheel and alt+mouse wheel.
+**Reset the scale** gives the window its default size again.
+The bins have a whole number of samples, and at least one: another bin size is rounded, and the
+status bar of the view shows the size that the bins really have.
 Right-click a correlogram to transfer its row cluster between the primary and
 Similarity roles; this row rule also applies to off-diagonal cells. During Merge
 mode and proposition review, transferring the reference promotes the next staged
@@ -1442,6 +1446,11 @@ bins and visible time range only control how all cluster spikes are grouped.
 Choose **View settings** in the Firing Rate or ISI view menu to edit bin size
 and the displayed range together. These parameters are dataset-local, so
 values saved for one recording do not clip or coarsen a fresh dataset.
+**Scale up** extends the Firing Rate View to the end of the recording at most, and **Reset the
+scale** shows the whole recording, or the first 50 ms in the ISI View.
+
+With several clusters selected, the subplots are stacked and every histogram fills its subplot,
+whatever its height. The y axis is that of the lowest subplot, which shows the first cluster.
 
 Amplitude and Firing Rate views display elapsed recording time on their x
 axes. Choose **View > Recording time unit > Seconds**, **Minutes**, or **Hours**;

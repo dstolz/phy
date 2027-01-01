@@ -601,6 +601,9 @@ class SeparabilityView(SplitSelectionMixin, ManualClusteringView):
             return
         current = self._amplitude_threshold
         if threshold is None:
+            # The amplitudes may change before the next threshold: those of features depend on
+            # the channel and component that the user selects in other views.
+            self._threshold_amplitudes_cache.clear()
             if current is None:
                 return
             self._amplitude_threshold = None

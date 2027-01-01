@@ -174,7 +174,9 @@ class GUIState(Bunch):
         """Return the state of a view instance."""
         state = deepcopy(self.get(view.name, Bunch()))
         for key in getattr(view, 'local_state_attrs', ()):
-            if f'{view.name}.{key}' not in self._loaded_local_keys:
+            path = f'{view.name}.{key}'
+            # The paths of a dictionary are those of its items.
+            if not any(k == path or k.startswith(f'{path}.') for k in self._loaded_local_keys):
                 state.pop(key, None)
         return state
 

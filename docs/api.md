@@ -9160,7 +9160,7 @@ the other clusters instead, as redrawing it would lose what the user is doing.
 
 **`CorrelogramView.reset_scaling(self)`**
 
-Reset the scaling to the default value.
+Reset the window size to its default.
 
 ---
 
@@ -9911,7 +9911,7 @@ To override.
 
 **`FiringRateView.increase(self)`**
 
-Increase the scaling parameter.
+Increase the end of the x axis, up to the end of the data if it starts there.
 
 ---
 
@@ -9994,7 +9994,7 @@ the other clusters instead, as redrawing it would lose what the user is doing.
 
 **`FiringRateView.reset_scaling(self)`**
 
-Reset the scaling to the default value.
+Reset the end of the x axis to its default: that of the view, or else of the data.
 
 ---
 
@@ -10215,7 +10215,7 @@ To override.
 
 **`HistogramView.increase(self)`**
 
-Increase the scaling parameter.
+Increase the end of the x axis, up to the end of the data if it starts there.
 
 ---
 
@@ -10298,7 +10298,7 @@ the other clusters instead, as redrawing it would lose what the user is doing.
 
 **`HistogramView.reset_scaling(self)`**
 
-Reset the scaling to the default value.
+Reset the end of the x axis to its default: that of the view, or else of the data.
 
 ---
 
@@ -10512,7 +10512,7 @@ To override.
 
 **`ISIView.increase(self)`**
 
-Increase the scaling parameter.
+Increase the end of the x axis, up to the end of the data if it starts there.
 
 ---
 
@@ -10595,7 +10595,7 @@ the other clusters instead, as redrawing it would lose what the user is doing.
 
 **`ISIView.reset_scaling(self)`**
 
-Reset the scaling to the default value.
+Reset the end of the x axis to its default: that of the view, or else of the data.
 
 ---
 
