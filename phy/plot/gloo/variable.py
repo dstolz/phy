@@ -326,6 +326,17 @@ class Attribute(Variable):
         # Whether this attribute is generic
         self._generic = False
 
+        # Buffers on the GPU that new data replaced, deleted in _activate()
+        self._replaced = []
+
+    def _replace_buffer(self):
+        """Delete the buffer that set_data() made for the previous data, if it is on the GPU, the
+        next time that the attribute is activated: the OpenGL context is current then."""
+
+        buffer = self._data
+        if getattr(buffer, '_is_owned', False) and buffer._handle > -1:
+            self._replaced.append(buffer)
+
     def set_data(self, data):
         """Assign new data to the variable (deferred operation)"""
 
@@ -333,6 +344,11 @@ class Attribute(Variable):
 
         # New vertex buffer
         if isinstance(data, (VertexBuffer, VertexArray)):
+            # It may be that of another attribute, or a view of it: do not delete it.
+            data._is_owned = False
+            if isinstance(data.base, VertexBuffer):
+                data.base._is_owned = False
+            self._replace_buffer()
             self._data = data
 
         # We already have a vertex buffer
@@ -349,6 +365,7 @@ class Attribute(Variable):
         ):
             # Let numpy convert the data for us
             _, _, dtype = gl_typeinfo[self._gtype]
+            self._replace_buffer()
             self._data = np.array(data).astype(dtype)
             self._generic = True
             self._need_update = True
@@ -363,7 +380,9 @@ class Attribute(Variable):
             data = data.ravel().view([(name, base, (count,))])
             # WARNING : transform data with the right type
             # data = np.array(data,copy=False)
+            self._replace_buffer()
             self._data = data.view(VertexBuffer)
+            self._data._is_owned = True
 
         self._generic = False
 
@@ -375,6 +394,13 @@ class Attribute(Variable):
             offset = ctypes.c_void_p(self.data.offset)
             gl.glEnableVertexAttribArray(self.handle)
             gl.glVertexAttribPointer(self.handle, size, gtype, gl.GL_FALSE, stride, offset)
+
+        # The attribute does not read the replaced buffers anymore.
+        for buffer in self._replaced:
+            # A buffer that was already deleted has no handle, and its name may be used again.
+            if buffer._is_owned and buffer._handle > -1:
+                buffer.delete()
+        self._replaced.clear()
 
     def _deactivate(self):
         if isinstance(self.data, VertexBuffer):

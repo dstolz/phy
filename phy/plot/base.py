@@ -548,6 +548,9 @@ class BaseCanvas(QOpenGLWindow):
 
     """
 
+    # Largest distance, in pixels, between the press and the release of a mouse click.
+    _max_click_distance = 5
+
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.gpu_transforms = TransformChain()
@@ -705,7 +708,8 @@ class BaseCanvas(QOpenGLWindow):
     def free_visual_data(self, visual):
         """Delete the vertex buffers of a visual on the GPU at the next frame refresh. Call it
         just before giving the visual new data, which is put in new buffers: the old ones would
-        otherwise stay in memory. Only visuals with a lot of data that changes often need it."""
+        otherwise stay in memory until the visual is drawn again, which may be much later if it is
+        hidden. Only visuals with a lot of data that changes often need it."""
         buffers = [
             attribute.data
             for attribute in visual.program._attributes.values()
@@ -809,8 +813,13 @@ class BaseCanvas(QOpenGLWindow):
     def mouseReleaseEvent(self, e):
         """Emit an internal `mouse_release` or `mouse_click` event."""
         self._mouse_event('mouse_release', e)
-        # HACK: since there is no mouseClickEvent in Qt, emulate it here.
-        if default_timer() - self._mouse_press_time < 0.25:
+        # HACK: since there is no mouseClickEvent in Qt, emulate it here. A quick drag, for example
+        # to pan or zoom, is not a click.
+        press_pos = self._mouse_press_position
+        is_drag = press_pos is not None and (
+            np.abs(np.subtract(mouse_info(e)[0], press_pos)).max() > self._max_click_distance
+        )
+        if not is_drag and default_timer() - self._mouse_press_time < 0.25:
             self._mouse_event('mouse_click', e)
         self._mouse_press_position = None
         self._mouse_press_button = None

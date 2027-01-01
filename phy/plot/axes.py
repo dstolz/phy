@@ -154,6 +154,18 @@ def _quant_zoom(z):
     return int(z) if z >= 1 else -int(1.0 / z)
 
 
+def _quant_zooms(zoom):
+    """Return the quantized zoom levels on the x and y axes."""
+    zx, zy = zoom
+    return _quant_zoom(zx), _quant_zoom(zy)
+
+
+def _quant_pan(pan, zoom):
+    """Return the pan on the x and y axes as integer numbers of half views."""
+    (px, py), (zx, zy) = pan, zoom
+    return int(px * zx), int(py * zy)
+
+
 class Axes:
     """Dynamic axes that move along the camera when panning and zooming.
 
@@ -180,10 +192,12 @@ class Axes:
         self.show_y = show_y
         self.format_x = format_x
         self.format_y = format_y
+        self._attached = None
+        # Number of ticks for the size of the canvas, once it is known.
+        self._nbins = (None, None)
         self.reset_data_bounds(data_bounds, do_update=False)
         self._create_visuals()
         self.color = color or self.default_color
-        self._attached = None
 
     def reset_data_bounds(self, data_bounds, do_update=True):
         """Reset the bounds of the view in data coordinates.
@@ -192,13 +206,15 @@ class Axes:
 
         """
         self.locator = AxisLocator(
-            data_bounds=data_bounds, format_x=self.format_x, format_y=self.format_y
+            *self._nbins, data_bounds=data_bounds, format_x=self.format_x, format_y=self.format_y
         )
-        self.locator.set_view_bounds(NDC)
+        # The view keeps its pan and zoom.
+        panzoom = self._attached.panzoom if self._attached else None
+        self.locator.set_view_bounds(panzoom.get_range() if panzoom else NDC)
         if do_update:
             self.update_visuals()
-        self._last_log_zoom = (1, 1)
-        self._last_pan = (0, 0)
+        self._last_log_zoom = _quant_zooms(panzoom.zoom) if panzoom else (1, 1)
+        self._last_pan = _quant_pan(panzoom.pan, panzoom.zoom) if panzoom else (0, 0)
 
     def set_x_formatter(self, formatter):
         """Set the formatter for x-axis tick labels."""
@@ -274,8 +290,8 @@ class Axes:
 
         @connect(sender=canvas)
         def on_resize(sender, w, h):
-            nbinsx, nbinsy = get_nbins(w, h)
-            self.locator.set_nbins(nbinsx, nbinsy)
+            self._nbins = get_nbins(w, h)
+            self.locator.set_nbins(*self._nbins)
             self.locator.set_view_bounds(canvas.panzoom.get_range())
             self.update_visuals()
 
@@ -288,18 +304,15 @@ class Axes:
             return self._update_pan(pan)
 
     def _update_zoom(self, zoom, force=False):
-        zx, zy = zoom
-        ix, iy = _quant_zoom(zx), _quant_zoom(zy)
-        if force or (ix, iy) != self._last_log_zoom:
-            self._last_log_zoom = ix, iy
+        quant_zoom = _quant_zooms(zoom)
+        if force or quant_zoom != self._last_log_zoom:
+            self._last_log_zoom = quant_zoom
             self.locator.set_view_bounds(self._attached.panzoom.get_range())
             self.update_visuals()
 
     def _update_pan(self, pan, force=False):
-        px, py = pan
-        zx, zy = self._attached.panzoom.zoom
-        tx, ty = int(px * zx), int(py * zy)
-        if force or (tx, ty) != self._last_pan:
-            self._last_pan = tx, ty
+        quant_pan = _quant_pan(pan, self._attached.panzoom.zoom)
+        if force or quant_pan != self._last_pan:
+            self._last_pan = quant_pan
             self.locator.set_view_bounds(self._attached.panzoom.get_range())
             self.update_visuals()

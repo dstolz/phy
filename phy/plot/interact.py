@@ -9,7 +9,7 @@ import logging
 
 import numpy as np
 from phylib.utils import emit
-from phylib.utils.geometry import get_closest_box, get_non_overlapping_boxes
+from phylib.utils.geometry import get_non_overlapping_boxes
 
 from .base import BaseLayout
 from .transform import NDC, Clip, Range, Scale, Subplot
@@ -293,15 +293,32 @@ class Boxed(BaseLayout):
         """Total number of boxes."""
         return len(self.box_pos)
 
+    def _scaled_boxes(self):
+        """Return the centers and the half size of the boxes as the vertex shader draws them,
+        with the layout and box scalings."""
+        center = np.asarray(self.box_pos) * np.asarray(self._layout_scaling)
+        return center, np.asarray(self.box_size) * np.asarray(self._box_scaling)
+
     @property
     def box_bounds(self):
         """Bounds of the boxes."""
-        bs = np.array(self.box_size)
-        return np.c_[self.box_pos - bs, self.box_pos + bs]
+        center, half_size = self._scaled_boxes()
+        return np.c_[center - half_size, center + half_size]
 
     def get_closest_box(self, pos):
         """Get the box closest to some position."""
-        return get_closest_box(pos, self.box_pos, self.box_size)
+        center, half_size = self._scaled_boxes()
+        offset = np.abs(center - np.asarray(pos))
+
+        def _distance(size):
+            return (np.maximum(offset - size, 0) ** 2).sum(axis=1)
+
+        # Scaled boxes may overlap: choose the one that contains the position without the box
+        # scaling, and then the one with the nearest center.
+        box_size = np.asarray(self.box_size)
+        return np.lexsort(
+            (_distance(0), _distance(box_size), _distance(np.maximum(half_size, box_size)))
+        )[0]
 
     # Box scaling
     # --------------------------------------------------------------------------
@@ -375,6 +392,8 @@ class Stacked(Boxed):
     _origin = 'bottom'
     _bottom_margin = 0.0
     _right_margin = 0.0
+    # Half height of a box, in units of the height of the canvas divided by the number of boxes.
+    _box_half_height = 0.95
 
     def __init__(self, n_boxes, box_var=None, origin=None):
         self._origin = origin or self._origin
@@ -391,24 +410,35 @@ class Stacked(Boxed):
     def n_boxes(self, n_boxes):
         if n_boxes >= 1:
             self.update_boxes(self.get_box_pos(n_boxes))
+            # The shaders compute the boxes from their number.
+            self.update()
 
     def get_box_pos(self, n_boxes):
         """Return the box bounds for a given number of stacked boxes."""
-        # Signal bounds.
+        # The centers of the boxes in the vertex shader, see `attach()`. A single box starts at the
+        # bottom.
+        y = 1.0 - self._box_half_height / n_boxes
         b = np.zeros((n_boxes, 2))
-        b[:, 1] = np.linspace(-1, 1, n_boxes)
+        b[:, 1] = np.linspace(-y, y, n_boxes)
         if self._origin == 'top':
             b = b[::-1, :]
         return b
 
     def update_boxes(self, box_pos):
         """Update the box positions and automatically-computed size."""
-        super().update_boxes(box_pos)
+        # These are the boxes of the vertex shader, see `attach()`.
+        self.box_pos = np.asarray(box_pos, dtype=np.float64)
+        self.box_size = (1.0, self._box_half_height / len(self.box_pos))
         right, bottom = self._right_margin, self._bottom_margin
         if right or bottom:
             scale = np.array([1.0 - right, 1.0 - bottom])
             self.box_pos = self.box_pos * scale + np.array([-right, bottom])
             self.box_size = tuple(np.array(self.box_size) * scale)
+
+    def _scaled_boxes(self):
+        # Only the height of stacked boxes is scaled.
+        w, h = self.box_size
+        return self.box_pos, np.array([w, h * self._box_scaling[1]])
 
     @property
     def bottom_margin(self):

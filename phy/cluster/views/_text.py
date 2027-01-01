@@ -97,8 +97,8 @@ def _y_ticks_width(canvas, y_min, y_max):
     """Return the width in pixels of the longest tick of the y axis of a canvas."""
     locator = AxisLocator(data_bounds=(0, y_min, 1, y_max), format_y=canvas.axes.format_y)
     n_chars = 0
-    # The axes have the default number of ticks when their bounds change, and another one, that
-    # depends on the size of the view, once it is resized.
+    # The axes have the default number of ticks until the view is resized, and then another one,
+    # that depends on its size.
     for nbins in ((None, None), get_nbins(*canvas.get_size())):
         locator.set_nbins(*nbins)
         locator.set_view_bounds(NDC)

@@ -899,7 +899,10 @@ class TextVisual(BaseVisual):
             self._tex = np.load(f)
 
     def _get_glyph_indices(self, s):
-        return [FONT_MAP_CHARS.index(char) for char in s]
+        # The characters that the font does not have are replaced.
+        unknown = FONT_MAP_CHARS.index('?')
+        indices = (FONT_MAP_CHARS.find(char) for char in s)
+        return [i if i >= 0 else unknown for i in indices]
 
     def validate(self, pos=None, text=None, color=None, anchor=None, data_bounds=None, **kwargs):
         """Validate the requested data before passing it to set_data()."""

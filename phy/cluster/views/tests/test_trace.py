@@ -208,7 +208,8 @@ def test_trace_view_1(qtbot, tempdir, gui):
 
     v.stacked.add_boxes(v.canvas)
 
-    ac(v.stacked.box_size, (0.950, 0.165), atol=1e-3)
+    # The box size of the vertex shader of the layout, with 5 channels.
+    ac(v.stacked.box_size, (1.0, 0.95 / nc), atol=1e-3)
     v.set_interval((0.375, 0.625))
     assert v.time == 0.5
     qtbot.wait(1)

@@ -2103,18 +2103,10 @@ class WaveformView(HoverViewMixin, SplitSelectionMixin, ScalingMixin, ManualClus
     def _channel_box_bounds(self):
         """Return the `(n_channels, 4)` NDC bounds of the channel subplots, before pan and zoom.
 
-        This mirrors the GLSL of the Boxed layout, including box and probe scaling, which
-        `Boxed.box_bounds` leaves out.
+        They include the box and probe scaling.
 
         """
-        boxed = self.canvas.boxed
-        center = np.asarray(boxed.box_pos, dtype=np.float64) * np.asarray(
-            boxed._layout_scaling, dtype=np.float64
-        )
-        half = np.asarray(boxed.box_size, dtype=np.float64) * np.asarray(
-            boxed._box_scaling, dtype=np.float64
-        )
-        return np.c_[center - half, center + half]
+        return self.canvas.boxed.box_bounds
 
     def _window_to_ndc(self, pos):
         return np.asarray(self.canvas.window_to_ndc(pos), dtype=np.float64).ravel()[:2]
