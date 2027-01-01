@@ -101,7 +101,9 @@ Review state participates in phy's dirty/save lifecycle. On Save, phy first
 saves cluster assignments and metadata through the existing model path, then
 atomically writes `curation_review.json` through a temporary sibling and replace.
 The dirty state is cleared only after both succeed. Closing with unsaved review
-decisions uses the existing save prompt.
+decisions uses the existing save prompt. When `curation.json` was replaced during
+the session, no later review write can succeed: the cluster save is then recorded
+as a complete save, and only the unsaved reviews keep the state dirty.
 
 ## 4. User-visible workflow
 

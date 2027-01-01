@@ -98,7 +98,11 @@ from ._cluster_data import (
 from ._cluster_data import sample_spikes_evenly as _sample_spikes_evenly
 from ._kilosort_features import kilosort_feature_channels
 from ._merge_summary import MergeSummarizer
-from ._proposition_io import load_proposition_documents, write_review_document
+from ._proposition_io import (
+    PropositionSourceChangedError,
+    load_proposition_documents,
+    write_review_document,
+)
 from ._unit_feature_source import dataset_identity
 from ._utils import _close_trace_reader, _TraceNavigationPrefetch
 
@@ -3530,18 +3534,28 @@ class BaseController:
         self._save_cluster_info()
 
     def on_save_proposition_reviews(self, sender, mapping):
-        """Atomically save phy-owned review state after cluster assignments."""
+        """Atomically save phy-owned review state after cluster assignments.
+
+        Return False, without saving it, if `curation.json` has changed since it was loaded.
+
+        """
         mapping = dict(mapping)
         source = dict(mapping.get('source', {}))
         source['filename'] = 'curation.json'
         if self._merge_proposition_sha256 is not None:
             source['sha256'] = self._merge_proposition_sha256
         mapping['source'] = source
-        write_review_document(
-            self.dir_path,
-            mapping,
-            expected_curation_sha256=self._merge_proposition_sha256,
-        )
+        try:
+            write_review_document(
+                self.dir_path,
+                mapping,
+                expected_curation_sha256=self._merge_proposition_sha256,
+            )
+        except PropositionSourceChangedError as e:
+            # No later save of this session can succeed. The clusters are saved by now: the
+            # supervisor has to record this save.
+            logger.warning('%s', e)
+            return False
 
     def _save_cluster_info(self):
         """Save all the contents of the cluster view into `cluster_info.tsv`."""

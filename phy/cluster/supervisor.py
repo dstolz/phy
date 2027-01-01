@@ -127,6 +127,8 @@ class QueuedTask:
     next_similar_before: int | None = None
     # The clusters below the selected batch, or None: see `Supervisor._clusters_below_batch`.
     below_batch_before: list | None = None
+    # The rows below the first selected one in each table: see `Supervisor._rows_below_selection`.
+    rows_below_before: dict | None = None
 
     def __iter__(self):
         # Preserve the long-standing internal four-value task unpacking contract.
@@ -194,6 +196,9 @@ class TaskLogger:
         below_batch_before = None
         if hasattr(self.supervisor, '_clusters_below_batch'):
             below_batch_before = self.supervisor._clusters_below_batch()
+        rows_below_before = None
+        if hasattr(self.supervisor, '_rows_below_selection'):
+            rows_below_before = self.supervisor._rows_below_selection()
         self._queue.append(
             QueuedTask(
                 sender=sender,
@@ -203,6 +208,7 @@ class TaskLogger:
                 selection_before=selection_before,
                 next_similar_before=next_similar_before,
                 below_batch_before=below_batch_before,
+                rows_below_before=rows_below_before,
             )
         )
 
@@ -316,16 +322,20 @@ class TaskLogger:
 
     def _after_move(self, task, output):
         """Tasks that should follow a move."""
-        self.supervisor._select_after_move(
-            task.selection_before, output.metadata_changed, task.below_batch_before
-        )
+        self._select_after_move(task, output)
 
     def _after_accept_suggestion(self, task, output):
         """Accepting the suggestion of the selected clusters moves on like a move."""
         if output is not None:
-            self.supervisor._select_after_move(
-                task.selection_before, output.metadata_changed, task.below_batch_before
-            )
+            self._select_after_move(task, output)
+
+    def _select_after_move(self, task, output):
+        kwargs = {}
+        if task.rows_below_before is not None:
+            kwargs['rows_below'] = task.rows_below_before
+        self.supervisor._select_after_move(
+            task.selection_before, output.metadata_changed, task.below_batch_before, **kwargs
+        )
 
     def _after_undo(self, task, output):
         """Selection restoration is owned by contextual GlobalHistory entries."""
@@ -655,6 +665,8 @@ class MergeView(Table):
 # ActionCreator
 # -----------------------------------------------------------------------------
 
+# Keys of a table row that are not labels: a label of one of these names would replace them.
+_RESERVED_COLUMNS = ('id', 'similarity', 'is_masked')
 # Cluster groups in the order of their toolbar buttons, as tooltips name them.
 _GROUP_TITLES = {
     'good': 'good',
@@ -1475,6 +1487,8 @@ class Supervisor:
         self._table_column_orders = {}
         self._suspend_presentation_order_sync = False
         self._is_dirty = None
+        # Whether clusters of the last `select` event have been deleted since.
+        self._views_show_deleted = False
         self._sort = sort  # Initial sort requested in the constructor
         # This is populated alongside the existing TaskLogger-derived selection during the
         # migration to an explicit authoritative curation-selection model.
@@ -1504,6 +1518,10 @@ class Supervisor:
         # Cluster labels.
         # This is a dict {name: {cl: value}}
         self.cluster_labels = cluster_labels or {}
+        if 'id' in self.cluster_labels:
+            # Written by a phy that accepted this name: it would replace the ids of all clusters.
+            logger.warning('The cluster label `id` is ignored: this name is reserved.')
+            self.cluster_labels = {k: v for k, v in self.cluster_labels.items() if k != 'id'}
 
         self.columns = ['id']  # n_spikes comes from cluster_metrics
         self.columns += list(self.cluster_metrics.keys())
@@ -1610,9 +1628,7 @@ class Supervisor:
         # An extra value of one of these names would replace the cluster's own value: a
         # column, the group that colors the row, or the mask that navigation skips.
         taken = {
-            'id',
-            'similarity',
-            'is_masked',
+            *_RESERVED_COLUMNS,
             *self.columns,
             *self.cluster_metrics,
             *self.cluster_meta.fields,
@@ -2289,6 +2305,16 @@ class Supervisor:
                 self.merge_propositions_view.select_key(active_key)
         self._update_proposition_actions()
 
+    def _add_similar_rows(self, cluster_ids):
+        """Add the rows of selected similar clusters that the similarity function does not list, as
+        a transfer to the Similarity View may select any cluster. A cluster selected there without
+        a row could not be shown as selected, nor deselected."""
+        row_by_id = self.similarity_view._model.row_by_id
+        missing = [c for c in cluster_ids if row_by_id(c) is None]
+        if missing:
+            empty = dict.fromkeys(('similarity', *self.similarity_columns))
+            self.similarity_view.add([{**empty, **self.get_cluster_info(c)} for c in missing])
+
     def _apply_selection_change(
         self, change, callback=None, refresh_similarity=True, publish=True, sync_presentation=True
     ):
@@ -2299,6 +2325,7 @@ class Supervisor:
         cluster_payload = self.cluster_view.set_selected_ids(state.cluster_ids)
         if refresh_similarity or state.reference_id is None:
             self.similarity_view.reset(state.merge_ids, reference_id=state.reference_id)
+        self._add_similar_rows(state.similar_ids)
         similar_payload = self.similarity_view.set_selected_ids(state.similar_ids)
         self._update_selection_colors()
         self._project_merge_view()
@@ -2314,7 +2341,7 @@ class Supervisor:
             list(state.similar_ids),
             output=similar_payload,
         )
-        if publish and change.render_changed:
+        if publish and (change.render_changed or self._views_show_deleted):
             self._end_previews()
             emit('select', self, list(state.presentation_order))
         if callback:
@@ -2420,6 +2447,8 @@ class Supervisor:
         self._restore_workflow_context(self._with_layout_filter(context))
         if close_view:
             self._hide_merge_view()
+        # No proposition is being reviewed any more.
+        self._refresh_propositions()
 
     def _restore_history_context(self, selection, workflow_context, direction):
         """Restore a curation snapshot after the associated data undo or redo."""
@@ -2511,13 +2540,35 @@ class Supervisor:
         start = max((i + 1 for i, c in enumerate(shown) if c in batch), default=0)
         return shown[start:]
 
-    def _clusters_after_move(self, selection_before, below_batch):
+    def _rows_below_selection(self):
+        """Return the rows that each table shows below its first selected row, in table order."""
+        out = {}
+        for name in ('cluster_view', 'similarity_view'):
+            view = getattr(self, name)
+            shown = view.get_ids()
+            selected = view.get_selected_ids()
+            out[name] = shown[shown.index(selected[0]) + 1 :] if selected else []
+        return out
+
+    def _row_after_move(self, name, rows_below):
+        """Return the row to select in a table after a move of its selected row, as a list."""
+        view = getattr(self, name)
+        if rows_below and not view.get_selected_ids():
+            # The move has hidden the selected row: continue from where it was, and not from the
+            # top of the filtered table.
+            navigable = set(view.get_navigable_ids())
+            below = [c for c in rows_below[name] if c in navigable]
+            if below:
+                return below[:1]
+        return view.selection_after_navigation()
+
+    def _clusters_after_move(self, selection_before, below_batch, rows_below=None):
         """Return the clusters to select in the cluster view after a move: as many as in the
         batch that was selected, or one."""
         if below_batch is None:
             # The clusters were selected in another way, which ends the batches.
             self._batches.clear()
-            return self.cluster_view.selection_after_navigation()
+            return self._row_after_move('cluster_view', rows_below)
         # The move may have hidden or sorted the batch elsewhere in the table: continue from
         # where it was.
         navigable = set(self.cluster_view.get_navigable_ids())
@@ -2528,7 +2579,9 @@ class Supervisor:
             self._batches.append(set(next_clusters))
         return next_clusters
 
-    def _select_after_move(self, selection_before, moved_cluster_ids, below_batch=None):
+    def _select_after_move(
+        self, selection_before, moved_cluster_ids, below_batch=None, rows_below=None
+    ):
         """Apply wizard navigation after metadata changes without task-log reconstruction."""
         if selection_before is None:
             return
@@ -2537,13 +2590,13 @@ class Supervisor:
         similar_ids = set(selection_before.similar_ids)
 
         if moved <= cluster_ids:
-            next_clusters = self._clusters_after_move(selection_before, below_batch)
+            next_clusters = self._clusters_after_move(selection_before, below_batch, rows_below)
             next_similar = ()
         elif moved <= similar_ids:
             next_clusters = selection_before.cluster_ids
-            next_similar = self.similarity_view.selection_after_navigation()
+            next_similar = self._row_after_move('similarity_view', rows_below)
         else:
-            next_clusters = self._clusters_after_move(selection_before, below_batch)
+            next_clusters = self._clusters_after_move(selection_before, below_batch, rows_below)
             next_similar = ()
             if next_clusters:
                 reference_id = next_clusters[0]
@@ -2562,6 +2615,7 @@ class Supervisor:
 
     def _end_previews(self):
         """End the previews of a merge or a split before the views show a new selection."""
+        self._views_show_deleted = False
         self.merge_preview.exit(restore_views=False)
         self.unit_preview.exit(restore_views=False)
 
@@ -2692,18 +2746,24 @@ class Supervisor:
         if self.selection.state.is_merge_mode:
             self.task_logger.process()
             return
-        # Table filtering or cluster removal may make projected rows disappear without a
-        # selection event. Keep the authoritative role state synchronized before applying
-        # the post-action navigation policy.
-        cluster_ids = self.cluster_view.get_selected_ids()
-        similar_ids = self.similarity_view.get_selected_ids()
-        if tuple(cluster_ids) != self.selection.state.cluster_ids:
+        # Cluster removal makes projected rows disappear without a selection event. Keep the
+        # authoritative role state synchronized before applying the post-action navigation
+        # policy. The clusters that a table filter hides, such as those that have just been
+        # given another group, stay selected, as in the tables and in the views.
+        existing = set(self.clustering.cluster_ids)
+        state = self.selection.state
+        cluster_ids = tuple(c for c in state.cluster_ids if c in existing)
+        similar_ids = tuple(c for c in state.similar_ids if c in existing)
+        if (cluster_ids, similar_ids) != (state.cluster_ids, state.similar_ids):
+            # No `select` event tells the views: the next selection does, even if it is the same.
+            self._views_show_deleted = True
+        if cluster_ids != self.selection.state.cluster_ids:
             self.selection.set_cluster_selection(cluster_ids)
         if self.selection.state.reference_id is None:
             self.similarity_view.reset(())
         if (
             self.selection.state.reference_id is not None
-            and tuple(similar_ids) != self.selection.state.similar_ids
+            and similar_ids != self.selection.state.similar_ids
         ):
             self.selection.apply_similarity_mutation(
                 SelectionMutation.create(
@@ -3147,9 +3207,16 @@ class Supervisor:
             unconnect(*(item for item in owned if item is not None))
             self._merge_close_callback = None
 
+        selection_restored = False
+
         @connect(sender=self.cluster_view)
         def on_ready(sender):
-            """Select the clusters from the cluster view state."""
+            """Select the clusters from the cluster view state, once: the table is ready again
+            each time it is rebuilt, for example for the column of a new label."""
+            nonlocal selection_restored
+            if selection_restored:
+                return
+            selection_restored = True
             selected = gui.state.get('ClusterView', {}).get('selected', [])
             if selected:  # pragma: no cover
                 self.cluster_view.select(selected)
@@ -3401,7 +3468,8 @@ class Supervisor:
     def label(self, name, value, cluster_ids=None):
         """Assign a label to some clusters.
 
-        The name of a cluster metric, such as `n_spikes`, is rejected: metrics are computed.
+        The name of a cluster metric, such as `n_spikes`, is rejected: metrics are computed. So are
+        the names `id`, `similarity` and `is_masked`, which the cluster tables use.
 
         """
         self._settle_selection()
@@ -3414,10 +3482,12 @@ class Supervisor:
             cluster_ids = [cluster_ids]
         if len(cluster_ids) == 0:
             return
-        if name in self.cluster_metrics:
+        if name in self.cluster_metrics or name in _RESERVED_COLUMNS:
             # A label field replaces the metric of the same name in the cluster view, so the
             # column would become empty for every cluster without the label.
             message = f'`{name}` is a computed column: it cannot be changed with a label.'
+            if name in _RESERVED_COLUMNS:
+                message = f'`{name}` is a reserved name: it cannot be the name of a label.'
             logger.warning(message)
             if self.gui is not None:
                 self.gui.status_message = message
@@ -3845,10 +3915,16 @@ class Supervisor:
             self.cluster_meta.set('group', [noise_id], 'noise')
             # The rest of a trimmed cluster has a new id.
             new_ids = {int(old): int(new) for old, new in out.descendants if new != noise_id}
-            change = self.selection.set_normal_selection(
-                tuple(new_ids.get(c, c) for c in selection_before.cluster_ids),
-                tuple(new_ids.get(c, c) for c in selection_before.similar_ids),
+            # A cluster that has lost all its spikes does not exist any more.
+            existing = set(self.clustering.cluster_ids)
+            cluster_ids, similar_ids = (
+                tuple(new_ids.get(c, c) for c in ids if new_ids.get(c, c) in existing)
+                for ids in (selection_before.cluster_ids, selection_before.similar_ids)
             )
+            if selection_before.cluster_ids and not cluster_ids:
+                # Similar clusters cannot be selected alone.
+                cluster_ids, similar_ids = similar_ids or (noise_id,), ()
+            change = self.selection.set_normal_selection(cluster_ids, similar_ids)
             self._apply_selection_change(change)
             self._refresh_propositions()
         self._global_history.action(
@@ -4635,6 +4711,8 @@ class Supervisor:
                 workflow_context_after=workflow_after,
             )
         self._global_history.undo()
+        # Undoing a merge proposition review emits no `cluster` event.
+        self._update_save_feedback()
 
     def redo(self):
         """Undo the last undone action."""
@@ -4648,12 +4726,16 @@ class Supervisor:
                 logger.warning('Redo is unavailable for this Merge workspace.')
                 return
         self._global_history.redo()
+        self._update_save_feedback()
 
     def save(self):
         """Save the manual clustering back to disk.
 
         This method emits the `save_clustering(spike_clusters, groups, *labels)` event.
-        After every save step succeeds, it emits `curation_saved`.
+        After every save step succeeds, it emits `curation_saved`. It also does so when the clusters
+        are saved but the merge proposition reviews cannot be, because their `curation.json` has
+        changed: a handler of `save_proposition_reviews` returns False to tell it. The reviews then
+        stay unsaved.
         It is up to the caller to react to this event and save the data to disk.
 
         """
@@ -4668,21 +4750,36 @@ class Supervisor:
         labels = [
             (field, self.get_labels(field))
             for field in self.cluster_meta.fields
-            if field not in ('next_cluster')
+            if field != 'next_cluster'
         ]
         emit('save_clustering', self, spike_clusters, groups, *labels)
+        reviews_lost = False
         if self.merge_propositions is not None:
-            emit(
+            responses = emit(
                 'save_proposition_reviews',
                 self,
                 self.merge_propositions.catalog.review_mapping(),
             )
-            self.merge_propositions.mark_saved()
+            if any(response is False for response in responses or ()):
+                # Nothing is lost if the reviews have not changed since they were last saved.
+                reviews_lost = self.merge_propositions.is_dirty()
+            else:
+                self.merge_propositions.mark_saved()
         # Cache the spikes_per_cluster array.
         self._save_spikes_per_cluster()
         self._is_dirty = False
-        self._update_save_feedback(saved=True)
+        self._update_save_feedback(saved=not reviews_lost)
         emit('curation_saved', self)
+        if reviews_lost:
+            message = (
+                'The clusters are saved, but not the reviews of the merge propositions: '
+                '`curation.json` has changed since the dataset was opened. Open the dataset again '
+                'to review its new propositions.'
+            )
+            if self.gui is not None:
+                self.gui.status_message = message
+            # An error, so that the user sees it in a dialog also when phy is closing.
+            logger.error(message)
 
     def block(self):
         """Block until there are no pending actions.

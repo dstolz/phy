@@ -127,7 +127,8 @@ red, and subsequent clusters use additional colors that are shared by the plots.
   additional rows.
 * Shift-click to select a range.
 * Right-click a Cluster View row to transfer it to Similarity without discarding the rest of
-  the selection. Right-click a Similarity row to transfer it into the primary selection.
+  the selection. Right-click a Similarity row to transfer it into the primary selection. A cluster
+  that is not among the similar ones gets a row in the Similarity View, without a similarity.
 * Type `:c 12 34` to select clusters by ID.
 
 The Similarity View contains candidates relative to the primary Cluster View selection.

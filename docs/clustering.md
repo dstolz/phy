@@ -144,7 +144,9 @@ merge or split becomes stale and is never automatically remapped.
 phy never overwrites producer-owned `curation.json`. It stores accepted and
 rejected decisions in dataset-local `curation_review.json`, atomically after the
 ordinary clustering files have been saved. Undo and redo restore both the
-clustering result and the associated proposition review state.
+clustering result and the associated proposition review state. If `curation.json` changes while
+the dataset is open, a save writes the clusters and their labels but not the new review decisions,
+which belong to the former propositions, and phy tells you so.
 
 
 ## Splitting clusters
@@ -252,9 +254,9 @@ Cluster View between all units, good units only, and unclassified units only (no
 `unsorted`), in that order. The button names what Cluster View shows. Each press sets the Cluster
 View filter, replacing any filter you typed; the button then reads *Custom filter* until the next
 press. A unit whose group changes joins or leaves the filtered table at once, so in *Unclassified
-only* each unit you label leaves the list. `Esc` shows all units again, unless it has a
-[split selection to clear](#splitting-clusters) first. The action is unavailable in
-Merge mode.
+only* each unit you label leaves the list, and the unit below it is selected. `Esc` shows all units
+again, unless it has a [split selection to clear](#splitting-clusters) first. The action is
+unavailable in Merge mode.
 
 On macOS, both batch shortcuts use the physical Control key. If `Control+Space` is assigned to
 switching input sources in macOS System Settings, disable or remap that system shortcut so that
@@ -825,6 +827,8 @@ You can also add cluster labels in the GUI. For example, to add a new label `neu
 * Press `:l neurontype interneuron` (this is the lowercase L snippet)
 * Press `Enter`
 * Save with **Control+S**
+
+The names of computed columns, and `id`, `similarity` and `is_masked`, cannot be used for a label.
 
 ![image](https://user-images.githubusercontent.com/1942359/58955810-290f6200-879d-11e9-9fb0-06feb1268787.png)
 
