@@ -168,7 +168,9 @@ def test_sliding_refractory_pass_criterion():
 
     st = _spike_train(5, 3600, 0.002, 0.06, seed=4)
     r = sliding_refractory(st, SAMPLE_RATE)
-    n, rate = len(st), len(st) / (st[-1] - st[0])
+    n, rate = len(st), r.firing_rate
+    # The rate of a steady train is its number of spikes over its duration.
+    assert rate == approx(n / (st[-1] - st[0]), rel=0.01)
     expected = 2 * 0.10 * rate * r.rp * n
     assert r.expected_violations == approx(expected)
     assert r.confidence == approx(100 * poisson.sf(r.violations, expected))

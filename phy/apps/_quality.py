@@ -74,7 +74,7 @@ SHOW_ACTION = 'Show refractory and bimodality columns'
 EXPLAIN_ACTION = 'Explain quality metrics for selected cluster'
 ALPHA_ACTION = 'Set bimodality alpha'
 
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 # Seconds spent computing before giving control back to the GUI.
 _TICK_BUDGET = 0.03
 # Milliseconds to wait when the GUI is in the middle of an action.
@@ -699,8 +699,8 @@ def _explain_refractory(rp):
         lines.append(f'  rp: {RP_TOO_FEW}. The cluster has {n:,} spikes: nothing to test.')
         return lines
     lines.append(
-        f'  Used {spikes} over {rp["duration"]:,.0f} s ({rp["firing_rate"]:.2f} spikes/s), '
-        f'refractory periods from {_ms(RP_MIN)} to {_ms(RP_MAX)}.'
+        f'  Used {spikes} over {rp["duration"]:,.0f} s ({rp["firing_rate"]:.2f} spikes/s around '
+        f'its spikes), refractory periods from {_ms(RP_MIN)} to {_ms(RP_MAX)}.'
     )
     threshold = f'{CONTAMINATION_THRESHOLD:g} %'
     confidence = f'{CONFIDENCE_THRESHOLD:g} %'

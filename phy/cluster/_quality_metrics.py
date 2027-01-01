@@ -32,6 +32,9 @@ RP_MAX = 0.010  # longest refractory period tested, in seconds
 CONTAMINATION_LEVELS = np.arange(0.5, 35.01, 0.5)  # percent
 CONTAMINATION_THRESHOLD = 10.0  # percent
 CONFIDENCE_THRESHOLD = 90.0  # percent
+# Delays between which pairs of spikes are counted to estimate the firing rate, in seconds.
+RATE_LAG_MIN = 1.0
+RATE_LAG_MAX = 2.0
 # Spikes used at most. A longer train is thinned at random, see `sliding_refractory()`.
 RP_MAX_SPIKES = 500_000
 
@@ -94,6 +97,24 @@ def refractory_violations(spike_times, sample_rate, rp_max=RP_MAX):
     return durations, np.cumsum(counts)
 
 
+def _local_firing_rate(st):
+    """Return the mean firing rate around the spikes of a sorted train, in spikes per second:
+    the rate of the spikes that come `RATE_LAG_MIN` to `RATE_LAG_MAX` after a spike.
+
+    The rate of a steady train is its number of spikes over its duration. For a train whose
+    rate changes, this is the rate at which its spikes meet others, which sets how many close
+    pairs contamination makes; the silent periods do not count.
+
+    """
+    start = np.searchsorted(st, st + RATE_LAG_MIN, side='left')
+    end = np.searchsorted(st, st + RATE_LAG_MAX, side='left')
+    # The time between these delays that is before the last spike. At least half of it is
+    # counted on average, so that a train of a few seconds does not get a huge rate.
+    lag = RATE_LAG_MAX - RATE_LAG_MIN
+    observed = np.clip(st[-1] - st - RATE_LAG_MIN, 0, lag).sum()
+    return float((end - start).sum() / max(observed, 0.5 * lag * len(st)))
+
+
 def sliding_refractory(
     spike_times,
     sample_rate,
@@ -110,12 +131,17 @@ def sliding_refractory(
 
     The metric does not assume a refractory period. For every candidate refractory period
     `rp` between `rp_min` and `rp_max`, and every contamination level `c`, a train of `n`
-    spikes with mean rate `r` and a fraction `c` of spikes from other neurons is expected to
+    spikes with rate `r` and a fraction `c` of spikes from other neurons is expected to
     have `2 c r rp n` pairs of spikes closer than `rp`. The confidence that the train is
     less contaminated than `c` is the probability that a Poisson count with this mean is
     larger than the number of pairs observed. The train passes when, for some refractory
     period, the confidence that its contamination is below `contamination_threshold` exceeds
     `confidence_threshold`.
+
+    The rate is the mean rate around the spikes, estimated from the pairs of spikes 1 to 2
+    seconds apart, so that a train which is silent, or fires less, during a part of the
+    recording is tested at the rate at which it fires. Spikes that are all within a second have
+    no such pair: nothing can be told from them.
 
     This follows the method of the `slidingRefractory` package of the Steinmetz lab
     (https://github.com/SteinmetzLab/slidingRefractory, `slidingRP/metrics.py`), also used by
@@ -136,9 +162,9 @@ def sliding_refractory(
     sample_rate : float
         Sampling rate in Hz.
     duration : float
-        Time over which the train was recorded, in seconds. By default, the time between its
-        first and last spikes. The reference package estimates the rate from the
-        autocorrelogram instead.
+        Time over which the train was recorded, in seconds, to use the number of spikes
+        divided by this time as the rate. By default, the rate is estimated from the pairs of
+        spikes 1 to 2 seconds apart, like in the reference package.
     rp_min, rp_max : float
         Range of the refractory periods tested, in seconds.
     contamination_levels : array-like
@@ -174,7 +200,9 @@ def sliding_refractory(
           `min_contamination`, or None.
         * `n_spikes`: the number of spikes of the train.
         * `n_spikes_used`: the number of spikes used, smaller when the train was thinned.
-        * `duration`, `firing_rate`: of the spikes used, in seconds and spikes per second.
+        * `duration`: the given duration, or the time between the first and last spikes, in
+          seconds.
+        * `firing_rate`: the rate of the spikes used, in spikes per second.
         * `confidence_matrix`: the confidence in percent, shape
           `(len(contamination_levels), len(durations))`.
         * `durations`: the refractory periods tested, in seconds.
@@ -192,7 +220,8 @@ def sliding_refractory(
     tested = all_durations >= rp_min - 0.5 / sample_rate
     durations, violations = all_durations[tested], all_violations[tested]
 
-    if duration is None:
+    steady = duration is not None
+    if not steady:
         duration = float(st[-1] - st[0]) if n > 1 else 0.0
     out = Bunch(
         status=RP_TOO_FEW,
@@ -213,7 +242,7 @@ def sliding_refractory(
     )
     if n < 2 or duration <= 0 or not len(durations):
         return out
-    rate = n / duration
+    rate = n / duration if steady else _local_firing_rate(st)
     out.firing_rate = rate
 
     def expected(level):

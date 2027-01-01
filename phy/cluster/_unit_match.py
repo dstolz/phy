@@ -22,7 +22,8 @@ Method, for a pair of sessions A and B:
 4. Pairs closer than `max_distance_um` are candidates. Each gets a score in [0, 1], the weighted
    mean of the components that could be computed (`DEFAULT_WEIGHTS`).
 5. Matches are a one-to-one assignment maximizing the total score
-   (`scipy.optimize.linear_sum_assignment`) among candidates scoring at least `threshold`. For
+   (`scipy.optimize.linear_sum_assignment`) among candidates scoring at least `threshold`,
+   except that two pairs just above it do not replace a much better one (`assign()`). For
    each match the best score of either unit with any other unit, the runner-up, is reported.
 
 `split_half_control()` is a control within one session: the spikes of each unit are split in two
@@ -239,10 +240,12 @@ def acg_shape(spike_times):
     spike_times = np.asarray(spike_times, dtype=np.float64)
     if len(spike_times) < 2:
         return None
+    # One more bin on each side: the window stops at the center of the outermost bin, which has
+    # half of its pairs only.
     acg = estimated_autocorrelogram(
-        spike_times, max_pairs=ACG_MAX_PAIRS, nbins=ACG_N_BINS, tbin=ACG_BIN
+        spike_times, max_pairs=ACG_MAX_PAIRS, nbins=ACG_N_BINS + 1, tbin=ACG_BIN
     )
-    counts = np.asarray(acg.K, dtype=np.float64)[ACG_N_BINS + 1 :]
+    counts = np.asarray(acg.K, dtype=np.float64)[ACG_N_BINS + 2 : -1]
     if counts.sum() < ACG_MIN_PAIRS:
         return None
     smooth = np.convolve(np.pad(counts, 1, mode='edge'), [0.25, 0.5, 0.25], mode='valid')
@@ -454,18 +457,16 @@ def _subset(session, unit_ids):
 def read_model(params_path, **kwargs):
     """Load the dataset of a `params.py` without writing anything in its directory.
 
-    `phylib.io.model.load_model()` saves the inverse of the whitening matrix as
-    `whitening_mat_inv.npy` when the dataset does not have this file. The model returned here
-    computes it without saving it.
+    `phylib.io.model.load_model()` may create `whitening_mat_inv.npy` and `spike_clusters.npy`
+    and change `templates.npy`. The model returned here has the same values without it, see
+    `ReadOnlyTemplateModel`.
 
     """
     from inspect import signature
 
-    from phylib.io.model import TemplateModel, get_template_params, load_model
+    from phylib.io.model import get_template_params, load_model
 
-    class ReadOnlyTemplateModel(TemplateModel):
-        def _write_array(self, path, arr):
-            logger.debug('Not writing %s: the dataset is only read.', path)
+    from phy.utils._read_only_model import ReadOnlyTemplateModel
 
     if set(kwargs) - set(signature(get_template_params).parameters):  # pragma: no cover
         # Options that only `load_model()` knows.
@@ -521,6 +522,9 @@ def match_channels(positions_a, positions_b, shift=(0.0, 0.0)):
 
     The channel of B matched with a channel of A at position `p` is the channel of B nearest
     to `p + shift`, if it is closer than half the smallest distance between two channels of B.
+    When the shift falls between the sites, so that fewer than half of the channels have such a
+    match, it can be as far as the shift itself: a channel that both sessions have is never
+    further. The closest channels are matched first, and a channel of B is matched once.
 
     Returns
     -------
@@ -541,15 +545,16 @@ def match_channels(positions_a, positions_b, shift=(0.0, 0.0)):
     else:
         tolerance = 1.0
     distance = np.linalg.norm(positions_a[:, None] + np.asarray(shift) - positions_b[None], axis=2)
-    nearest = distance.argmin(axis=1)
-    ok = distance[np.arange(len(positions_a)), nearest] <= tolerance
-    a_to_b[ok] = nearest[ok]
-    # One channel of B for one channel of A at most: keep the closest.
-    for b in np.unique(a_to_b[a_to_b >= 0]):
-        rows = np.flatnonzero(a_to_b == b)
-        if len(rows) > 1:
-            best = rows[np.argmin(distance[rows, b])]
-            a_to_b[rows[rows != best]] = -1
+    if (distance.min(axis=1) <= tolerance).sum() < 0.5 * min(distance.shape):
+        tolerance = max(tolerance, np.linalg.norm(shift) + 1e-6)
+    rows, cols = np.nonzero(distance <= tolerance)
+    # Rounded, so that channels at the same distance keep their order.
+    order = np.argsort(np.round(distance[rows, cols], 6), kind='stable')
+    taken = np.zeros(len(positions_b), dtype=bool)
+    for i, j in zip(rows[order].tolist(), cols[order].tolist()):
+        if a_to_b[i] < 0 and not taken[j]:
+            a_to_b[i] = j
+            taken[j] = True
     return a_to_b
 
 
@@ -667,12 +672,34 @@ def _acg_matrix(acg_a, acg_b):
 
 def assign(score, candidates, threshold):
     """One-to-one assignment maximizing the total score among the candidate pairs scoring at
-    least `threshold`. Returns the list of `(i, j)` matches."""
+    least `threshold`. Returns the list of `(i, j)` matches.
+
+    The total alone would always prefer two pairs just above the threshold to a perfect pair
+    that has a unit in common with each. Such a pair is matched first when it is near-perfect
+    (it scores closer to 1 than to `threshold`) and the two pairs that take its place are not
+    (both score closer to `threshold` than to it).
+
+    """
     usable = np.where(candidates & (score >= threshold), score, 0.0)
     if not usable.size or not usable.any():
         return []
-    rows, cols = linear_sum_assignment(usable, maximize=True)
-    return [(int(i), int(j)) for i, j in zip(rows, cols) if usable[i, j] > 0]
+    while True:
+        rows, cols = linear_sum_assignment(usable, maximize=True)
+        matches = [(int(i), int(j)) for i, j in zip(rows, cols) if usable[i, j] > 0]
+        # The score of the match of each unit, infinite without a match.
+        score_a = np.full(len(usable), np.inf)
+        score_b = np.full(usable.shape[1], np.inf)
+        for i, j in matches:
+            score_a[i] = score_b[j] = usable[i, j]
+        # Of the near-perfect pairs that were left out, match the best one, and the rest again.
+        replaced_by = np.maximum(score_a[:, None], score_b[None])
+        better = (usable > (1 + threshold) / 2) & (replaced_by < (usable + threshold) / 2 - 1e-9)
+        if not better.any():
+            return matches
+        i, j = np.unravel_index(np.argmax(np.where(better, usable, -1.0)), usable.shape)
+        pair_score = usable[i, j]
+        usable[i, :] = usable[:, j] = 0
+        usable[i, j] = pair_score
 
 
 def _scores(a, b, params, shift, peak_shape, amplitude_ratio, acg, progress=None):

@@ -58,11 +58,13 @@ is the probability that a Poisson count with this mean exceeds the number of pai
   It is empty when no level up to 35 % reaches that confidence, which happens for multi-unit
   activity.
 
-The firing rate is the number of spikes divided by the time between the cluster's first and last
-spikes. The reference Python package estimates it from the autocorrelogram at lags of 1 to 2 s
-instead: the two agree for a steady neuron, but for one that is silent for long periods phy's rate
-is lower, so phy's verdict is stricter. phy also does not apply the package's exception that
-passes a cluster firing above 0.5 spikes/s without any pair closer than 2 ms.
+The firing rate is estimated from the pairs of spikes 1 to 2 s apart, as the reference Python
+package does from the autocorrelogram. For a steady neuron it is the number of spikes divided by the
+time. For a neuron that is silent, or fires less, during a part of the recording, it is the rate at
+which the neuron fires around its spikes, so the silent time does not change the verdict. A cluster
+whose spikes are all within a second has no such pair and is `few spikes`. phy does not apply the
+package's exception that passes a cluster firing above 0.5 spikes/s without any pair closer than
+2 ms.
 
 Limits:
 

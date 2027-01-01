@@ -45,7 +45,20 @@ LIMITS = (
 # ------------------------------------------------------------------------------
 
 
+def no_template_message(session):
+    """Why a session has no unit although it has clusters to match, or None."""
+    if len(session) or not session.n_without_template:
+        return None
+    return (
+        f'None of the {session.n_without_template} units to match in {session.label} '
+        f'({session.path}) has a template: `templates.npy` is missing, cannot be read or does '
+        'not have them.'
+    )
+
+
 def _no_units_message(session, groups):
+    if no_template_message(session):
+        return no_template_message(session)
     if groups == 'good':
         return (
             f'No unit is labelled good in {session.label} ({session.path}). Label good units '

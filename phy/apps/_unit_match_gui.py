@@ -171,6 +171,10 @@ class UnitMatchView(QWidget):
         self._cancelled = threading.Event()
         self._matches = {}
         self._unmatched = {}
+        # The parameters and the units of the last match that was started, and the units of the
+        # result shown.
+        self._started = None
+        self._result_groups = None
 
         self.info = QLabel(self)
         self.info.setWordWrap(True)
@@ -423,6 +427,7 @@ class UnitMatchView(QWidget):
         token = self._token
         params = self._params()
         groups = self.groups
+        self._started = (params, groups)
         self._busy = True
         self._refresh(f'Matching with {path} …')
         self._status(f'Unit matching: reading {path}')
@@ -479,7 +484,14 @@ class UnitMatchView(QWidget):
             )
             return
         setattr(self, name, value)
-        if self.other_params_path and self.result is not None:
+        self._settings_changed()
+
+    def _settings_changed(self):
+        """Run the matching again with the new settings."""
+        if self._busy:
+            # See `_done()`.
+            self._status('Unit matching will run again with the new settings when it ends.')
+        elif self.other_params_path and self.result is not None:
             self.match_again()
         else:
             self._refresh()
@@ -502,10 +514,7 @@ class UnitMatchView(QWidget):
         """Match every unit not labelled noise, instead of the units labelled good only. The
         matching is run again."""
         self.groups = 'all' if checked else 'good'
-        if self.other_params_path and self.result is not None:
-            self.match_again()
-        else:
-            self._refresh()
+        self._settings_changed()
 
     # Results
     # -------------------------------------------------------------------------
@@ -524,15 +533,20 @@ class UnitMatchView(QWidget):
         if self._closed or token != self._token:
             return
         self._busy = False
+        started = self._started
         if error is not None:
             self._fail(error)
-            return
-        self.result, self.control = out.result, out.control
-        self._outdated = False
-        self._fill()
-        self._refresh()
-        self._status(report.summary_text(self.result))
-        emit('unit_matches_computed', self, self.result)
+        else:
+            self.result, self.control = out.result, out.control
+            self._result_groups = started[1]
+            self._outdated = False
+            self._fill()
+            self._refresh()
+            self._status(report.summary_text(self.result))
+            emit('unit_matches_computed', self, self.result)
+        # A setting was changed while the matching was running.
+        if not self._closed and not self._busy and started != (self._params(), self.groups):
+            self.match_again()
 
     def _fill(self):
         result = self.result
@@ -590,7 +604,7 @@ class UnitMatchView(QWidget):
             f'Other session: {result.b.path}',
             report.summary_text(result),
             'Only units labelled good are matched, in both sessions.'
-            if self.groups == 'good'
+            if self._result_groups == 'good'
             else 'All units not labelled noise are matched, in both sessions.',
         ]
         lines.append(
@@ -745,10 +759,13 @@ class UnitMatchMixin:
         )
         if not len(a):
             raise ValueError(
-                'This session has no unit labelled good. Label good units, or turn on '
-                '"Match all units not labelled noise" in the menu of the view.'
-                if groups == 'good'
-                else 'This session has no unit to match.'
+                report.no_template_message(a)
+                or (
+                    'This session has no unit labelled good. Label good units, or turn on '
+                    '"Match all units not labelled noise" in the menu of the view.'
+                    if groups == 'good'
+                    else 'This session has no unit to match.'
+                )
             )
         progress(f'reading {other_params_path}')
         other = um.read_model(other_params_path)
@@ -758,9 +775,12 @@ class UnitMatchMixin:
             other.close()
         if not len(b):
             raise ValueError(
-                f'The other session has no unit labelled good ({other_params_path}).'
-                if groups == 'good'
-                else f'The other session has no unit to match ({other_params_path}).'
+                report.no_template_message(b)
+                or (
+                    f'The other session has no unit labelled good ({other_params_path}).'
+                    if groups == 'good'
+                    else f'The other session has no unit to match ({other_params_path}).'
+                )
             )
         result = um.match_sessions(a, b, params, progress=progress)
         progress('split-half control of this session')

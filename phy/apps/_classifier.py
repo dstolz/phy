@@ -631,14 +631,11 @@ def _has_spike_clusters(dir_path):
 
 def _load_model_read_only(params_path, allow_python_execution=False):
     """Load a dataset without writing anything in its directory."""
-    from phylib.io.model import TemplateModel, get_template_params
+    from phylib.io.model import get_template_params
+
+    from phy.utils._read_only_model import ReadOnlyTemplateModel
 
     from ._config import _config_execution_kwargs
-
-    class ReadOnlyTemplateModel(TemplateModel):
-        def _write_array(self, path, arr):
-            # phylib saves the inverse of the whitening matrix when it computes it.
-            pass
 
     params = get_template_params(
         params_path, **_config_execution_kwargs(get_template_params, allow_python_execution)
