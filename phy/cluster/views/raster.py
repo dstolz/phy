@@ -55,6 +55,8 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
         self.n_spikes = len(spike_times)
         self.duration = spike_times[-1] * 1.01
         self.n_clusters = 1
+        # The cluster colors of the spikes on the GPU.
+        self._uploaded_colors = None
 
         assert len(spike_clusters) == self.n_spikes
         self.set_spike_clusters(spike_clusters)
@@ -97,6 +99,7 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
             return
         self.all_cluster_ids = cluster_ids
         self.n_clusters = len(self.all_cluster_ids)
+        self._uploaded_colors = None
         # Only keep spikes that belong to the selected clusters.
         self.spike_ids = np.isin(self.spike_clusters, self.all_cluster_ids)
 
@@ -119,8 +122,8 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
         # assert np.all(np.in1d(cl, self.cluster_ids))
         return _index_of(cl, self.all_cluster_ids)
 
-    def _get_color(self, box_index, selected_clusters=None):
-        """Return, for every spike, its color, based on its box index."""
+    def _get_cluster_color_table(self, selected_clusters=None):
+        """Return the color of every shown cluster, in display order."""
         cluster_colors = self.get_cluster_colors(self.all_cluster_ids, alpha=0.75)
         # Selected cluster colors.
         if selected_clusters is not None:
@@ -130,7 +133,7 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
                 cluster_colors,
                 self._cluster_color_index_by_id,
             )
-        return cluster_colors[box_index, :]
+        return cluster_colors
 
     # Main methods
     # -------------------------------------------------------------------------
@@ -142,14 +145,21 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
     def update_cluster_sort(self, cluster_ids):
         """Update the order of all clusters."""
         self.all_cluster_ids = cluster_ids
+        # The spikes keep their colors, which the next update_color() must not take for those
+        # of the clusters now at these positions.
+        self._uploaded_colors = None
         self.visual.set_box_index(self._get_box_index())
         self.canvas.update()
 
     def update_color(self):
         """Update the color of the spikes, depending on the selected clusters."""
-        box_index = self._get_box_index()
-        color = self._get_color(box_index, selected_clusters=self.cluster_ids)
-        self.visual.set_color(color)
+        colors = self._get_cluster_color_table(self.cluster_ids)
+        # A selection reaches the view several times, and every spike is drawn: upload the
+        # colors only when those of the clusters change.
+        if self._uploaded_colors is not None and np.array_equal(colors, self._uploaded_colors):
+            return
+        self.visual.set_color(colors[self._get_box_index(), :])
+        self._uploaded_colors = colors
         self.canvas.update()
 
     @property
@@ -163,7 +173,8 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
         x = self._get_x()  # spike times for the selected spikes
         y = self._get_y()  # just 0
         box_index = self._get_box_index()
-        color = self._get_color(box_index)
+        colors = self._get_cluster_color_table()
+        color = colors[box_index, :]
         assert x.shape == y.shape == box_index.shape
         assert color.shape[0] == len(box_index)
         self.data_bounds = self._get_data_bounds()
@@ -172,6 +183,7 @@ class RasterView(MarkerSizeMixin, BaseColorView, BaseGlobalView, ManualClusterin
             x=x, y=y, color=color, size=self.marker_size, data_bounds=(0, -1, self.duration, 1)
         )
         self.visual.set_box_index(box_index)
+        self._uploaded_colors = colors
         self.canvas.stacked.n_boxes = self.n_clusters
         self._update_axes()
         # self.canvas.stacked.add_boxes(self.canvas)

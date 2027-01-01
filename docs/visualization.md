@@ -870,6 +870,11 @@ This view shows the raw data traces across all channels, with spikes from the se
 
 You can switch the origin (top or bottom) with the `alt+o` shortcut.
 
+The view loads the whole of its time interval at once, so the interval is
+bounded: it holds at least 20 samples and at most about 16 million values
+(samples times channels), 1.4 s of a 384-channel recording at 30 kHz, and never
+less than the default 0.25 s. This also applies to the Trace Image View.
+
 **Channel order** in the view menu sets the order of the channels:
 
 - **Order channels by shank and depth** (the default) shows the channels shank

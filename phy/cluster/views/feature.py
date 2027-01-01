@@ -566,11 +566,13 @@ class FeatureView(
         # choose the first cluster's best channels.
         c = self.channel_ids if fixed_channels else None
         bunchs = [self.features(cluster_id, channel_ids=c) for cluster_id in self.cluster_ids]
+        # Label the bunches before dropping the empty ones, those of clusters without features.
+        for cluster_id, bunch in zip(self.cluster_ids, bunchs):
+            if bunch:
+                bunch.cluster_id = cluster_id
         bunchs = [b for b in bunchs if b]
         if not bunchs:  # pragma: no cover
             return []
-        for cluster_id, bunch in zip(self.cluster_ids, bunchs):
-            bunch.cluster_id = cluster_id
 
         # Choose the channels based on the first selected cluster.
         channel_ids = list(bunchs[0].get('channel_ids', [])) if bunchs else []
@@ -652,8 +654,10 @@ class FeatureView(
         self._plot_points(background)  # background spikes
 
         # Plot each cluster.
-        for clu_idx, bunch in enumerate(displayed):
-            self._plot_points(bunch, clu_idx=clu_idx)
+        # A selected cluster without features has no bunch: find the position of each one.
+        for bunch, shown in zip(bunchs, displayed):
+            clu_idx = list(self.cluster_ids).index(bunch.cluster_id)
+            self._plot_points(shown, clu_idx=clu_idx)
 
         # The groups around the seeds, with the features on the displayed channels.
         self._displayed_features = bunchs

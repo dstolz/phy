@@ -655,15 +655,20 @@ class ClusterScatterView(
         if 'Control' in e.modifiers:
             return
         b = e.button
-        pos = self.canvas.window_to_ndc(e.pos)
-        marker_pos = range_transform([self.data_bounds], [NDC], self.marker_positions)
-        distance = ((marker_pos - pos) ** 2).sum(axis=1)
-        if self.marker_valid is not None:
-            distance = np.where(self.marker_valid, distance, np.inf)
-        if not len(distance) or not np.isfinite(distance).any():
-            return
-        cluster_rel = np.argmin(distance)
-        cluster_id = self.all_cluster_ids[cluster_rel]
+        # The marker under the cursor, the one that the status bar names.
+        target = self._hover_target(e.pos)
+        if target is not None:
+            cluster_id = target[0]
+        else:
+            # Beside the markers, the nearest center, in pixels.
+            pos = self.canvas.window_to_ndc(e.pos)
+            marker_pos = range_transform([self.data_bounds], [NDC], self.marker_positions)
+            distance = (((marker_pos - pos) * self._hover_pixel_scale()) ** 2).sum(axis=1)
+            if self.marker_valid is not None:
+                distance = np.where(self.marker_valid, distance, np.inf)
+            if not len(distance) or not np.isfinite(distance).any():
+                return
+            cluster_id = self.all_cluster_ids[np.argmin(distance)]
         logger.debug('Click on cluster %d with button %s.', cluster_id, b)
         if 'Shift' in e.modifiers:
             emit('select_more', self, [cluster_id])

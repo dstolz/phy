@@ -4345,6 +4345,9 @@ class BaseController:
         if 'templates' in functions or 'mean_waveforms' in functions:
             view.hover_waveform = self._get_hover_cluster_waveform
 
+        # The view shows the clusters of the cluster view, not all of them after an action.
+        view.follow_cluster_events = False
+
         def _update():
             # The cluster view can already have a filter, for example that of the view layout.
             # NOTE: `supervisor.shown_cluster_ids` would run the event loop here, and the cluster
@@ -4363,6 +4366,12 @@ class BaseController:
             view.set_cluster_ids(np.sort(cluster_ids))
             view.plot()
 
+        @connect(sender=self.supervisor)
+        def on_cluster(sender, up):
+            """Update the view after a merge or a split, keeping the cluster view's filter."""
+            if up.added:
+                _update()
+
         @connect(sender=view)
         def on_view_attached(view_, gui):
             # Plot the view when adding it to the existing GUI.
@@ -4377,6 +4386,7 @@ class BaseController:
         def on_close_view(view_, gui):
             """Unconnect all events when closing the view."""
             unconnect(on_table_filter)
+            unconnect(on_cluster)
             unconnect(on_view_attached)
             unconnect(on_ready)
 

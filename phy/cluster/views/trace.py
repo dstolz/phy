@@ -464,6 +464,14 @@ class TraceView(
     interval_duration = 0.25  # default duration of the interval
     shift_amount = 0.1
     scaling_coeff_x = 1.25
+    # Largest number of values (samples x channels) in an interval. An interval is loaded and
+    # plotted in one go on the Qt thread, which takes about 0.2 s and 200 bytes of memory per
+    # million values: this is about 3 s, or 1.4 s of a 384-channel recording at 30 kHz. The
+    # default duration is allowed on any number of channels.
+    max_interval_values = 2**24
+    # Smallest number of samples in an interval. With a few samples only, widening and
+    # scrolling by a fraction of the interval are lost in the rounding to samples.
+    min_interval_samples = 20
     trace_quantile = 0.01  # quantile for auto-scaling
     # The alpha value of this color is the opacity of the traces, whose colors come from
     # `trace_color_scheme`.
@@ -586,6 +594,8 @@ class TraceView(
         self.get_spike_times = spike_times
         self._short_isi_time = None
         self._short_isi_period = None
+        # The spike last jumped to with next or previous spike.
+        self._jump_spike_time = None
 
         # The spike hovered in another view, see `set_hovered_spike()`, the displayed traces
         # from which its waveform is taken, and the timer to go to it.
@@ -885,6 +895,8 @@ class TraceView(
         self._displayed_waveforms = waveforms
         # Find which of the spikes now displayed are in the split preview of another view.
         self._update_split_preview(redraw=False)
+        # Used for spike click: only the spikes now displayed.
+        self._waveform_times = []
         for w in waveforms:
             self._waveform_times.append(
                 (
@@ -1158,8 +1170,18 @@ class TraceView(
         start, end = interval
         # Round the times to full samples to avoid subsampling shifts
         # in the traces.
-        start = int(round(start * self.sample_rate)) / self.sample_rate
-        end = int(round(end * self.sample_rate)) / self.sample_rate
+        i = int(round(start * self.sample_rate))
+        j = int(round(end * self.sample_rate))
+        # Restrict the number of samples, around the center of the interval.
+        max_samples = max(
+            self.max_interval_values // max(self.n_channels, 1),
+            int(round(self.interval_duration * self.sample_rate)),
+        )
+        n_samples = min(max(j - i, self.min_interval_samples), max_samples)
+        if n_samples != j - i:
+            i += (j - i - n_samples) // 2
+            j = i + n_samples
+        start, end = i / self.sample_rate, j / self.sample_rate
         # Restrict the interval to the boundaries of the traces.
         if start < 0:
             end += -start
@@ -1191,9 +1213,6 @@ class TraceView(
                 ymin, ymax = self.data_bounds[1], self.data_bounds[3]
             self.data_bounds = (start, ymin, end, ymax)
 
-            # Used for spike click.
-            self._waveform_times = []
-
             # Plot the traces.
             self._plot_traces(traces.data, color=traces.get('color', None))
 
@@ -1213,6 +1232,7 @@ class TraceView(
         requested = interval is not None
         if interval is not None:
             self._short_isi_time = None
+            self._jump_spike_time = None
         if interval is None:
             interval = self._interval
         interval = self._restrict_interval(interval)
@@ -1292,6 +1312,7 @@ class TraceView(
 
     def on_select(self, cluster_ids=None, **kwargs):
         self._short_isi_time = None
+        self._jump_spike_time = None
         # Do not leave the new selection's interval for a spike hovered before it.
         self._cancel_go_to_hovered_spike()
         self._end_spike_hover()
@@ -1697,9 +1718,25 @@ class TraceView(
         """Jump to next or previous spike from the selected clusters."""
         spike_times = self.get_spike_times()
         if spike_times is not None and len(spike_times):
-            ind = np.searchsorted(spike_times, self.time)
             n = len(spike_times)
-            self.go_to(spike_times[(ind + delta) % n])
+            # Near the recording edges the display center is clipped: continue from the
+            # spike last jumped to.
+            time = self._jump_spike_time
+            if time is None:
+                time = self.time
+                # The ends of the interval are rounded to samples, so a spike at the center
+                # can be up to half a sample away from it.
+                tolerance = 0.5 * self.dt * (1 + 1e-6)
+                k = np.searchsorted(spike_times, time - tolerance)
+                if k < n and spike_times[k] <= time + tolerance:
+                    time = spike_times[k]
+            if delta > 0:
+                ind = np.searchsorted(spike_times, time, side='right') + delta - 1
+            else:
+                ind = np.searchsorted(spike_times, time, side='left') + delta
+            time = spike_times[ind % n]
+            self.go_to(time)
+            self._jump_spike_time = time
 
     def go_to_next_spike(
         self,
@@ -1749,13 +1786,23 @@ class TraceView(
         """Increase the interval size."""
         t, h = self.time, self.half_duration
         h *= self.scaling_coeff_x
-        self.set_interval((t - h, t + h))
+        # At the longest interval, do not load the same duration again.
+        start, end = self._restrict_interval((t - h, t + h))
+        if round((end - start) * self.sample_rate) != round(
+            2 * self.half_duration * self.sample_rate
+        ):
+            # Changing the duration does not leave the spike last jumped to.
+            spike_time = self._jump_spike_time
+            self.set_interval((t - h, t + h))
+            self._jump_spike_time = spike_time
 
     def narrow(self):
         """Decrease the interval size."""
         t, h = self.time, self.half_duration
         h /= self.scaling_coeff_x
+        spike_time = self._jump_spike_time
         self.set_interval((t - h, t + h))
+        self._jump_spike_time = spike_time
 
     # Spike hovered in another view
     # -------------------------------------------------------------------------
