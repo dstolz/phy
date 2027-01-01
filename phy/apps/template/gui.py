@@ -18,6 +18,7 @@ from phy._provenance import _add_log_file, _software_info
 from phy.cluster.views import ScatterView
 from phy.gui import create_app, run_app
 
+from .._classifier import wait_for_refit
 from .._config import _config_execution_kwargs
 from .._quality import QUALITY_COLUMNS, QualityMetricsSession
 from .._unit_match_gui import UnitMatchMixin
@@ -356,6 +357,7 @@ def template_gui(params_path, *, allow_python_execution=False, **kwargs):  # pra
         # In `phy db-browse`, this process goes on with another dataset: release the log file, the
         # journal and the plugins of this one, not only its model.
         controller.close()
+    wait_for_refit()
 
 
 def template_describe(params_path, *, allow_python_execution=False):

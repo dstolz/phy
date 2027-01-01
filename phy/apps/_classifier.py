@@ -34,8 +34,11 @@ from phy.utils._cluster_files import resolve_model_metadata
 from ._classifier_io import (
     DatasetEntry,
     _replace_atomically,
+    _stored_entry,
     description_mismatch,
     fit_from_store,
+    keep_recorded_suggestions,
+    keep_stored_rows,
     read_classifier,
     read_classifier_metadata,
     read_dataset_entries,
@@ -70,6 +73,7 @@ _TICK_BUDGET = 0.03
 _BUSY_DELAY_MS = 100
 
 _refit_lock = threading.Lock()
+_REFIT_THREAD = 'phy-unit-classifier'
 
 
 def _extraction_key(has_raw):
@@ -113,6 +117,39 @@ def refit_from_store(store):
             )
             return classifier
     return None
+
+
+def _start_refit(store):
+    """Train the model again on another thread, which the process waits for before it exits:
+    a model that is not trained before then would be out of date for the next session."""
+    threading.Thread(
+        target=refit_from_store, args=(store,), name=_REFIT_THREAD, daemon=False
+    ).start()
+
+
+def wait_for_refit():
+    """Wait until the model being trained is saved, and say so."""
+    threads = [thread for thread in threading.enumerate() if thread.name == _REFIT_THREAD]
+    if threads:
+        logger.info('Unit classifier: waiting for the model to be trained before exiting.')
+    for thread in threads:
+        thread.join()
+
+
+def _sorter_label(sorter, cluster_id, spike_ids, spike_templates, template_counts):
+    """Return the sorter's label of a cluster, or an empty string if the cluster is not one
+    that the sorter made: all the spikes of a template, under its id. A save rewrites the
+    labels of the other clusters with values that phy computes from what was curated."""
+    label = sorter.get(cluster_id)
+    if (
+        not label
+        or spike_ids is None
+        or not 0 <= cluster_id < len(template_counts)
+        or len(spike_ids) != template_counts[cluster_id]
+        or np.any(spike_templates[spike_ids] != cluster_id)
+    ):
+        return ''
+    return str(label)
 
 
 def train_with_settings(store, settings, check=None):
@@ -197,6 +234,8 @@ class UnitClassifierSession:
         self._cache_dirty = False
         self._entry_pending = False
         self._saved = None
+        # `{cluster_id: spike ids}` of the clusters of the last save.
+        self._saved_spikes = {}
         self._closed = False
         self._load_cache()
 
@@ -297,7 +336,10 @@ class UnitClassifierSession:
         rows, features = [], []
         for cluster_id, computed in computed_features.items():
             if computed is None:
-                self._suggestions[cluster_id] = None
+                # A cluster that does not exist now has no result yet: an undo can bring it
+                # back, and it is then asked for again.
+                if self._spike_ids(cluster_id) is not None:
+                    self._suggestions[cluster_id] = None
             else:
                 rows.append(cluster_id)
                 features.append(computed)
@@ -322,7 +364,7 @@ class UnitClassifierSession:
                     self._pending.append(cluster_id)
                 self._schedule()
                 return None
-        return self._suggestions[cluster_id]
+        return self._suggestions.get(cluster_id)
 
     def has_result(self, cluster_id):
         """Whether the suggestion of a cluster was computed, even if it has none. It never is
@@ -462,6 +504,10 @@ class UnitClassifierSession:
 
         """
         groups, n_not_labelled = saved if saved is not None else self._saved_groups()
+        spikes = (
+            self._saved_spikes if saved is not None else {c: self._spike_ids(c) for c in groups}
+        )
+        spike_templates = np.asarray(self.model.spike_templates)
         sorter = self.model.metadata.get(SORTER_LABEL_FIELD, {})
         rows = []
         n_missing = 0
@@ -482,10 +528,17 @@ class UnitClassifierSession:
                     suggestion[0] if suggestion else '',
                     suggestion[1] if suggestion else np.nan,
                     bulk,
-                    str(sorter.get(cluster_id) or ''),
+                    _sorter_label(
+                        sorter,
+                        cluster_id,
+                        spikes.get(cluster_id),
+                        spike_templates,
+                        self.source.totals.counts,
+                    ),
+                    cached[0],
                 )
             )
-        columns = list(zip(*rows)) if rows else [[]] * 8
+        columns = list(zip(*rows)) if rows else [[]] * 9
         entry = DatasetEntry(
             dataset_id=self.dataset_id,
             cluster_ids=columns[0],
@@ -496,6 +549,7 @@ class UnitClassifierSession:
             confidences=columns[5],
             bulk_accepted=columns[6],
             sorter_labels=columns[7],
+            digests=columns[8],
             metadata={
                 'dataset_path': str(self.model.dir_path),
                 'description': self.source.description,
@@ -514,30 +568,57 @@ class UnitClassifierSession:
         Called after the curation was saved. If suggestions are still being computed, the
         clusters that have theirs are added now and the others when the computation ends,
         with the groups that were saved: later changes that are not saved are not added.
+        Until then, and if the GUI closes before, the training data keep what they had for
+        these clusters. They are left as they are after a failure disabled the session.
 
         """
+        if self._closed:
+            logger.warning(
+                'Unit classifier: this dataset was not added to the training data, as the '
+                'suggestions of this session were stopped. Open it again to add it.'
+            )
+            return
         self._saved = self._saved_groups()
+        self._saved_spikes = {c: self._spike_ids(c) for c in self._saved[0]}
         self._write_training_entry()
+
+    def _keep_stored_rows(self, entry):
+        """Keep the stored rows of the saved clusters that are not in a new entry."""
+        present = set(map(int, entry.cluster_ids))
+        sorter = self.model.metadata.get(SORTER_LABEL_FIELD, {})
+        spike_templates = np.asarray(self.model.spike_templates)
+        missing = {}
+        for cluster_id, (group, bulk) in self._saved[0].items():
+            spike_ids = self._saved_spikes.get(cluster_id)
+            if cluster_id in present or spike_ids is None:
+                continue
+            label = _sorter_label(
+                sorter, cluster_id, spike_ids, spike_templates, self.source.totals.counts
+            )
+            missing[cluster_id] = (spikes_digest(spike_ids), group, bulk, label)
+        return keep_stored_rows(self.store, entry, missing)
 
     def _write_training_entry(self):
         entry, n_missing = self.training_entry(self._saved)
         self._entry_pending = n_missing > 0 and bool(self._pending)
+        n_kept = 0
+        if n_missing:
+            # Never replace rows of the store by nothing.
+            entry, n_kept = self._keep_stored_rows(entry)
+            n_missing = max(n_missing - n_kept, 0)
         write_dataset_entry(self.store, entry)
         self._save_cache()
         logger.info(
             'Unit classifier: saved %d labelled clusters of this dataset as training data%s.',
             len(entry.labels),
-            f' ({n_missing} more when their features are computed)' if self._entry_pending else '',
+            f' ({n_missing} more when their features are computed)'
+            if self._entry_pending and n_missing
+            else '',
         )
         if self.synchronous:
             refit_from_store(self.store)
         else:
-            threading.Thread(
-                target=refit_from_store,
-                args=(self.store,),
-                name='phy-unit-classifier',
-                daemon=True,
-            ).start()
+            _start_refit(self.store)
 
     def pause(self):
         """Stop computing the suggestions that were asked for, as when the GUI closes: its
@@ -586,6 +667,11 @@ def load_unit_classifier_session(model, config_dir=None, cache_dir=None, synchro
     reason = description_mismatch(classifier, session.source.description)
     if reason is not None:
         return None, reason
+    # The model was fitted before the last change of the training data or of the settings,
+    # and no training may be left running: an earlier one can have been interrupted.
+    if not synchronous and model_status(store) is not None:
+        logger.info('Unit classifier: the model is out of date, training it again.')
+        _start_refit(store)
     return session, None
 
 
@@ -682,6 +768,7 @@ def extract_dataset_entry(params_path, allow_python_execution=False):
             features = source.features(clusters[cluster_id])
             if features is not None:
                 rows.append((cluster_id, features.values, features.waveform))
+        spike_templates = np.asarray(model.spike_templates)
         if not rows:
             report['skipped'] = 'no labelled cluster has a template'
             return None, report
@@ -693,7 +780,11 @@ def extract_dataset_entry(params_path, allow_python_execution=False):
             W=np.vstack([row[2] for row in rows]),
             labels=[groups[c] for c in cluster_ids],
             bulk_accepted=[accepted.get(c) == groups[c] for c in cluster_ids],
-            sorter_labels=[str(sorter.get(c) or '') for c in cluster_ids],
+            sorter_labels=[
+                _sorter_label(sorter, c, clusters[c], spike_templates, source.totals.counts)
+                for c in cluster_ids
+            ],
+            digests=[spikes_digest(clusters[c]) for c in cluster_ids],
             metadata={
                 'dataset_path': str(Path(model.dir_path)),
                 'description': source.description,
@@ -721,6 +812,17 @@ def _format_curation_report(path, report):
         )
     line += f'; curation history {"present" if report["has_curation_history"] else "absent"}'
     return line
+
+
+def _curation_signs(report):
+    """What orders two copies of a dataset: the greater, the surer that a person curated it."""
+    return (
+        not report['looks_uncurated'],
+        report['has_curation_history'],
+        report['clusters_changed'],
+        report['sorter_labels_compared'] - report['same_as_sorter_label'],
+        report['groups']['noise'],
+    )
 
 
 def find_params_paths(paths, recursive=False, echo=None):
@@ -780,8 +882,12 @@ def classifier_train(
     params_paths = find_params_paths(params_paths, recursive=recursive, echo=echo)
     if backend is not None or feature_groups is not None:
         write_settings(store, backend=backend, feature_groups=feature_groups)
-    n_added = n_skipped = 0
+    n_skipped = 0
     failed = []
+    # dataset id => (params path, report) of the copy that is used.
+    added = {}
+    # dataset id => the entry that the store had before this run.
+    previous = {}
     for params_path in params_paths:
         try:
             entry, report = extract_dataset_entry(
@@ -796,24 +902,47 @@ def classifier_train(
             n_skipped += 1
             echo(f'{params_path}: skipped ({report["skipped"]}).')
             continue
-        n_added += 1
         echo(_format_curation_report(params_path, report))
-        if report['looks_uncurated']:
-            echo(
-                '  WARNING: every group equals the sorter label, there is no noise cluster '
-                'and no curation history. If nobody curated this dataset, its groups are '
-                f"the sorter's, not a person's: remove {entry.dataset_id}.npz from "
-                f'{store / "datasets"} and train again.'
-            )
         if np.any(entry.bulk_accepted):
             echo(
                 f'  {int(np.sum(entry.bulk_accepted))} groups accepted in bulk and not '
                 'verified since are not used.'
             )
+        if entry.dataset_id in added:
+            # Copies of a dataset share one entry: a copy made before curation must not
+            # replace the curated one.
+            other_path, other_report = added[entry.dataset_id]
+            signs, other_signs = _curation_signs(report), _curation_signs(other_report)
+            used = params_path if signs > other_signs else other_path
+            why = (
+                'it shows more signs of curation'
+                if signs != other_signs
+                else 'neither shows more signs of curation, so the first one: name only the '
+                'one to use to choose'
+            )
+            echo(
+                f'  SAME DATASET: {params_path} and {other_path} have the same spikes and '
+                f'templates, and only one can be in the training data. Used: {used} ({why}).'
+            )
+            if used != params_path:
+                continue
+        else:
+            previous[entry.dataset_id] = _stored_entry(store, entry.dataset_id)
+        added[entry.dataset_id] = (params_path, report)
+        keep_recorded_suggestions(entry, previous[entry.dataset_id])
         write_dataset_entry(store, entry)
+    for dataset_id, (params_path, report) in added.items():
+        if report['looks_uncurated']:
+            echo(
+                f'{params_path}:\n'
+                '  WARNING: every group equals the sorter label, there is no noise cluster '
+                'and no curation history. If nobody curated this dataset, its groups are '
+                f"the sorter's, not a person's: remove {dataset_id}.npz from "
+                f'{store / "datasets"} and train again.'
+            )
     if params_paths:
         echo(
-            f'{n_added} datasets added or replaced, {n_skipped} skipped, '
+            f'{len(added)} datasets added or replaced, {n_skipped} skipped, '
             f'{len(failed)} could not be read.'
         )
     if failed:

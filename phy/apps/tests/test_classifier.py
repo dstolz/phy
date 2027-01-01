@@ -932,7 +932,8 @@ def test_controller_suggestions_computed_between_gui_events(qtbot, trained, temp
         _wait_for_training()
         entry = _stored_entry(store, classifier)
         assert entry.metadata['source'] == 'curation session'
-        assert len(entry.cluster_ids) == 0
+        # The rows that the store had are kept; the cluster without features is not added.
+        assert sorted(entry.cluster_ids) == sorted(groups)
         assert classifier._entry_pending
         # A later change that is not saved does not reach the training data.
         supervisor.move('noise', [unsorted[1]])

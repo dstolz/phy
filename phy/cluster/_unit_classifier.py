@@ -408,10 +408,13 @@ def _scores(y, predicted, labels=CLASSES):
     precision, recall, f1, support = precision_recall_fscore_support(
         y, predicted, labels=list(labels), zero_division=0
     )
+    # A group that no cluster has, and that none is predicted to have, has no score: it does
+    # not count as 0 in the mean.
+    present = (support > 0) | np.isin(labels, predicted)
     return {
         'n': int(len(y)),
         'accuracy': float(np.mean(y == predicted)) if len(y) else None,
-        'macro_f1': float(np.mean(f1)),
+        'macro_f1': float(np.mean(f1[present])) if np.any(present) else 0.0,
         'per_class': {
             name: {
                 'precision': float(precision[i]),

@@ -97,19 +97,24 @@ Features depend only on the dataset's files and the cluster's spikes:
 
 | File | Content |
 |---|---|
-| `datasets/<dataset_id>.npz` | One `DatasetEntry` per dataset: features `X`, waveforms `W`, cluster ids, groups, the suggestion and confidence shown, the bulk-acceptance flag, the sorter label, and metadata (path, description, source, model id, save time). Loaded with `allow_pickle=False` |
+| `datasets/<dataset_id>.npz` | One `DatasetEntry` per dataset: features `X`, waveforms `W`, cluster ids, groups, the suggestion and confidence shown, the bulk-acceptance flag, the sorter label (only of clusters that are still the sorter's), a digest of the spikes, and metadata (path, description, source, model id, save time). Loaded with `allow_pickle=False` |
 | `settings.json` | Backend, feature groups and training options |
 | `model.joblib`, `model.json` | Fitted estimator and its description |
+| `model.previous.joblib` | The estimator before it, used if writing a new one was interrupted before its description |
 
 - `dataset_id` is a digest of the spike samples and spike templates. Saving a dataset again
-  replaces its entry; a copy of a dataset in another directory is the same dataset.
+  replaces its entry; a copy of a dataset in another directory is the same dataset. Of the
+  copies named in one `classifier-train` run, the one with more signs of curation is used.
+  `classifier-train` keeps the suggestions recorded for clusters whose spikes and group are
+  unchanged.
 - **The store is the source of truth; the model is a cache.** `classifier_status` refuses a model
   whose file digest, feature schema, scikit-learn version, settings or training-data
   fingerprint differ from the current ones, and `fit_from_store` rebuilds it. A session is not
   created for a refused model, so nothing rebuilds it on Save: the log tells the user to run
   `phy classifier-train`.
 - A curation session accepts a model whose training-data fingerprint is stale: a refit may be
-  running, and the previous model is still valid for the datasets it was trained on.
+  running, and the previous model is still valid for the datasets it was trained on. With
+  threading on, the session also starts a refit, for the next one.
 - All files are written through a temporary sibling and renamed.
 - The model file is a joblib pickle. It is loaded only from the user's configuration directory
   and only when its SHA-256 matches `model.json`. This is an integrity check, not a security
@@ -158,10 +163,13 @@ Otherwise the feature is absent; a warning is logged only if a model exists.
 
 `BaseController._on_curation_saved` runs after every save step succeeded and after the
 provenance record. Inside its own `try/except` it calls `save_training_entry`, which snapshots
-the saved groups, writes the dataset's entry, and fits the model again (in a daemon thread that
-touches only store files; synchronously in tests). If suggestions are still being computed, the
+the saved groups, writes the dataset's entry, and fits the model again (in a thread that
+touches only store files and that the process waits for before it exits; synchronously in
+tests). If suggestions are still being computed, the
 remaining clusters are added when the computation ends, with the groups of the snapshot: an
-unsaved later change never reaches the training data.
+unsaved later change never reaches the training data. Until then, and if the GUI closes before,
+the entry keeps the rows that the store had for clusters with the same spikes. A session that
+a failure disabled does not write the entry.
 
 Training rows are the clusters with a group in {good, mua, noise} minus unverified bulk
 acceptances.

@@ -5,6 +5,7 @@ Everything lives in the user's phy configuration directory, under `unit_classifi
 * `datasets/<dataset id>.npz`: the features and labels of the clusters of one curated
   dataset. Saving a dataset again replaces its file.
 * `model.joblib` and `model.json`: the model fitted on these files, and its description.
+  `model.previous.joblib` is the model that they replaced.
 * `settings.json`: the model backend, feature groups and training options to fit.
 
 The dataset files are the source of truth. The model is derived from them and is fitted
@@ -16,6 +17,7 @@ import hashlib
 import json
 import logging
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -54,6 +56,9 @@ logger = logging.getLogger(__name__)
 STORE_DIRNAME = 'unit_classifier'
 MODEL_FILENAME = 'model.joblib'
 MODEL_METADATA_FILENAME = 'model.json'
+# The model before the last one, which `model.json` still describes if the writing of a new
+# model was interrupted.
+PREVIOUS_MODEL_FILENAME = 'model.previous.joblib'
 SETTINGS_FILENAME = 'settings.json'
 
 _LABEL_DTYPE = '<U32'
@@ -108,6 +113,8 @@ class DatasetEntry:
     sorter_labels : array of str
         Label that the sorter gave the cluster (`KSLabel`), or an empty string. Only used
         as a baseline by the benchmark.
+    digests : array of str
+        Digest of the spikes of every cluster, or an empty string if it was not recorded.
     metadata : dict
         `dataset_path`, `saved_at`, `source`, `model_id`, `description`...
 
@@ -122,6 +129,7 @@ class DatasetEntry:
     confidences: np.ndarray = None
     bulk_accepted: np.ndarray = None
     sorter_labels: np.ndarray = None
+    digests: np.ndarray = None
     metadata: dict = field(default_factory=dict)
 
     def __post_init__(self):
@@ -139,6 +147,9 @@ class DatasetEntry:
             self.bulk_accepted = np.zeros(n, dtype=bool)
         if self.sorter_labels is None:
             self.sorter_labels = np.full(n, '')
+        if self.digests is None:
+            self.digests = np.full(n, '')
+        self.digests = np.asarray(self.digests, dtype=_LABEL_DTYPE).reshape((n,))
         self.suggestions = np.asarray(self.suggestions, dtype=_LABEL_DTYPE).reshape((n,))
         self.sorter_labels = np.asarray(self.sorter_labels, dtype=_LABEL_DTYPE).reshape((n,))
         self.confidences = np.asarray(self.confidences, dtype=np.float64).reshape((n,))
@@ -177,6 +188,7 @@ def write_dataset_entry(store, entry):
                 confidences=entry.confidences,
                 bulk_accepted=entry.bulk_accepted,
                 sorter_labels=entry.sorter_labels,
+                digests=entry.digests,
                 metadata=np.array(json.dumps(metadata, sort_keys=True)),
             )
 
@@ -198,8 +210,109 @@ def read_dataset_entry(path):
             confidences=data['confidences'],
             bulk_accepted=data['bulk_accepted'],
             sorter_labels=data['sorter_labels'],
+            # Entries written by earlier versions have none.
+            digests=data['digests'] if 'digests' in data.files else None,
             metadata=metadata,
         )
+
+
+def _stored_entry(store, dataset_id):
+    """Return the usable entry of a dataset in a store, or None."""
+    path = _dataset_path(store, dataset_id)
+    if not path.exists():
+        return None
+    try:
+        entry = read_dataset_entry(path)
+    except Exception as e:
+        logger.debug('Unit classifier: ignoring the unreadable entry %s (%s).', path.name, e)
+        return None
+    if entry.metadata.get('feature_schema_version') != FEATURE_SCHEMA_VERSION:
+        return None
+    return entry
+
+
+# The arrays of an entry that have one row per cluster.
+_ROW_ARRAYS = (
+    'cluster_ids',
+    'X',
+    'W',
+    'labels',
+    'suggestions',
+    'confidences',
+    'bulk_accepted',
+    'sorter_labels',
+    'digests',
+)
+
+
+def keep_stored_rows(store, entry, clusters):
+    """Add to an entry the rows that the store already has for some clusters of its dataset,
+    whose features could not be computed again.
+
+    `clusters` maps a cluster id to its current `(digest, group, accepted in bulk, sorter
+    label)`. A stored row is kept if the cluster still has the same spikes. Rows without a
+    digest, from an earlier version, are matched by cluster id, which phy does not reuse, and
+    still have no digest: nothing shows that their features are those of the current spikes.
+    The suggestion of a row is kept while its group does not change.
+
+    Returns the entry and the number of rows that were kept.
+
+    """
+    stored = _stored_entry(store, entry.dataset_id)
+    if stored is None:
+        return entry, 0
+    rows = [
+        row
+        for row, cluster_id in enumerate(map(int, stored.cluster_ids))
+        if cluster_id in clusters and stored.digests[row] in ('', clusters[cluster_id][0])
+    ]
+    if not rows:
+        return entry, 0
+    kept = {name: getattr(stored, name)[rows].copy() for name in _ROW_ARRAYS}
+    for i, cluster_id in enumerate(map(int, kept['cluster_ids'])):
+        _, group, bulk, sorter_label = clusters[cluster_id]
+        if kept['labels'][i] != group:
+            kept['suggestions'][i], kept['confidences'][i] = '', np.nan
+        kept['labels'][i] = group
+        kept['bulk_accepted'][i] = bulk
+        kept['sorter_labels'][i] = sorter_label
+    arrays = {name: np.concatenate([getattr(entry, name), kept[name]]) for name in _ROW_ARRAYS}
+    merged = DatasetEntry(dataset_id=entry.dataset_id, metadata=dict(entry.metadata), **arrays)
+    return merged, len(rows)
+
+
+def keep_recorded_suggestions(entry, stored):
+    """Give to the clusters of an entry without suggestions, such as one read by
+    `classifier-train`, the suggestions that a curation session recorded in a stored entry.
+
+    A suggestion is kept if the cluster has the same spikes (or, if they were not recorded,
+    the same features) and the same group. Return the number of suggestions that were kept.
+
+    """
+    if stored is None:
+        return 0
+    rows = {int(cluster_id): row for row, cluster_id in enumerate(stored.cluster_ids)}
+    n_kept = 0
+    for i, cluster_id in enumerate(map(int, entry.cluster_ids)):
+        row = rows.get(cluster_id)
+        if row is None or not stored.suggestions[row] or stored.labels[row] != entry.labels[i]:
+            continue
+        if stored.digests[row] and entry.digests[i]:
+            unchanged = stored.digests[row] == entry.digests[i]
+        else:
+            unchanged = np.allclose(entry.X[i], stored.X[row], equal_nan=True) and np.allclose(
+                entry.W[i], stored.W[row]
+            )
+        if not unchanged:
+            continue
+        entry.suggestions[i] = stored.suggestions[row]
+        entry.confidences[i] = stored.confidences[row]
+        n_kept += 1
+    if n_kept:
+        for name in ('source', 'model_id'):
+            if name in stored.metadata:
+                entry.metadata[name] = stored.metadata[name]
+    return n_kept
 
 
 def read_dataset_entries(store):
@@ -384,6 +497,14 @@ def write_classifier(store, classifier):
     import joblib
 
     store = Path(store)
+    # The model and its description cannot be replaced as one unit. Keep the model that the
+    # current description describes until the new description is written.
+    described = read_classifier_metadata(store)
+    if _model_path(store, described) == store / MODEL_FILENAME:
+        _replace_atomically(
+            store / PREVIOUS_MODEL_FILENAME,
+            lambda tmp: shutil.copyfile(store / MODEL_FILENAME, tmp),
+        )
     _replace_atomically(store / MODEL_FILENAME, lambda tmp: joblib.dump(classifier.estimator, tmp))
     metadata = {
         **classifier.metadata,
@@ -404,6 +525,15 @@ def read_classifier_metadata(store):
         return None
 
 
+def _model_path(store, metadata):
+    """Return the model file that a description describes, or None."""
+    for name in (MODEL_FILENAME, PREVIOUS_MODEL_FILENAME):
+        path = Path(store) / name
+        if metadata and path.exists() and metadata.get('sha256') == file_sha256(path):
+            return path
+    return None
+
+
 def classifier_status(store):
     """Return why the saved model cannot be used as is, or None if it can.
 
@@ -422,7 +552,7 @@ def classifier_status(store):
             f'the model was trained with scikit-learn {metadata.get("sklearn_version")}, '
             f'and scikit-learn {sklearn_version()} is installed'
         )
-    if metadata.get('sha256') != file_sha256(store / MODEL_FILENAME):
+    if _model_path(store, metadata) is None:
         return 'the model file does not match its description'
     # A model without options was trained before they existed, with their defaults.
     try:
@@ -459,11 +589,12 @@ def read_classifier(store, allow_stale_data=False):
     stale = reason in ('the training data changed', 'the model settings changed')
     if reason is not None and not (stale and allow_stale_data):
         return None, reason
+    metadata = read_classifier_metadata(store)
     try:
-        estimator = joblib.load(Path(store) / MODEL_FILENAME)
+        estimator = joblib.load(_model_path(store, metadata))
     except Exception as e:
         return None, f'the model file could not be loaded: {e}'
-    return UnitClassifier(estimator, read_classifier_metadata(store)), None
+    return UnitClassifier(estimator, metadata), None
 
 
 def fit_from_store(store, settings=None, check=None):

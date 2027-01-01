@@ -713,7 +713,10 @@ every unit from the predictions, including those that had a group.
 
 Every time you save, the clusters of the dataset that have a `good`, `mua` or `noise` group are
 added to the training data, replacing what an earlier save of the same dataset added, and the
-model is trained again in the background. The next dataset you open uses the new model.
+model is trained again in the background. The next dataset you open uses the new model. If you
+close phy before the training ends, it exits once the model is saved. A save made while
+suggestions are still being computed keeps what the training data already had for the clusters
+that have not changed.
 
 * A group that differs from the suggestion that was shown counts twice as much as another group
   in training.

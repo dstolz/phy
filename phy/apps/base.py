@@ -5,6 +5,7 @@
 # Imports
 # ------------------------------------------------------------------------------
 
+import contextlib
 import hashlib
 import inspect
 import json
@@ -78,7 +79,18 @@ from phy.cluster.views.trace import _iter_spike_waveforms
 from phy.gui import GUI
 from phy.gui.button_bar import set_button
 from phy.gui.gui import _prompt_save
-from phy.gui.qt import AsyncCaller, QActionGroup, QLabel, QSize, Qt, QToolBar, input_dialog
+from phy.gui.qt import (
+    AsyncCaller,
+    QActionGroup,
+    QLabel,
+    QObject,
+    QSize,
+    Qt,
+    QToolBar,
+    input_dialog,
+    pyqtSignal,
+    pyqtSlot,
+)
 from phy.gui.state import _gui_state_path
 from phy.gui.widgets import IPythonView, view_settings_dialog
 from phy.utils._cluster_files import resolve_model_metadata
@@ -427,15 +439,34 @@ def _record_handlers(controller, handlers):
         )
 
 
+class _StatusRelay(QObject):
+    """Set the status message of a GUI on the thread of the GUI, which alone may touch its
+    widgets: a message sent from another thread is queued."""
+
+    message = pyqtSignal(str)
+
+    def __init__(self, gui):
+        super().__init__()
+        self.gui = gui
+        self.message.connect(self._show)
+
+    @pyqtSlot(str)
+    def _show(self, message):
+        # The window may have been deleted after the message was queued.
+        with contextlib.suppress(RuntimeError):
+            self.gui.status_message = message
+
+
 class StatusBarHandler(logging.Handler):
     """Logging handler that displays messages in the status bar of a GUI."""
 
     def __init__(self, gui):
         self.gui = gui
+        self._relay = _StatusRelay(gui)
         super().__init__()
 
     def emit(self, record):
-        self.gui.status_message = self.format(record)
+        self._relay.message.emit(self.format(record))
 
 
 # --------------------------------------------------------------------------

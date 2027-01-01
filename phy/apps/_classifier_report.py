@@ -1040,6 +1040,7 @@ def _training_section(figures, data):
         text_columns=(0, 8, 9, 10),
         path_columns=(11,),
     )
+    weight = data['settings']['options']['correction_weight']
     parts.append(
         _block(
             'Groups per dataset',
@@ -1047,7 +1048,7 @@ def _training_section(figures, data):
             '<em>No group</em> counts clusters without a good, mua or noise group; '
             '<em>Bulk, unused</em> counts groups accepted in bulk and not verified since; '
             '<em>Corrected</em> counts saved groups that differ from the suggestion shown, '
-            'which weigh double in training.',
+            f'which have a weight of {weight:g} in training (1 for the other groups).',
             _figure_groups_per_dataset(figures, datasets),
             table,
             # A long table is folded.

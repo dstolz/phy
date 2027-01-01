@@ -131,8 +131,11 @@ phy classifier-train --backend hgb --feature-groups shape,footprint,raw,scalar
 `classifier-train` reads the `good`, `mua` and `noise` groups of each dataset and the features
 of their clusters, adds them to the training data in `~/.phy/unit_classifier/`, and trains the
 model on all the training data. A dataset that is already there is replaced, not duplicated: a
-dataset is recognized by its spike times and templates, not by its path. Without a `params.py`
-path, the command trains again on the existing training data.
+dataset is recognized by its spike times and templates, not by its path. The suggestions that
+curation sessions recorded are kept for the clusters whose spikes and group did not change. If
+one run names two copies of a dataset, such as one made before curation, the command says so and
+uses the one with more signs of curation. Without a `params.py` path, the command trains again
+on the existing training data.
 
 The command writes nothing in the dataset directories: no cache, no log, no curation record. It
 skips a dataset that has no `spike_clusters.npy`, since such a dataset was never opened in phy.
