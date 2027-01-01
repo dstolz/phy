@@ -1200,10 +1200,6 @@ class SplitSelectionMixin:
         if self._lasso_cluster_ids not in (None, frozenset(cluster_ids or ())):
             self.canvas.lasso.clear()
 
-    def on_select(self, cluster_ids=None, **kwargs):
-        self._clear_outdated_lasso(cluster_ids)
-        super().on_select(cluster_ids=cluster_ids, **kwargs)
-
     def _on_selection_deferred(self, cluster_ids):
         # Also if only the order of the clusters changes: the axes may depend on it, and the view
         # does not plot the clusters again under the lasso.

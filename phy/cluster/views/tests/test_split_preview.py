@@ -413,15 +413,7 @@ def test_lasso_preview_follows_the_cluster_selection(qtbot, gui):
     fv, av, wv = _attach(qtbot, gui, _feature_view(), _amplitude_view(), _waveform_view())
     _feature_lasso(qtbot, fv, SQUARE)
 
-    # The lasso belongs to the clusters that it was drawn on.
-    for v in (fv, av, wv):
-        v.on_select(cluster_ids=[1])
-    assert fv.canvas.lasso.count == 0
-    _assert_no_preview(fv, av, wv)
-    assert not len(_waveform_previewed(wv))
-
-    # It stays when the views plot the same clusters again.
-    _feature_lasso(qtbot, fv, SQUARE)
+    # The lasso stays across a new selection: every view tests its new spikes.
     for v in (fv, av, wv):
         v.on_select(cluster_ids=[1])
     assert fv.canvas.lasso.count == 4
@@ -714,11 +706,9 @@ def test_lasso_draws_the_waveforms_of_the_encircled_spikes(qtbot, gui):
     wv.split_preview_max_spikes = 1000
     wv._update_split_preview()
 
-    # The waveforms follow the selection, which clears the lasso.
+    # The waveforms follow the selection.
     for v in (fv, av, wv):
         v.on_select(cluster_ids=[1])
-    assert not wv._preview_waves
-    _feature_lasso(qtbot, fv, SQUARE)
     _load_preview_waveforms(wv)
     encircled = _in_feature_lasso(fv, _feature_spike_ids(1))
     np.testing.assert_array_equal(_drawn_preview_waveforms(wv), encircled)

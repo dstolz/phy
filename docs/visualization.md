@@ -661,14 +661,14 @@ the background, 100 at a time, from the stored waveform subset or the raw data,
 with the view's filter. Each new point of the lasso loads only the waveforms of
 the spikes it adds.
 
-The lasso belongs to the clusters it was drawn on. The preview ends when the
-lasso is cleared: `ctrl+right click`, `Esc`, a split, the selection of other
-clusters, or a lasso, amplitude threshold or split box started in another view.
-Some lassos cannot be tested on the spikes other views show: a lasso in a view
-other than the Feature and Amplitude views, on raw amplitudes, or on features
-computed from a subset of the waveforms. Such a lasso is previewed in its own
-view and in the Waveform View, which draws the waveforms of the spikes inside it
-but does not recolor its own.
+The preview stays while the lasso does, including when you select other
+clusters, and ends when the lasso is cleared: `ctrl+right click`, a split, or a
+lasso, amplitude threshold or split box started in another view. Some lassos
+cannot be tested on the spikes other views show: a lasso in a view other than
+the Feature and Amplitude views, on raw amplitudes, or on features computed
+from a subset of the waveforms. Such a lasso is previewed in its own view and
+in the Waveform View, which draws the waveforms of the spikes inside it but
+does not recolor its own.
 
 #### Splitting with k-means seeds
 

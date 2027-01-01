@@ -157,10 +157,11 @@ def test_hidden_view_forgets_its_lasso_when_the_axes_change(qtbot, gui):
     view.close()
 
 
-@pytest.mark.parametrize('kind', ['threshold', 'amplitude lasso', 'feature lasso'])
-def test_visible_view_forgets_its_split_selection(qtbot, views, kind):
-    """It is the same whether the view is visible or not."""
-    view = views[0] if kind == 'feature lasso' else views[1]
+def test_visible_view_forgets_its_threshold(qtbot, views):
+    """A threshold belongs to the clusters it was set on. A lasso of a visible view stays, by
+    design: the view plots the new clusters under it and previews their spikes."""
+    kind = 'threshold'
+    view = views[1]
     is_drawn = _draw(qtbot, view, kind)
     _select(1)
     assert view.cluster_ids == [1] and not is_drawn()
