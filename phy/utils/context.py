@@ -7,6 +7,7 @@
 import inspect
 import logging
 import os
+import shutil
 from functools import wraps
 from pathlib import Path
 from pickle import UnpicklingError, dump, load
@@ -133,6 +134,19 @@ class Context:
             logger.debug('Save memcache for `%s`.', name)
             with open(str(path), 'wb') as fd:
                 dump(cache, fd)
+
+    def _clear_results(self):
+        """Delete the results of the cached functions, in memory and on disk. The other files of
+        the cache directory, such as the local GUI state, are kept."""
+        self._memcache = {}
+        for path in (self.cache_dir / 'memcache').glob('*.pkl'):
+            path.unlink()
+        # NOTE: `self._memory.clear()` would delete all the subdirectories. joblib keeps the
+        # results of a function in a directory with the code of this function.
+        for root, dirs, files in os.walk(self.cache_dir):
+            if 'func_code.py' in files:
+                dirs.clear()
+                shutil.rmtree(root)
 
     def memcache(self, f):
         """Cache a function in memory using an internal dictionary."""

@@ -44,6 +44,8 @@ import numpy as np
 from phylib.utils import Bunch
 from scipy.optimize import linear_sum_assignment
 
+from phy.utils._cluster_files import resolve_model_metadata
+
 from ._metrics import estimated_autocorrelogram, waveform_shape_similarity
 
 logger = logging.getLogger(__name__)
@@ -468,7 +470,9 @@ def read_model(params_path, **kwargs):
     if set(kwargs) - set(signature(get_template_params).parameters):  # pragma: no cover
         # Options that only `load_model()` knows.
         return load_model(params_path, **kwargs)
-    return ReadOnlyTemplateModel(**get_template_params(params_path, **kwargs))
+    model = ReadOnlyTemplateModel(**get_template_params(params_path, **kwargs))
+    resolve_model_metadata(model)
+    return model
 
 
 def load_session(params_path, label=None, groups='good', model_kwargs=None):

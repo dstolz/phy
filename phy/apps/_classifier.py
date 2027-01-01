@@ -29,6 +29,7 @@ from phy.cluster._unit_features import (
     N_CANONICAL_SAMPLES,
     N_FEATURES,
 )
+from phy.utils._cluster_files import resolve_model_metadata
 
 from ._classifier_io import (
     DatasetEntry,
@@ -642,7 +643,9 @@ def _load_model_read_only(params_path, allow_python_execution=False):
     params = get_template_params(
         params_path, **_config_execution_kwargs(get_template_params, allow_python_execution)
     )
-    return ReadOnlyTemplateModel(**params)
+    model = ReadOnlyTemplateModel(**params)
+    resolve_model_metadata(model)
+    return model
 
 
 def extract_dataset_entry(params_path, allow_python_execution=False):

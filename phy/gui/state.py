@@ -113,7 +113,11 @@ def _get_local_data(d, local_keys):
 def _get_global_data(d, local_keys):
     """Remove the local keys from the GUI state."""
     # d = deepcopy(_filter_nested_dict(d))  # remove private fields
+    # A parameter that was set to None, such as a limit that is turned off, is not a parameter
+    # without a saved value, which has its default value.
+    nones = [key for key, value in d.items() if value is None and not key.startswith('_')]
     d = deepcopy(_filter_nested_dict(d))
+    d.update(dict.fromkeys(nones))
     for key in local_keys:
         key1, key2 = key.split('.')
         # Remove that key.

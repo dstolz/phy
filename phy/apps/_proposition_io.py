@@ -5,7 +5,8 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-import tempfile
+import secrets
+import shutil
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
@@ -67,18 +68,18 @@ def write_json_atomic(path, mapping):
         raise TypeError('Atomic JSON output must be a mapping.')
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=path.parent,
-        prefix=f'.{path.name}.',
-        suffix='.tmp',
-    )
-    temporary_path = Path(temporary_name)
+    temporary_path = path.with_name(f'.{path.name}.{secrets.token_hex(8)}.tmp')
+    # `tempfile.mkstemp()` would create a file that only its owner can read, and the other users
+    # of a shared dataset could no longer open it. `open()` follows the umask.
+    stream = temporary_path.open('x', encoding='utf8')
     try:
-        with os.fdopen(descriptor, 'w', encoding='utf8') as stream:
+        with stream:
             json.dump(mapping, stream, indent=2, sort_keys=True)
             stream.write('\n')
             stream.flush()
             os.fsync(stream.fileno())
+        if os.name != 'nt' and path.exists():
+            shutil.copymode(path, temporary_path)
         os.replace(temporary_path, path)
         try:
             directory_fd = os.open(path.parent, os.O_RDONLY)

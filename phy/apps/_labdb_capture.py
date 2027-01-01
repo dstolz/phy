@@ -74,12 +74,17 @@ def folder_metadata(folder):
     """The cluster metadata of FOLDER exactly as phy's model loads it: {field: {id: value}}.
 
     This is phylib's `TemplateModel._load_metadata` itself (every `*.csv` and `*.tsv`
-    file but `cluster_info`, a file's header naming its fields), so the labels counted
-    here are the labels phy reads when it opens the folder.
+    file but `cluster_info`, a file's header naming its fields), then phy's choice between
+    the files with the same field, so the labels counted here are the labels phy reads when
+    it opens the folder.
     """
     from phylib.io.model import TemplateModel
 
-    return TemplateModel._load_metadata(types.SimpleNamespace(dir_path=Path(folder)))
+    from phy.utils._cluster_files import resolve_cluster_metadata
+
+    folder = Path(folder)
+    metadata = TemplateModel._load_metadata(types.SimpleNamespace(dir_path=folder))
+    return resolve_cluster_metadata(folder, metadata, warn=False)[0]
 
 
 def _cluster_info_ids(folder):

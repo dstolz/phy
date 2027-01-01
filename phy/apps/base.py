@@ -76,6 +76,7 @@ from phy.gui.gui import _prompt_save
 from phy.gui.qt import AsyncCaller, QActionGroup, QLabel, QSize, Qt, QToolBar, input_dialog
 from phy.gui.state import _gui_state_path
 from phy.gui.widgets import IPythonView, view_settings_dialog
+from phy.utils._cluster_files import resolve_model_metadata
 from phy.utils.color import colormaps
 from phy.utils.context import Context, _cache_methods
 from phy.utils.plugin import attach_plugins
@@ -103,8 +104,14 @@ from ._proposition_io import (
     load_proposition_documents,
     write_review_document,
 )
+from ._quality import QUALITY_COLUMNS
 from ._unit_feature_source import dataset_identity
-from ._utils import _close_trace_reader, _TraceNavigationPrefetch
+from ._utils import (
+    _close_trace_reader,
+    _label_file_error,
+    _restore_files_on_error,
+    _TraceNavigationPrefetch,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -159,6 +166,19 @@ _TRACES_LAYOUT = (
 
 # Keyword arguments of cached controller methods that hold cluster ids.
 _CLUSTER_ID_ARGUMENTS = ('cluster_id', 'cluster_ids', 'first_cluster')
+
+# Columns of the cluster view that phy computes, and exports to `cluster_info.tsv`.
+_COMPUTED_COLUMNS = (
+    'n_spikes',
+    'ch',
+    'sh',
+    'depth',
+    'fr',
+    'amp',
+    *QUALITY_COLUMNS,
+    SUGGESTION_COLUMN,
+    CONFIDENCE_COLUMN,
+)
 
 
 # ------------------------------------------------------------------------------
@@ -1088,7 +1108,7 @@ class FeatureMixin:
     _amplitude_functions = (('feature', 'get_spike_feature_amplitudes'),)
 
     _cached = (
-        '_get_features',
+        '_get_features_cached',
         'get_spike_feature_amplitudes',
     )
 
@@ -1262,6 +1282,16 @@ class FeatureMixin:
         spikes have features first.
 
         """
+        # The cached result depends on the number of spikes to sample.
+        if cluster_id is None:
+            n_spikes = self.n_spikes_features_background
+        else:
+            n_spikes = self.n_spikes_features if not load_all else None
+        return self._get_features_cached(cluster_id, channel_ids, load_all, n_spikes)
+
+    def _get_features_cached(self, cluster_id, channel_ids, load_all, n_spikes):
+        """Return the features of a given cluster. `n_spikes` is the current limit on the number
+        of spikes: it is only an argument to be part of the cache key."""
         spike_ids = self._get_feature_view_spike_ids(cluster_id, load_all=load_all)
         if len(spike_ids) == 0:  # pragma: no cover
             return Bunch()
@@ -2920,6 +2950,8 @@ class BaseController:
 
         # Create or reuse a Model instance (any object)
         self.model = self._create_model(dir_path=dir_path, **kwargs) if model is None else model
+        # The label files that phy saved win over the other files with the same columns.
+        self._exported_fields = resolve_model_metadata(self.model, computed=_COMPUTED_COLUMNS)
         self._model_closed = False
         self._trace_prefetch = _TraceNavigationPrefetch(getattr(self.model, 'traces', None))
 
@@ -3038,6 +3070,58 @@ class BaseController:
         if clear_cache:
             self._clear_cache()
         self.context = Context(self.cache_dir)
+        self._drop_outdated_cache()
+
+    def _cache_inputs(self):
+        """Return the size and modification time of the files of the dataset that the cached
+        results are computed from, `{path: [size, mtime]}`.
+
+        The cluster assignments and the labels are not there: phy saves them, and a cluster id
+        always designates the same spikes.
+
+        """
+        dir_path = Path(getattr(self.model, 'dir_path', None) or self.dir_path)
+        paths = [
+            path
+            for path in (dir_path / 'params.py', *dir_path.glob('*.npy'))
+            if not path.name.startswith(('spike_clusters.', 'spikes.clusters'))
+        ]
+        dat_path = getattr(self.model, 'dat_path', None) or ()
+        paths.extend([dat_path] if isinstance(dat_path, (str, Path)) else dat_path)
+        inputs = {}
+        for path in paths:
+            try:
+                stat = os.stat(path)
+            except (OSError, TypeError, ValueError):
+                continue
+            path = Path(path)
+            # The dataset can be moved with its cache.
+            name = path.name if path.parent == dir_path else str(path)
+            inputs[name] = [stat.st_size, stat.st_mtime_ns]
+        return inputs
+
+    def _drop_outdated_cache(self):
+        """Delete the cached results when the files they were computed from have changed."""
+        inputs = self._cache_inputs()
+        try:
+            saved = self.context.load('cache_inputs')
+        except Exception as e:
+            logger.debug('Could not read the inputs of the cache: %s.', e)
+            saved = None
+        if saved == inputs:
+            return
+        try:
+            self.context._clear_results()
+            self.context.save('cache_inputs', inputs)
+        except OSError as e:
+            logger.warning('Could not delete the outdated cache of this dataset: %s', e)
+            return
+        if saved:
+            changed = [n for n in {**saved, **inputs} if saved.get(n) != inputs.get(n)]
+            logger.info(
+                'Deleted the cached results of this dataset, because of changes in: %s.',
+                ', '.join(sorted(changed)),
+            )
 
     def _set_view_creator(self):
         """Set the view creator, a dictionary mapping view names to methods creating views.
@@ -3115,6 +3199,8 @@ class BaseController:
             name: values
             for name, values in self.model.metadata.items()
             if name not in self._sorter_metrics
+            # A copy of cluster_info.tsv also has the metrics of the plugins.
+            and not (name in self._exported_fields and name in self.cluster_metrics)
         }
 
         # The journal is connected before the supervisor exists: it has to see an action
@@ -3247,7 +3333,7 @@ class BaseController:
             return None
         try:
             documents = load_proposition_documents(self.dir_path)
-        except ValueError as e:
+        except (OSError, ValueError) as e:
             logger.warning('Merge Propositions disabled: %s', e)
             return None
         if documents.curation is None:
@@ -3520,18 +3606,46 @@ class BaseController:
                 logger.warning('Lab database: the save could not be queued.', exc_info=True)
 
     def on_save_clustering(self, sender, spike_clusters, groups, *labels):
-        """Save the modified data."""
-        # Save the clusters.
-        self.model.save_spike_clusters(spike_clusters)
-        # Save cluster metadata.
+        """Save the modified data.
+
+        The cluster assignments and the labels go together: if one of these files cannot be
+        written, all of them keep their previous contents. phylib replaces every file at once, so
+        that none of them is ever half written. A label that no file can contain does not prevent
+        the others from being saved: it is reported after them.
+
+        """
+        metadata, problems = [], []
         for name, values in labels:
-            self.model.save_metadata(name, values)
+            values = {c: value for c, value in values.items() if value is not None}
+            error = _label_file_error(name, values)
+            if error is None:
+                metadata.append((name, values))
+            elif values:
+                problems.append(f'the label `{name}` is not, because {error}')
         # Save the sorter metrics of the current clusters, including recomputed values.
         cluster_ids = self.supervisor.clustering.cluster_ids
         for name in self._sorter_metrics:
-            metric = self.cluster_metrics[name]
-            self.model.save_metadata(name, {c: metric(c) for c in cluster_ids})
-        self._save_cluster_info()
+            try:
+                metadata.append((name, {c: self.cluster_metrics[name](c) for c in cluster_ids}))
+            except Exception as e:
+                logger.debug('Could not compute `%s`:', name, exc_info=True)
+                problems.append(f'the metric `{name}` is not, because it cannot be computed: {e}')
+        dir_path = Path(getattr(self.model, 'dir_path', None) or self.dir_path)
+        paths = [dir_path / f'cluster_{name}.tsv' for name, _ in metadata]
+        with _restore_files_on_error(paths, self.cache_dir):
+            # Save cluster metadata.
+            for name, values in metadata:
+                self.model.save_metadata(name, values)
+            # Save the clusters last: this large file needs no copy, since nothing that could fail
+            # comes after it.
+            self.model.save_spike_clusters(spike_clusters)
+        try:
+            self._save_cluster_info()
+        except Exception as e:
+            logger.debug('Could not write `cluster_info.tsv`:', exc_info=True)
+            problems.append(f'their export `cluster_info.tsv` is not: {e}')
+        if problems:
+            raise OSError('the clusters and their labels are saved, but ' + '; '.join(problems))
 
     def on_save_proposition_reviews(self, sender, mapping):
         """Atomically save phy-owned review state after cluster assignments.
@@ -4580,6 +4694,8 @@ class BaseController:
         def switch_raw_data_filter():
             """Switch the raw data filter."""
             filter_name = self.raw_data_filter.next()
+            # Saved in the GUI state.
+            self.raw_data_filter_name = filter_name
             # The outlier preview compares waveforms loaded with this filter.
             emit('raw_data_filter_changed', self, filter_name)
             # Update the trace view.
@@ -4789,7 +4905,13 @@ class BaseController:
         # Set all state parameters from the GUI state.
         state_params = _concatenate_parents_attributes(self.__class__, '_state_params')
         for param in state_params:
-            setattr(self, param, gui.state.get(param, getattr(self, param, None)))
+            default = getattr(self, param, None)
+            value = gui.state.get(param, default)
+            # None is a choice for a parameter that has another value by default, such as a limit
+            # on the number of spikes that was turned off.
+            if value is None and getattr(type(self), param, None) is None:
+                value = default
+            setattr(self, param, value)
 
         # Set the raw data filter from the GUI state.
         self.raw_data_filter.set(self.raw_data_filter_name)

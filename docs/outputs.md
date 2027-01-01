@@ -27,6 +27,13 @@ decisions stay in separate places:
 Saving also adds the saved groups of the dataset to the classifier's training data in
 `~/.phy/unit_classifier/`, outside the dataset directory.
 
+If one of these files cannot be written, for example because a spreadsheet has it open on
+Windows, a message says so and the session stays marked as unsaved. `spike_clusters.npy` and the
+label files then keep their previous contents, all of them, so that they always go together.
+`cluster_info.tsv` is written after them, and a failure to write it does not undo them. A label
+that no file can contain, for example because Windows does not allow its name in the name of a file,
+is reported too, and everything else is saved.
+
 `spike_templates.npy` is not changed. It continues to record the original template assignment
 made by the spike sorter.
 
@@ -56,7 +63,8 @@ for file backups.
 
 The dataset's `.phy/` directory contains cached computations and local GUI state, not the primary
 curated spike assignments. It can be removed and reconstructed, although the first selections
-afterward will be slower.
+afterward will be slower. phy deletes the cached computations itself when `params.py`, the raw data
+or a NumPy file of the dataset, other than `spike_clusters.npy`, has changed since they were made.
 
 The global `~/.phy/` directory contains plugins, configuration, screenshots, and GUI state. Do not
 delete it as a general troubleshooting step unless you have backed up custom plugins and

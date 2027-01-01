@@ -211,6 +211,12 @@ and `unsorted`. Additional files such as `cluster_kslabel.tsv` or
 `cluster_contamination.tsv` become columns in the Cluster View. CSV files are
 also read for compatibility, but TSV is preferred.
 
+A file can also have several columns, for several fields. phy saves every field in
+its own `cluster_<field>.tsv`, and this file wins over any other file with a column of
+the same name, such as a backup or the file the values came from. A warning in the log
+names the files whose values are ignored. The same holds for a copy of
+`cluster_info.tsv`, whose computed columns are never read.
+
 A cluster created by a split or a merge copies most columns from its parents. When
 parent values differ, the value of the largest parent wins. Kilosort's metric
 columns are different: phy computes them from the new cluster's own spikes.

@@ -152,8 +152,9 @@ Enable it in `~/.phy/phy_config.py`:
 c.TemplateGUI.plugins = ['ExampleNspikesViewsPlugin']
 ```
 
-Correlogram cache keys include both correlogram spike limits, so changing
-either limit does not require `--clear-cache`. Previously computed entries for
+Correlogram cache keys include both correlogram spike limits, and the cache keys of
+the features include both feature spike limits, so changing one of these limits does
+not require `--clear-cache`. Previously computed entries for
 other limits remain available until normal cache-size maintenance removes
 them.
 

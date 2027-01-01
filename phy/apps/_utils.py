@@ -1,5 +1,102 @@
 """Shared application resource helpers."""
 
+import locale
+import logging
+import os
+import re
+import shutil
+import tempfile
+from contextlib import contextmanager
+from pathlib import Path
+
+logger = logging.getLogger(__name__)
+
+
+def _label_file_error(name, values):
+    """Return why a label can never be written to `cluster_<name>.tsv`, or None.
+
+    Unlike a file that another program uses, saving again does not help: such a label must not
+    prevent the clusters and the other labels from being saved.
+
+    """
+    forbidden = r'[<>:"|?*\x00-\x1f]' if os.name == 'nt' else r'\x00'
+    # phylib first writes `.cluster_<name>.tsv.<32 characters>.tmp`, and a file name has at most
+    # 255 characters or bytes.
+    size = len(name) if os.name == 'nt' else len(name.encode('utf8', 'replace'))
+    if re.search(forbidden, name) or size > 200:
+        return 'its name cannot be used in the name of a file'
+    # phylib writes the text files in the default encoding, which is not UTF-8 on Windows.
+    encoding = locale.getpreferredencoding(False)
+    try:
+        for text in (name, *values.values()):
+            if isinstance(text, str):
+                text.encode(encoding)
+    except UnicodeError:
+        return f'it has characters that do not exist in the encoding {encoding}'
+    return None
+
+
+def _file_signature(path):
+    """Return what changes when a file is written or replaced, None without this file."""
+    try:
+        stat = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return stat.st_ino, stat.st_mtime_ns, stat.st_size
+
+
+@contextmanager
+def _restore_files_on_error(paths, backup_dir):
+    """Give files back their contents when the code that writes them fails.
+
+    Some files of a set cannot be written when another program, such as a spreadsheet, uses them
+    on Windows. Without this, the files written before the failure would not go with the others.
+
+    Parameters
+    ----------
+
+    paths : list of Path
+        Files that the code may write, whether or not they exist.
+    backup_dir : Path
+        A directory on the same disk, for the copies of the files.
+
+    """
+    backup_dir = Path(backup_dir)
+    # The user may have deleted the cache during the session.
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    backup_dir = Path(tempfile.mkdtemp(prefix='save_', dir=backup_dir))
+    is_restored = True
+    try:
+        before = {path: _file_signature(path) for path in paths}
+        # Files of different directories can have the same name.
+        backups = {path: backup_dir / f'{i}_{path.name}' for i, path in enumerate(before)}
+        for path, signature in before.items():
+            if signature is not None:
+                shutil.copy2(path, backups[path])
+        try:
+            yield
+        except BaseException:
+            for path, signature in before.items():
+                try:
+                    if _file_signature(path) == signature:
+                        continue
+                    if signature is None:
+                        path.unlink()
+                    else:
+                        os.replace(backups[path], path)
+                except OSError as e:
+                    is_restored = False
+                    logger.error(
+                        'Could not restore %s: %s. Its previous version is %s.',
+                        path,
+                        e,
+                        backups[path],
+                    )
+            raise
+    finally:
+        if is_restored:
+            shutil.rmtree(backup_dir, ignore_errors=True)
+
 
 def _close_trace_reader(traces):
     """Close a phylib trace reader, including readers without a public close method."""

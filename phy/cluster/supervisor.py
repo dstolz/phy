@@ -34,6 +34,7 @@ from phy.gui.qt import (
     QToolButton,
     _block,
     _wait,
+    message_box,
     pyqtSignal,
     set_busy,
 )
@@ -3173,7 +3174,19 @@ class Supervisor:
         # Call supervisor.save() when the save/ctrl+s action is triggered in the GUI.
         @connect(sender=gui)
         def on_request_save(sender):
-            self.save()
+            # The GUI only shows the errors of its actions in the status bar.
+            try:
+                self.save()
+            except Exception as e:
+                logger.error('The save failed: %s', e)
+                logger.debug('Traceback of the failed save:', exc_info=True)
+                message_box(
+                    f'The save failed: {e}\n\n'
+                    'Your changes are still marked as unsaved. Close the other programs that use '
+                    'the files of this dataset, and save again before you close phy.',
+                    title='Save failed',
+                    level='critical',
+                )
 
         # Set the debouncer.
         self._busy = {}

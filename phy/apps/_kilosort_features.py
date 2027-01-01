@@ -18,6 +18,7 @@ the actual ones by doing the same moves on the channel numbers.
 # ------------------------------------------------------------------------------
 
 import logging
+import pickle
 import re
 from pathlib import Path
 
@@ -47,6 +48,63 @@ def _kilosort_version(dir_path):
     except OSError:
         return None
     return match.group(1) if match else None
+
+
+class _Ignored:
+    """Stand-in for the objects of `ops.npy` other than containers, numbers, strings and NumPy
+    arrays, such as paths and PyTorch devices. It accepts what a pickle does to an object, and
+    does nothing."""
+
+    def __new__(cls, *args, **kwargs):
+        return super().__new__(cls)
+
+    def __init__(self, *args, **kwargs):
+        pass
+
+    def _ignore(self, *args):
+        pass
+
+    __setstate__ = __setitem__ = append = extend = add = _ignore
+
+
+class _OptionsUnpickler(pickle.Unpickler):
+    """Read the options of Kilosort without running the code that a pickle can contain."""
+
+    _ALLOWED = {
+        ('_codecs', 'encode'),
+        ('collections', 'OrderedDict'),
+        ('numpy', 'dtype'),
+        ('numpy', 'ndarray'),
+        *(
+            (f'numpy.{core}.{module}', name)
+            for core in ('core', '_core')
+            for module, name in (
+                ('multiarray', '_reconstruct'),
+                ('multiarray', 'scalar'),
+                ('numeric', '_frombuffer'),
+            )
+        ),
+    }
+
+    def find_class(self, module, name):
+        if (module, name) in self._ALLOWED:
+            return super().find_class(module, name)
+        return _Ignored
+
+
+def _load_options(path):
+    """Return the dictionary in `ops.npy`."""
+    with open(path, 'rb') as f:
+        version = np.lib.format.read_magic(f)
+        read_header = (
+            np.lib.format.read_array_header_1_0
+            if version == (1, 0)
+            else np.lib.format.read_array_header_2_0
+        )
+        _, _, dtype = read_header(f)
+        if not dtype.hasobject:
+            raise ValueError(f'{Path(path).name} does not contain the options of Kilosort.')
+        return _OptionsUnpickler(f).load().item()
 
 
 def _replay_feature_moves(detection_channels, cluster_channels, pairs):
@@ -115,8 +173,7 @@ def kilosort_feature_channels(dir_path, spike_templates, sparse_features):
     cluster_channels = np.asarray(sparse_features.cols).astype(np.int64)
     clusters = np.asarray(spike_templates).ravel().astype(np.int64)
     templates = np.load(detection_path).ravel().astype(np.int64)
-    # NOTE: like params.py, this file of the dataset can run code when it is loaded.
-    ops = np.load(ops_path, allow_pickle=True).item()
+    ops = _load_options(ops_path)
     if 'iCC' not in ops or 'iU' not in ops:
         return None
     detection_channels = np.asarray(ops['iCC'])[:, np.asarray(ops['iU'])].T.astype(np.int64)
