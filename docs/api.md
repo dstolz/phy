@@ -790,7 +790,7 @@ This class attaches to a GUI and implements the following features:
 #### Actions.add
 
 
-**`Actions.add(self, callback=None, name=None, shortcut=None, alias=None, prompt=False, n_args=None, docstring=None, menu=None, submenu=None, view=None, view_submenu=None, verbose=True, checkable=False, checked=False, set_busy=False, prompt_default=None, show_shortcut=True, icon=None, toolbar=False, tooltip=None, view_button=True, button_order=0)`**
+**`Actions.add(self, callback=None, name=None, shortcut=None, alias=None, prompt=False, n_args=None, docstring=None, menu=None, submenu=None, view=None, view_submenu=None, verbose=True, checkable=False, checked=False, set_busy=False, prompt_default=None, parser=None, show_shortcut=True, icon=None, toolbar=False, tooltip=None, view_button=True, button_order=0)`**
 
 Add an action with a keyboard shortcut.
 
@@ -821,6 +821,13 @@ Add an action with a keyboard shortcut.
 
 * `prompt_default : str`
     The default text in the input text box, if prompt is True.
+
+* `parser : function`
+    Take the text that the user writes after the name of a snippet or in the dialog, and
+    return the tuple of arguments of the callback function. By default, the words of the
+    text are the arguments: a word can be a number, a text, a range of ids (`3-6`), or a
+    list (`a,b`). An action that takes a text as is, such as an expression, needs
+    `phy.gui.actions.parse_text`.
 
 * `docstring : str`
     The action docstring, to be displayed in the status bar when hovering over the action
@@ -979,6 +986,9 @@ Remove all actions and mouse gestures.
 **`Actions.run(self, name, *args)`**
 
 Run an action as specified by its name.
+
+An action that is disabled is not run. Running a checkable action toggles it, or checks or
+unchecks it with an argument.
 
 ---
 
@@ -1340,9 +1350,11 @@ A Qt main window containing docking widgets. This class derives from `QMainWindo
 
 **Events**
 
-close(gui)
+close(gui): the window is about to close. A callback that returns False keeps it open.
+close_accepted(gui): no callback kept the window open. The GUI state is not saved yet.
+closed(gui): the window is closed, and the GUI state is saved.
 show(gui)
-close_view(view, gui)
+close_view(view, gui): a view is closed, by the user or because the GUI is closed.
 
 ---
 
@@ -2921,7 +2933,8 @@ Raise an internal event and call `on_xxx()` on attached objects.
 
 Delete the vertex buffers of a visual on the GPU at the next frame refresh. Call it
 just before giving the visual new data, which is put in new buffers: the old ones would
-otherwise stay in memory. Only visuals with a lot of data that changes often need it.
+otherwise stay in memory until the visual is drawn again, which may be much later if it is
+hidden. Only visuals with a lot of data that changes often need it.
 
 ---
 
@@ -3069,6 +3082,16 @@ When the lazy mode is enabled, all OpenGL calls are deferred. Use with
 multithreading.
 
 Must be called *after* the visuals have been added, but *before* set_data().
+
+---
+
+#### BaseCanvas.set_outdated
+
+
+**`BaseCanvas.set_outdated(self, outdated=True)`**
+
+Stop drawing the data of the visuals, except those marked `clearable=False`, until each
+of them gets new data, or draw them again with `outdated=False`.
 
 ---
 
@@ -4855,7 +4878,8 @@ Enable pan zoom in the canvas.
 
 Delete the vertex buffers of a visual on the GPU at the next frame refresh. Call it
 just before giving the visual new data, which is put in new buffers: the old ones would
-otherwise stay in memory. Only visuals with a lot of data that changes often need it.
+otherwise stay in memory until the visual is drawn again, which may be much later if it is
+hidden. Only visuals with a lot of data that changes often need it.
 
 ---
 
@@ -5057,6 +5081,16 @@ When the lazy mode is enabled, all OpenGL calls are deferred. Use with
 multithreading.
 
 Must be called *after* the visuals have been added, but *before* set_data().
+
+---
+
+#### PlotCanvas.set_outdated
+
+
+**`PlotCanvas.set_outdated(self, outdated=True)`**
+
+Stop drawing the data of the visuals, except those marked `clearable=False`, until each
+of them gets new data, or draw them again with `outdated=False`.
 
 ---
 
@@ -8720,6 +8754,16 @@ is logically much simpler, and faster to execute.
 Return a key that always designates the same spikes, for a cache: the id of a cluster,
 or the id and the number of the preview for a unit of `preview_units()`, as the next
 preview or split may give its id to other spikes.
+
+---
+
+#### Clustering.cluster_spikes
+
+
+**`Clustering.cluster_spikes(self, cluster_id)`**
+
+Return the spikes of a cluster, as `spikes_per_cluster[cluster_id]`, but also those of a
+cluster that `preview_merge()` hides: its id still designates the same spikes.
 
 ---
 
@@ -13686,7 +13730,8 @@ Return whether there are any pending changes.
 
 Assign a label to some clusters.
 
-The name of a cluster metric, such as `n_spikes`, is rejected: metrics are computed.
+The name of a cluster metric, such as `n_spikes`, is rejected: metrics are computed. So are
+the names `id`, `similarity` and `is_masked`, which the cluster tables use.
 
 ---
 
@@ -13910,7 +13955,10 @@ Reset the wizard.
 Save the manual clustering back to disk.
 
 This method emits the `save_clustering(spike_clusters, groups, *labels)` event.
-After every save step succeeds, it emits `curation_saved`.
+After every save step succeeds, it emits `curation_saved`. It also does so when the clusters
+are saved but the merge proposition reviews cannot be, because their `curation.json` has
+changed: a handler of `save_proposition_reviews` returns False to tell it. The reviews then
+stay unsaved.
 It is up to the caller to react to this event and save the data to disk.
 
 ---
@@ -18114,6 +18162,11 @@ Return the spike times of spikes returned by `get_spike_ids(cluster_id, n)`.
 
 Save the modified data.
 
+The cluster assignments and the labels go together: if one of these files cannot be
+written, all of them keep their previous contents. phylib replaces every file at once, so
+that none of them is ever half written. A label that no file can contain does not prevent
+the others from being saved: it is reported after them.
+
 ---
 
 #### BaseController.on_save_proposition_reviews
@@ -18122,6 +18175,8 @@ Save the modified data.
 **`BaseController.on_save_proposition_reviews(self, sender, mapping)`**
 
 Atomically save phy-owned review state after cluster assignments.
+
+Return False, without saving it, if `curation.json` has changed since it was loaded.
 
 ---
 
@@ -18644,7 +18699,7 @@ To be called before creating a GUI.
 
 **`TemplateController.close(self, close_model=True)`**
 
-Release files owned by the controller, and the d′ caches.
+Release files owned by the controller, once a matching that is running has stopped.
 
 ---
 
@@ -19213,6 +19268,11 @@ positive and the cross-correlogram shows that the clusters are different neurons
 
 Save the modified data.
 
+The cluster assignments and the labels go together: if one of these files cannot be
+written, all of them keep their previous contents. phylib replaces every file at once, so
+that none of them is ever half written. A label that no file can contain does not prevent
+the others from being saved: it is reported after them.
+
 ---
 
 #### TemplateController.on_save_proposition_reviews
@@ -19221,6 +19281,8 @@ Save the modified data.
 **`TemplateController.on_save_proposition_reviews(self, sender, mapping)`**
 
 Atomically save phy-owned review state after cluster assignments.
+
+Return False, without saving it, if `curation.json` has changed since it was loaded.
 
 ---
 
@@ -20038,6 +20100,8 @@ Save the modified data.
 **`KwikController.on_save_proposition_reviews(self, sender, mapping)`**
 
 Atomically save phy-owned review state after cluster assignments.
+
+Return False, without saving it, if `curation.json` has changed since it was loaded.
 
 ---
 

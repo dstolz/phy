@@ -569,6 +569,295 @@ behavior they verify rather than listed separately.
 
 ### Fixed
 
+- Choosing Save in the prompt shown when closing a GUI with unsaved changes now saves them. Nothing
+  was written before. If the save fails, the GUI stays open.
+- Choosing Cancel in that prompt leaves a GUI that still works. Before, later actions and saves did
+  nothing, and the next close lost the changes without asking.
+- Closing a GUI no longer disconnects the event handlers of other GUIs and plugins in the same
+  process, and callbacks of the `closed` event now run. The new `close_accepted` event is emitted
+  once no `close` callback has refused the closure, before the GUI state is saved, and `close_view`
+  is now also emitted for every view of a GUI that is closed.
+- `phy db-browse` no longer writes the log of a dataset into the `phy.log` of the datasets opened
+  before it.
+- Closing the GUI while units are being matched with another session no longer crashes phy. The
+  matching is stopped first.
+- Closing the GUI stops the count of the spikes captured by the split boxes of the Waveform View,
+  which went on reading the dataset.
+- Closed views no longer leave event handlers behind.
+- Saved labels and groups are no longer replaced at the next start by another CSV or TSV file of
+  the dataset with a column of the same name, such as a backup or a file with several metrics:
+  `cluster_<field>.tsv` always wins for its field, and a warning names the files whose values are
+  ignored. The computed columns of a copy of `cluster_info.tsv` are no longer read as labels.
+- A failed save, for example while a label file is open in a spreadsheet on Windows, is now
+  reported in a dialog. `spike_clusters.npy` and the label files then keep their previous contents
+  together, and the session stays marked as unsaved.
+- A dataset whose `curation.json` or `curation_review.json` cannot be read opens without Merge
+  Propositions instead of not opening, and `curation_review.json` keeps the usual file permissions,
+  so that other users of a shared dataset can read it.
+- A per-cluster spike limit turned off in the **View settings** of a view, and the raw data filter
+  chosen with `Alt+R`, are restored in the next session.
+- The cached computations of a dataset are deleted when `params.py`, the raw data or a NumPy file
+  of the dataset, such as `channel_shanks.npy`, has changed. The caches made by earlier versions
+  are rebuilt once.
+- The Feature View follows `n_spikes_features` and `n_spikes_features_background` for clusters that
+  were already shown, without `--clear-cache`.
+- Opening a Kilosort 4 dataset no longer runs the code that the pickle in `ops.npy` can contain.
+- Saving no longer stops at a label that cannot be written to a file, for example because Windows
+  does not allow its name in a file name: everything else is saved, and a message names the label.
+- Right-clicking a Cluster View row that is not among the similar clusters, or removing such a
+  cluster from Merge View, gives it a row in the Similarity View. Previously it was selected
+  without being shown there, the next click in the Similarity View failed, and `G` merged the
+  former pair.
+- A cluster that a table filter hides after its group changes, for example with **Accept
+  predictions**, **Unclassify all** or a split to noise, stays selected, as the views show it.
+  Previously it left the selection silently while the views still showed it, and clicks in a
+  filtered Similarity View could stop working.
+- Moving a cluster to a group under a filter that then hides it, such as *Unclassified only*,
+  selects the next cluster below it, in the Cluster View and in the Similarity View. Previously the
+  selection jumped to the first row of the table.
+- Adding a label with a new name, or accepting predictions for the first time, keeps the selection.
+  Previously the clusters selected at the end of the last session were selected again, and the next
+  action applied to them.
+- The names `id`, `similarity` and `is_masked` are rejected for labels, and a saved label named
+  `id` is ignored. Previously `:l id 5` removed the ids of all clusters from the Cluster View, and
+  the dataset could not be opened again after a save.
+- Labels whose name is a part of `next_cluster`, such as `x`, `n` or `cluster`, are saved.
+  Previously they were dropped without a message.
+- When `curation.json` changes while the dataset is open, a save is recorded in the curation
+  history and journal, and phy says that only the merge proposition reviews are not saved.
+  Previously the clusters were written but the save was reported as failed and never recorded.
+- Moving all the spikes of a selected cluster to noise, for example with the spike cleanup, takes
+  the cluster out of the selection. Previously views failed to draw the cluster that no longer
+  existed.
+- Undoing or redoing the review of a merge proposition after a save enables **Save** again.
+- The Merge Propositions view no longer shows a proposition as being reviewed after Merge mode is
+  left or the last proposition is rejected.
+- When a selected cluster is deleted by moving all its spikes to noise, or by an undo, the views no
+  longer keep showing it.
+- Fixed wrong merges after a dataset was sorted again in the same directory: the spikes of each
+  cluster cached in `.phy` are checked against `spike_clusters.npy` and recomputed if they do not
+  match. Opening such a dataset no longer fails when the new sorting has more clusters.
+- Fixed undo and redo after a view or a cache file fails during a merge, split, move or label: the
+  action stays in the undo history, so **Ctrl+Z** undoes it and not an earlier one.
+- Reduced the memory that phy keeps for each merge, split, undo and redo of large clusters, and the
+  time that they take.
+- Fixed a new cluster taking the group or label of an old row with its id in `cluster_group.tsv` or
+  another label file, instead of those of the clusters that it comes from.
+- Fixed the number of spikes, firing rate and correlograms of a cluster merged with a repeated id,
+  such as `:g 30,20,30`, or split with spikes selected in two views.
+- The curation journal records the clusters staged in the Merge View, with their values in the
+  cluster table.
+- Fixed the start of a session missing from the curation journal when the session before it was
+  killed while writing.
+- A merge, split or label change is now completed, with a warning in the log, when phy cannot save
+  the new cluster id in the `.phy` directory, for example because another program locks the file.
+  Before, the Cluster View kept the old clusters, and showed them twice after an undo.
+- A label value typed in **Edit > Label** or with `:l` is stored as you typed it, spaces, dashes
+  and commas included: `layer 2-3`, `session 2024-06` and `celltype pv,sst` were saved as lists,
+  and `007` as 7.
+- Negative numbers, such as `-1`, and words with a dash can be typed in every dialog and snippet.
+  Previously they raised an error.
+- Filter expressions with spaces and quotes, such as `group == 'good'`, work in **Select > Filter**
+  and in the `:f` snippet.
+- The filter of the cluster tables no longer shows the clusters without a value for `<`, `<=`, `>`
+  and `>=`, so **Select all** does not select them either. Negative numbers such as `depth > -100`,
+  and expressions that start with `!`, are accepted, and the status bar reports an invalid
+  expression.
+- The settings of a view for a dataset, such as the bin size of the Correlogram View, are kept when
+  you close a session that does not show this view.
+- The detection thresholds of the Missed Spikes View are restored when you open a dataset again.
+- A spike limit that you disable in the view settings stays disabled in the next session.
+- Leaving the snippet mode no longer enables the actions that were unavailable, for example in the
+  merge preview. A snippet does not run an unavailable action, and the snippet of an option toggles
+  it, with its menu item and button.
+- Selecting all clusters, and scrolling the table afterwards, is several times faster with
+  thousands of clusters.
+- The mouse cursor no longer stays a wait cursor after an action fails.
+- An amplitude split threshold, or a lasso in a view that is hidden or behind another tab, belongs
+  to the clusters it was drawn on: it is cleared when you select other clusters. `K` could split
+  the newly selected cluster by a threshold or a lasso drawn on the previous one. A lasso in a
+  visible view still stays, and previews the spikes of the new clusters.
+- The Raster, Template, Unit Map and other views of all clusters color the selected clusters like
+  the other views after a cluster is deselected, in Merge mode, and while the mouse rests on a cell
+  of the Similarity Matrix View.
+- The Waveform View no longer keeps a wrong or undefined y axis after a cluster without any
+  waveform, which drew the next clusters far too tall or stopped every view from following the
+  selection. It shows no waveform for such a cluster, instead of those of the previous one.
+- A view that cannot load or plot the selected clusters says so in its status bar and in the log,
+  and no longer shows the previous clusters in their place.
+- The color scheme of the Raster, Template, Trace and Cluster Scatter views is restored in the next
+  session. Without a saved one, the Template GUI starts with `firing_rate` in the Cluster Scatter
+  View and `depth` in the Trace View.
+- Choosing a color scheme in the **Change color scheme** submenu keeps the colors of the selected
+  clusters in the Cluster Scatter, Unit Map and Cell Type Scatter views.
+- The Amplitude View with feature amplitudes shows each selected cluster in its own color when no
+  other cluster is on the channel. The first cluster was drawn as gray background, and the preview
+  of a lasso left its spikes out.
+- A view floating outside the main window is still floating in the next session.
+- A hidden Amplitude View forgets its split threshold and its lasso at any new selection, also of
+  the same clusters, and any hidden view forgets its lasso when the order of the selected clusters
+  changes: the split action (`K`) could apply what was drawn on one channel, or on one pair of
+  axes, to another.
+- **Raster View**: after a filter, a merge or a split, the rows are drawn with the current number
+  of clusters instead of the previous one, and `Ctrl+click` selects the cluster that is drawn under
+  the mouse cursor. Plotting thousands of rows is also faster.
+- **Waveform View**: `Ctrl+click`, and a click with a number key, select the channel drawn under
+  the mouse cursor when the probe is extended or shrunk (`probe_scaling`), instead of a neighboring
+  channel.
+- **Separability View**: the status bar and the highlighted cluster are those of the histogram bar
+  under the mouse cursor. The position of the bars was computed differently from how they are
+  drawn.
+- A quick drag, for example to pan or zoom the Cluster Scatter View, is not taken for a click
+  anymore, and does not change the selected clusters.
+- The memory of the graphics card does not grow with every selection: the vertex buffers of the
+  previous data are deleted when a view is drawn with new data.
+- The ticks of the axes stay right for the current zoom level and window size when other clusters
+  are selected. They were those of the view without zoom, so that few or none were visible when
+  zoomed in.
+- Text in the views may have characters that their font does not have, such as `µ`: they are shown
+  as `?`. Choosing a cluster field with such a name as an axis of the Cluster Scatter View raised
+  an error, then and at every later update.
+- Filtering the Cluster View during a merge preview no longer fails: the clusters that the preview
+  hides keep their values, and their place in the Cluster Scatter View and the other views of all
+  clusters.
+- A view added from the View menu shows the clusters selected in both the Cluster View and the
+  Similarity View, in the same colors as the other views, or the merged cluster during a merge
+  preview. It showed the Cluster View selection only, and could fail during a merge preview.
+- The Template View draws the template of most spikes of a merged cluster, instead of the template
+  with the lowest number, which could be a flat line.
+- In the Trace View, `Ctrl+drag` around a spike on the best channel of its cluster selects this
+  cluster, and hovering or clicking overlapping spikes picks the cluster that is larger on the
+  channel: the amplitudes of a cluster were attributed to the wrong channels.
+- The Template Feature View works on datasets without PC features (`pc_features.npy`), and on those
+  whose template features cover some of the spikes only.
+- `phy trace-gui` opens a raw data file without `--offset`, as documented.
+- `phy trace-gui --fortran` stops with an error instead of showing scrambled traces: raw data files
+  in Fortran order are not supported.
+- The Trace View and the Trace Image View bound their time interval to about 16 million values
+  (samples times channels, 1.4 s of a 384-channel recording at 30 kHz) and to at least 20 samples:
+  widening no longer loads the whole recording, and after narrowing, widen and scroll still move.
+- Next and previous spike in the Trace View no longer skip spikes or stay on the same one,
+  including at the start and end of the recording.
+- `Ctrl+click` beside a spike in the Trace View no longer picks a spike of an earlier selection.
+- The Raster View no longer recolors every spike several times when the selected colors have not
+  changed.
+- The Cluster Scatter View keeps the filter of the cluster view after a merge, split or undo.
+- A click in the Unit Map and the Cluster Scatter View selects the marker under the cursor, the one
+  that the status bar names.
+- The Feature View no longer mislabels or hides a cluster when an earlier selected cluster has no
+  features.
+- Show the range of the ISI View in milliseconds in its settings dialog and prompts. The dialog
+  showed seconds labelled as ms, so that pressing OK divided the range by 1000.
+- Give the y axis of the ISI and Firing Rate views the scale of the lowest histogram, which it is
+  next to, when several clusters are selected. It had the scale of the tallest one.
+- Keep the whole recording in the Firing Rate View when scaling up: a recording longer than 1000 s
+  was cut to 1000 s. **Reset the scale** now restores the whole recording in the Firing Rate View,
+  50 ms in the ISI View, and the default window in the Correlogram View, where it did nothing.
+- Draw the refractory period lines of the Correlogram View at the refractory period. They enclosed
+  one bin too many on each side, and were no longer symmetric after most changes of the window or
+  bin size.
+- Round the bins of the Correlogram View to a whole number of samples, at least one, and show the
+  size used in the status bar. With a calibrated sample rate the bins were shorter than shown and
+  the baseline too high, and a bin shorter than one sample stopped the view from updating, also in
+  later sessions.
+- Preview an amplitude threshold in the Separability and Missed Spikes views with the feature
+  amplitudes of the selected channel and component, not those of the previous one.
+- Restore the detection thresholds of the Missed Spikes View when a dataset is opened again.
+- Update the feature amplitudes of the Missed Spikes View after a click on a channel or component
+  in the Feature View.
+- Draw the clusters of one channel side by side in the Probe View on probes with a single column of
+  sites, instead of on top of each other.
+- **Spike cleanup**: a pair of clusters that you check or uncheck keeps your choice when another
+  cluster changes, such as after a label, an undo or a move of other spikes. Before, any change
+  checked the pair again, and **Move to noise** took the spikes that you had left out.
+- **Spike cleanup**: with 11 or 12 selected clusters, every pair compared has a row in the table.
+  Before, the last pairs were not listed, but their duplicates were moved.
+- **Spike cleanup**: of several close spikes in one cluster, a later one is no longer moved to
+  noise when the first one is itself moved as a duplicate of another cluster's spike and no spike
+  that stays is within the window.
+- A view added while the spike cleanup or the outlier preview is on draws the orange spikes like
+  the other views.
+- **PCA distance of outlier spikes**: a spike whose features were saved on only some of the
+  channels of its cluster is compared on these channels alone. Before, its distance was too large
+  when the features of the channels vary together, so low thresholds took many ordinary spikes.
+- The **Spike cleanup** panel and its documentation name the `amp` column, the one that chooses the
+  cluster that loses its duplicates, instead of `Amplitude`.
+- Unit matching finds the matching units when the probe shift between the sessions falls between
+  recording sites. Before, no channel and no unit was matched for about a third of the shifts on a
+  Neuropixels 1.0 layout.
+- Unit matching no longer drops a near-perfect match in favor of two pairs just above the score
+  threshold.
+- The autocorrelogram component of the unit matching score no longer makes unrelated units with
+  flat autocorrelograms look alike.
+- `phy match-units`, the Unit Match view, `phy curation-replay` and the training of the unit
+  classifier no longer create `spike_clusters.npy` or change `templates.npy` in the datasets that
+  they read, and they work with read-only files. Unit matching says when the templates of a session
+  cannot be read, instead of reporting that no unit is labelled good.
+- Changing an option of the Unit Match view while a matching is running runs it again when it ends,
+  and the text above the table describes the units that were matched.
+- The `rp` and `rp_cont` columns use the firing rate around the spikes of a cluster, from the pairs
+  of spikes 1 to 2 s apart, instead of its mean rate between the first and last spikes. A unit that
+  is silent or fires less during part of the recording is no longer shown as contaminated for that
+  reason, and a cluster of a few spikes within milliseconds is `few spikes` instead of `pass`.
+  Cached values are computed again.
+- Fix a unit classifier suggestion staying empty after undoing a merge or split made before the
+  suggestion was computed.
+- Fix a save made before all suggestions were computed, or after they failed, removing clusters
+  from the dataset's training data.
+- Fix the training that follows a save being lost when phy is closed: phy now waits for it before
+  exiting, and trains an out-of-date model again when a dataset is opened.
+- Fix the unit classifier's background training writing to the status bar from another thread.
+- `phy classifier-train` no longer lets an uncurated copy of a dataset replace the curated one
+  named in the same run, and keeps the corrections recorded by curation sessions.
+- Fix the classifier's macro-F1 counting a group that is absent from the data as zero.
+- The `KSLabel` baseline of the classifier no longer includes merged or split clusters, whose label
+  phy computes.
+- Fix the classifier report saying that corrections weigh double whatever the configured weight.
+- `phy curation-replay` no longer treats a saved action as undone when its undo came after the last
+  save.
+- `phy curation-replay` no longer sets aside earlier sessions as those of a dataset sorted again
+  when phy gives again the id of a cluster that was undone or not saved, as after `--clear-cache`.
+- `phy curation-replay` leaves out the sessions of other datasets that an earlier version of phy
+  wrote to the `phy.log` of a dataset, as `phy db-browse` did.
+- `phy curation-benchmark` credits the proposal of a merge whose result was cleaned afterwards,
+  which the recall of the merges counted as missed.
+- The curation journal keeps the sorter's `KSLabel` of the clusters that a session merges or
+  splits, so that the `ks-label` baseline of `phy curation-benchmark` has a proposal for them. The
+  replay and the benchmark say for how many clusters the label is not known.
+- `phy curation-benchmark` scores only the datasets of the last `phy curation-replay`, and no
+  longer fails when its own report or proposals were written in the replay directory. The
+  `similarity` and `amplitude-dip` baselines leave out a dataset that was sorted again or moved
+  since the replay.
+- With `--group-by`, the `classifier` baseline of `phy curation-benchmark` also holds out the
+  recordings of the same animal that are in the training data but not in the replay set.
+- Fix a save in a sort opened with `phy db-browse` failing on Windows while the files of the save
+  before were still being read for the lab database.
+- Fix saves going unrecorded in the lab database while the curation journal kept growing.
+- Fix the sort browser showing a folder that was sorted again as `Curated` because of saves made in
+  the sort it replaced.
+- A save whose files cannot be read for the lab database is now tried again and kept to be sent
+  later, instead of being dropped.
+- Fix a `curation.json` replaced while a dataset was being opened going unnoticed when its reviews
+  were saved.
+- Fix **Preview merge** failing when the Raster View or Template View colors clusters by `depth` or
+  `firing_rate`.
+- Fix `make publish-pypi` uploading earlier builds left in `dist/`, and printing the publish token
+  when publishing to PyPI or TestPyPI.
+- Fix the action example plugin failing at startup; a plugin that fails while the GUI opens no
+  longer stops the other plugins from setting up, and its traceback is logged.
+- Fix the default `phy_config.py` being unreadable when the home directory has non-ASCII characters
+  or an apostrophe. Delete a broken file to have it created again.
+- Fix `--pdb` crashing at startup with IPython 9.
+- Fix the OpenGL view and cluster statistics example plugins failing when used.
+- Fix phy failing to open a dataset after it was interrupted while writing its cache.
+- Limit the function cache of a dataset in `.phy` to 2 GB, removing the least recently used
+  results.
+- Fix `tools/Run-Tests.ps1` deleting other `.log` files in `-LogDir`, leaving environment variables
+  set in the PowerShell session, and misreading test paths and `-k` expressions.
+- Fix `pytest --repeat` running the methods of `TestCase` classes only once.
+- Fix the graphics diagnostic leaving home directory paths in its report on Windows.
+- Fix the documentation generators failing on Windows with a non-UTF-8 locale, and their output
+  depending on `QT_QPA_PLATFORM`.
 - The text of the Missed Spikes and Separability Views no longer covers their histograms. It is
   smaller, has its own space above each histogram, and is shortened to the main numbers where the
   subplots are small; enlarge the view to see all of it. The numbers of the axes are below the last

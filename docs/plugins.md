@@ -347,7 +347,7 @@ class ExampleClusterStatsPlugin(IPlugin):
             the original data used to compute the histogram, rather than the histogram itself.
 
             """
-            return Bunch(data=controller.get_features(cluster_id).data)
+            return Bunch(data=controller._get_features(cluster_id).data)
 
         def create_view():
             """Create and return a histogram view."""
@@ -430,11 +430,12 @@ class ExampleActionPlugin(IPlugin):
                 gui.status_message = 'Hello world'
 
             # We add a separator at the end of the Select menu.
-            gui.select_actions.separator()
+            # The Select menu belongs to the supervisor, not to the GUI.
+            controller.supervisor.select_actions.separator()
 
             # Add an action to a new submenu called "My submenu". This action displays a prompt
             # dialog with the default value 10.
-            @gui.select_actions.add(
+            @controller.supervisor.select_actions.add(
                 submenu='My submenu', shortcut='ctrl+c', prompt=True, prompt_default=lambda: 10
             )
             def select_n_first_clusters(n_clusters):
@@ -1035,16 +1036,16 @@ class MyOpenGLView(ManualClusteringView):
         We iterate through all selected clusters.
         """
         for idx, cluster_id in enumerate(cluster_ids):
-            bunch = bunchs[cluster_id]
+            template = bunchs[cluster_id]
 
             """
-            In this example, we just keep the peak channel. Note that `bunch.template` is a
-            2D array `(n_samples, n_channels)` where `n_channels` in the number of "best"
+            In this example, we just keep the peak channel. Note that `template` is a
+            3D array `(1, n_samples, n_channels)` where `n_channels` is the number of "best"
             channels for the cluster. The channels are sorted by decreasing template amplitude,
-            so the first one is the peak channel. The channel ids can be found in
-            `bunch.channel_ids`.
+            so the first one is the peak channel. The channel ids can be found in the
+            `channel_ids` attribute of the object returned by `self.templates()`.
             """
-            y = bunch.template[:, 0]
+            y = template[0, :, 0]
 
             """
             We decide to use, on the x axis, values ranging from -1 to 1. This is the
