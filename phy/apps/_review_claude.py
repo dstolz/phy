@@ -40,6 +40,7 @@ from ._review_data import (
     ReviewDataset,
     usable_classifier,
 )
+from ._review_evidence import EVIDENCE_VERSION, member_evidence, pair_evidence, unit_evidence
 from ._review_picture import PAIR_SIZE, PICTURE_VERSION, UNIT_SIZE, draw_picture, picture_tokens
 
 logger = logging.getLogger(__name__)
@@ -83,7 +84,8 @@ _CACHE_WRITE = 1.25
 _BATCH_DISCOUNT = 0.5
 # A guess, as thinking counts: the command reports what was used.
 _OUTPUT_TOKENS_GUESS = 1500
-_TEXT_TOKENS_GUESS = 1500
+_METRICS_TOKENS_GUESS = 400
+_CHARACTERS_PER_TOKEN = 3.5
 
 
 _GO_ON = 'Run the command again later to go on from there.'
@@ -175,6 +177,53 @@ def _schema(**properties):
     }
 
 
+# What the metrics of `_review_evidence` mean. The basic instructions stay as they are, so that
+# reviews with and without these metrics can be compared.
+_MISSED = """\
+- missed_spikes_pct: the estimated percentage of the neuron's spikes that were too small to be \
+detected, from the shape of the amplitude distribution. null when it cannot be estimated, which says \
+nothing about the unit."""
+_REFRACTORY = """\
+- contamination_below_pct: the spike times show, with 90% confidence, that the contamination is \
+below this. null: not even 35% can be guaranteed. refractory_test says the same for a limit of \
+10%, and "few spikes" means that there are too few to tell. So a contamination_pct of 0 with \
+null here is a lack of spikes, not a clean unit, and no fault of the unit either."""
+EVIDENCE = {
+    'unit': f"""More metrics. None of them decides alone: weigh them with the picture.
+{_REFRACTORY}
+{_MISSED} A large value means a unit cut off by the detection, and so incomplete.
+- nn_hit_rate: in the space of the features, the part of the nearest neighbors of the cluster's \
+spikes that are in the cluster too; near 1 for an isolated one. nn_miss_rate: the part of the \
+nearest neighbors of other spikes that are in this cluster; near 0 for an isolated one. The \
+other spikes are those of the n_clusters_nearby clusters on the same channels, which the \
+picture does not show. A neighbor can be a part of the same neuron that the sorter split off, \
+so that a low hit rate is not always contamination. null without neighbors or features.
+- outlier_waveforms_pct: the percentage of spikes whose waveform is far from the mean waveform \
+at some point, or has almost no amplitude. They can be artifacts or other neurons, which speaks \
+for a split when they are many, or spikes that overlap with a spike of another neuron.""",
+    'pair': f"""More metrics. None of them decides alone: weigh them with the picture.
+{_REFRACTORY}
+{_MISSED} When the detection cuts off one cluster where the amplitudes of the other begin, \
+they may be one neuron.
+- coincident_spikes_pct: the percentage of the spikes of the smaller cluster that are within \
+0.25 ms of a spike of the other one, and coincident_by_chance_pct what chance gives. When \
+coincident_above_chance is true, the sorter probably detected the same spikes twice, or one \
+cluster holds the sum of two neurons. Then ccg_ratio and merged_contamination_pct mislead: they \
+leave lag 0 out, and can be near 0 as for one neuron although nothing supports it. A curator \
+discards such a duplicate rather than merging it, as a merge would count the spikes twice.
+- d_prime: the distance between the two clouds in the space of the features, in standard \
+deviations. Near 0, they are one cloud. A large value does not speak against a merge by itself: \
+two clusters of one neuron that differ in size are far apart too. It does when the shapes \
+differ. null without common channels.""",
+}
+
+
+def instructions(kind, evidence=True):
+    """Return the instructions of a review, with what the metrics of `_review_evidence` mean
+    if they are sent."""
+    return f'{SYSTEM[kind]}\n\n{EVIDENCE[kind]}' if evidence else SYSTEM[kind]
+
+
 # The reason comes first, so that the numbers follow from it.
 SCHEMAS = {
     'unit': _schema(
@@ -189,10 +238,14 @@ SCHEMAS = {
     ),
 }
 
-# Reviews made with other instructions or pictures are not mixed.
-REVIEW_VERSION = hashlib.sha256(
-    json.dumps([PICTURE_VERSION, SYSTEM, SCHEMAS], sort_keys=True).encode()
-).hexdigest()[:12]
+
+def review_version(evidence=True):
+    """Return what identifies the instructions, the metrics and the pictures: reviews made with
+    others are not mixed."""
+    parts = [PICTURE_VERSION, SYSTEM, SCHEMAS]
+    if evidence:
+        parts += [EVIDENCE_VERSION, EVIDENCE]
+    return hashlib.sha256(json.dumps(parts, sort_keys=True).encode()).hexdigest()[:12]
 
 
 @dataclass(frozen=True)
@@ -203,15 +256,28 @@ class ReviewItem:
     dataset_id: str
     kind: str
     unit_ids: tuple
-    metrics: str  # JSON
 
-    def key(self, model, effort):
+    def key(self, model, effort, version):
         """What identifies the review, and the id of its request in a batch."""
-        asked = [self.dataset_id, self.kind, sorted(self.unit_ids), model, effort, REVIEW_VERSION]
+        asked = [self.dataset_id, self.kind, sorted(self.unit_ids), model, effort, version]
         return hashlib.sha256(json.dumps(asked).encode()).hexdigest()[:32]
 
 
-def request_params(item, picture, model, effort):
+def item_metrics(dataset, kind, unit_ids, evidence=True):
+    """Return the metrics that are sent for a cluster or a pair."""
+    if kind == 'unit':
+        (unit_id,) = unit_ids
+        metrics = dataset.unit_metrics(unit_id)
+        return {**metrics, **unit_evidence(dataset, unit_id)} if evidence else metrics
+    clusters = [dataset.unit_metrics(c) for c in unit_ids]
+    pair = {k: v for k, v in dataset.pair_metrics(*unit_ids).items() if k != 'unit_ids'}
+    if evidence:
+        clusters = [{**row, **member_evidence(dataset, row['id'])} for row in clusters]
+        pair.update(pair_evidence(dataset, *unit_ids))
+    return {'clusters': clusters, 'pair': pair}
+
+
+def request_params(kind, picture, metrics, model, effort, evidence=True):
     """Return the parameters of the Messages API that ask for a review."""
     return {
         'model': model,
@@ -219,13 +285,13 @@ def request_params(item, picture, model, effort):
         'system': [
             {
                 'type': 'text',
-                'text': SYSTEM[item.kind],
+                'text': instructions(kind, evidence),
                 'cache_control': {'type': 'ephemeral'},
             }
         ],
         'output_config': {
             'effort': effort,
-            'format': {'type': 'json_schema', 'schema': SCHEMAS[item.kind]},
+            'format': {'type': 'json_schema', 'schema': SCHEMAS[kind]},
         },
         'messages': [
             {
@@ -239,7 +305,7 @@ def request_params(item, picture, model, effort):
                             'data': base64.standard_b64encode(picture).decode('ascii'),
                         },
                     },
-                    {'type': 'text', 'text': f'Metrics:\n{item.metrics}'},
+                    {'type': 'text', 'text': f'Metrics:\n{json.dumps(metrics, indent=1)}'},
                 ],
             }
         ],
@@ -257,23 +323,20 @@ def dataset_items(dataset, kinds=KINDS, classifier=None, all_units=False, max_no
             classifier, min_spikes=min_spikes, max_noise_confidence=max_noise
         )
 
-    def _item(kind, unit_ids, metrics):
+    def _item(kind, unit_ids):
         return ReviewItem(
             params_path=Path(dataset.params_path),
             dataset_id=dataset.dataset_id,
             kind=kind,
             unit_ids=tuple(unit_ids),
-            metrics=json.dumps(metrics, indent=1),
         )
 
     items = []
     if 'pair' in kinds:
-        for pair in dataset.merge_candidates(_units(MIN_SPIKES_PAIR)):
-            metrics = {'clusters': [dataset.unit_metrics(c) for c in pair['unit_ids']]}
-            metrics['pair'] = {k: v for k, v in pair.items() if k != 'unit_ids'}
-            items.append(_item('pair', pair['unit_ids'], metrics))
+        candidates = dataset.merge_candidates(_units(MIN_SPIKES_PAIR))
+        items.extend(_item('pair', pair['unit_ids']) for pair in candidates)
     if 'unit' in kinds:
-        items.extend(_item('unit', [c], dataset.unit_metrics(c)) for c in _units(MIN_SPIKES))
+        items.extend(_item('unit', [c]) for c in _units(MIN_SPIKES))
     return items
 
 
@@ -346,11 +409,16 @@ def review_proposals(review):
 class ReviewStore:
     """The answers and the batches under way of an output directory."""
 
-    def __init__(self, output, model, effort):
+    def __init__(self, output, model, effort, evidence=True):
         self.output = Path(output)
         self.directory = self.output / 'reviews'
-        self.model, self.effort = model, effort
+        self.model, self.effort, self.evidence = model, effort, evidence
+        self.version = review_version(evidence)
         self.batches_path = self.directory / 'batches.json'
+
+    def key(self, item):
+        """What identifies the review of an item with the settings in use."""
+        return item.key(self.model, self.effort, self.version)
 
     def has(self, key):
         return (self.directory / f'{key}.json').exists()
@@ -386,7 +454,7 @@ class ReviewStore:
             if (review['model'], review['effort'], review['review_version']) == (
                 self.model,
                 self.effort,
-                REVIEW_VERSION,
+                self.version,
             ):
                 out.append(review)
         return out
@@ -413,7 +481,8 @@ class ReviewStore:
                 name = proposal.get('value', proposal['kind'])
                 counts[name] = counts.get(name, 0) + 1
         path = self.output / 'proposals.json'
-        write_proposals(path, proposals, f'phy review-claude ({self.model}, {self.effort})')
+        settings = f'{self.model}, {self.effort}{"" if self.evidence else ", basic metrics"}'
+        write_proposals(path, proposals, f'phy review-claude ({settings})')
         return path, counts
 
 
@@ -443,12 +512,15 @@ def usage_cost(model, usage, batch=False):
     return cost * (_BATCH_DISCOUNT if batch else 1.0)
 
 
-def estimate(items, model, batch=False):
+def estimate(items, model, batch=False, evidence=True):
     """Return a rough estimate of the tokens and of the cost of some reviews."""
     sizes = {'unit': UNIT_SIZE, 'pair': PAIR_SIZE}
     usage = dict.fromkeys(_USAGE, 0)
     usage['input_tokens'] = sum(
-        picture_tokens(sizes[item.kind]) + _TEXT_TOKENS_GUESS for item in items
+        picture_tokens(sizes[item.kind])
+        + round(len(instructions(item.kind, evidence)) / _CHARACTERS_PER_TOKEN)
+        + _METRICS_TOKENS_GUESS
+        for item in items
     )
     usage['output_tokens'] = len(items) * _OUTPUT_TOKENS_GUESS
     return usage, usage_cost(model, usage, batch=batch)
@@ -571,7 +643,7 @@ class _Run:
             'unit_ids': list(item.unit_ids),
             'model': self.store.model,
             'effort': self.store.effort,
-            'review_version': REVIEW_VERSION,
+            'review_version': self.store.version,
         }
 
     def _fail(self, entry, reason):
@@ -599,11 +671,16 @@ class _Run:
                 params_path, allow_python_execution=self.allow_python_execution
             ) as dataset:
                 for item in group:
-                    picture = draw_picture(dataset, item.unit_ids)
-                    yield (
-                        item,
-                        request_params(item, picture, self.store.model, self.store.effort),
+                    store = self.store
+                    params = request_params(
+                        item.kind,
+                        draw_picture(dataset, item.unit_ids),
+                        item_metrics(dataset, item.kind, item.unit_ids, store.evidence),
+                        store.model,
+                        store.effort,
+                        store.evidence,
                     )
+                    yield item, params
 
     # One by one
     # -------------------------------------------------------------------------
@@ -619,7 +696,7 @@ class _Run:
                 if isinstance(result, Exception):
                     self._fail(self.entry(item), f'{type(result).__name__}: {result}')
                 else:
-                    key = item.key(self.store.model, self.store.effort)
+                    key = self.store.key(item)
                     self.answer(key, self.entry(item), result, batch=False)
                 n = self.n_answered + len(self.failed)
                 if n % 10 == 0 or n == len(items):
@@ -658,7 +735,7 @@ class _Run:
             entries.clear()
 
         for item, params in self.draw(items):
-            key = item.key(self.store.model, self.store.effort)
+            key = self.store.key(item)
             requests.append({'custom_id': key, 'params': params})
             entries[key] = self.entry(item)
             if len(requests) >= BATCH_SIZE:
@@ -741,6 +818,7 @@ def claude_review(
     limit=None,
     all_units=False,
     max_noise_confidence=None,
+    evidence=True,
     dry_run=False,
     confirm=None,
     allow_python_execution=False,
@@ -767,6 +845,9 @@ def claude_review(
         The most reviews to ask for in this run.
     all_units : bool
         Also review the clusters that the unit classifier calls noise.
+    evidence : bool
+        Send the metrics of `_review_evidence` too. Without them, Claude gets the basic metrics
+        only, to compare.
     dry_run : bool
         Only say what would be sent and what it may cost. Nothing is written or sent.
     confirm : function
@@ -795,7 +876,7 @@ def claude_review(
                 f'{output} is inside the dataset {Path(params_path).parent}: choose an output '
                 'directory outside the datasets.'
             )
-    store = ReviewStore(output, model, effort)
+    store = ReviewStore(output, model, effort, evidence)
     result = {
         'n_asked': 0,
         'n_answered': 0,
@@ -830,7 +911,7 @@ def claude_review(
     items = [
         item
         for item in items
-        if not store.has(item.key(model, effort)) and item.key(model, effort) not in under_way
+        if not store.has(store.key(item)) and store.key(item) not in under_way
     ]
     if n_found > len(items):
         echo(f'{n_found - len(items)} of {n_found} reviews were asked before.')
@@ -838,7 +919,7 @@ def claude_review(
         items = items[:limit]
     result['n_asked'] = len(items)
     if items:
-        _, cost = estimate(items, model, batch=not now)
+        _, cost = estimate(items, model, batch=not now, evidence=evidence)
         question = (
             f'{len(items)} reviews with {model}, for very roughly {_format_cost(cost)}'
             f'{f" at the prices of {PRICES_DATE}" if cost is not None else ""}. Each sends a '

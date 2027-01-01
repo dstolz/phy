@@ -36,7 +36,9 @@ behavior they verify rather than listed separately.
 - `phy review-claude` has Claude review the uncertain clusters and the candidate merges of a
   sorting through the Claude API, and writes its proposals of groups, merges and splits in a file
   that `phy curation-benchmark` scores. It tells the cost and asks before it sends anything, and
-  needs the new optional `claude` extra. `phy review-list`, `phy review-picture` and
+  needs the new optional `claude` extra. Claude also gets the missed spikes, the contamination that
+  can be ruled out, the isolation from the neighboring clusters, the outlier waveforms, the
+  double-counted spikes and d′; `--basic-metrics` leaves them out, to compare. `phy review-list`, `phy review-picture` and
   `phy review-add` let a Claude Code session, or a person, do the same step by step, and
   `phy review-merges` shows the proposed merges in the Merge Propositions view. Nothing is applied
   to a dataset. See [Review a sorting with Claude](cli.md#review-a-sorting-with-claude).

@@ -481,11 +481,22 @@ def cli_curation_benchmark(
 @click.argument('params-path', type=click.Path(exists=True, dir_okay=False))
 @click.option('--merges', is_flag=True, help='List the candidate merges instead of the clusters.')
 @click.option('--all', 'all_units', is_flag=True, help='Also take what is clearly noise.')
+@click.option(
+    '--basic-metrics',
+    is_flag=True,
+    help=('Leave out the missed spikes, isolation, outliers, d-prime and double-counted spikes.'),
+)
 @click.option('--json', 'as_json', is_flag=True, help='Write JSON.')
 @_python_execution_option
 @click.pass_context
 def cli_review_list(
-    ctx, params_path, merges=False, all_units=False, as_json=False, allow_python_execution=False
+    ctx,
+    params_path,
+    merges=False,
+    all_units=False,
+    basic_metrics=False,
+    as_json=False,
+    allow_python_execution=False,
 ):
     """List what there is to review in a sorting, with its metrics.
 
@@ -504,6 +515,7 @@ def cli_review_list(
             params_path,
             merges=merges,
             all_units=all_units,
+            evidence=not basic_metrics,
             as_json=as_json,
             allow_python_execution=allow_python_execution,
             echo=click.echo,
@@ -678,12 +690,29 @@ def cli_review_merges(ctx, params_path, proposals_path, **kwargs):
     help='Skip the clusters that the unit classifier calls noise with this confidence or more.',
 )
 @click.option(
+    '--basic-metrics',
+    is_flag=True,
+    help=(
+        'Do not send the missed spikes, isolation, outliers, d-prime and double-counted '
+        'spikes, to compare the proposals with and without them.'
+    ),
+)
+@click.option(
     '--dry-run', is_flag=True, help='Only say what would be sent and about what it would cost.'
 )
 @click.option('--yes', '-y', is_flag=True, help='Do not ask before sending.')
 @_python_execution_option
 @click.pass_context
-def cli_review_claude(ctx, params_paths, output=None, reviews=(), no_wait=False, yes=False, **kw):
+def cli_review_claude(
+    ctx,
+    params_paths,
+    output=None,
+    reviews=(),
+    no_wait=False,
+    basic_metrics=False,
+    yes=False,
+    **kw,
+):
     """Have Claude review a sorting through the Claude API, and write its proposals.
 
     For each uncertain cluster, Claude proposes a group and says whether to split it; for each
@@ -708,6 +737,7 @@ def cli_review_claude(ctx, params_paths, output=None, reviews=(), no_wait=False,
             output,
             kinds=tuple(kinds[name] for name in reviews or kinds),
             wait=not no_wait,
+            evidence=not basic_metrics,
             confirm=None if yes else lambda text: click.confirm(f'{text} Send them?'),
             echo=click.echo,
             **kw,

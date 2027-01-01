@@ -10,6 +10,7 @@ from pathlib import Path
 
 from ._curation_replay import _inside
 from ._review_data import MIN_SPIKES_PAIR, ReviewDataset, usable_classifier
+from ._review_evidence import pair_evidence, unit_evidence
 from ._review_picture import draw_picture
 from ._review_proposals import add_proposal
 
@@ -25,6 +26,13 @@ _UNIT_COLUMNS = {
     'template_amplitude': 'amplitude',
     'n_channels_above_half': 'channels',
 }
+_UNIT_EVIDENCE_COLUMNS = {
+    'contamination_below_pct': 'contam below %',
+    'missed_spikes_pct': 'missed %',
+    'nn_hit_rate': 'NN hit',
+    'nn_miss_rate': 'NN miss',
+    'outlier_waveforms_pct': 'outliers %',
+}
 _PAIR_COLUMNS = {
     'unit_ids': 'ids',
     'similarity': 'similarity',
@@ -33,6 +41,11 @@ _PAIR_COLUMNS = {
     'ccg_ratio': 'ccg ratio',
     'ccg_verdict': 'ccg',
     'merged_contamination_pct': 'merged contam %',
+}
+_PAIR_EVIDENCE_COLUMNS = {
+    'd_prime': "d'",
+    'coincident_spikes_pct': 'coincident %',
+    'coincident_above_chance': 'above chance',
 }
 
 
@@ -61,12 +74,14 @@ def review_list(
     params_path,
     merges=False,
     all_units=False,
+    evidence=True,
     as_json=False,
     allow_python_execution=False,
     config_dir=None,
     echo=print,
 ):
-    """List the clusters to review, or the candidate merges, with their metrics."""
+    """List the clusters to review, or the candidate merges, with their metrics: the basic ones,
+    and those of `_review_evidence` if `evidence`."""
     with ReviewDataset(params_path, allow_python_execution=allow_python_execution) as dataset:
         classifier, reason = (None, None) if all_units else usable_classifier(dataset, config_dir)
         if merges:
@@ -75,6 +90,13 @@ def review_list(
             )
         else:
             rows = [dataset.unit_metrics(c) for c in dataset.uncertain_units(classifier)]
+        columns = _PAIR_COLUMNS if merges else _UNIT_COLUMNS
+        if evidence and merges:
+            rows = [{**row, **pair_evidence(dataset, *row['unit_ids'])} for row in rows]
+            columns = {**columns, **_PAIR_EVIDENCE_COLUMNS}
+        elif evidence:
+            rows = [{**row, **unit_evidence(dataset, row['id'])} for row in rows]
+            columns = {**columns, **_UNIT_EVIDENCE_COLUMNS}
         name = 'merge_candidates' if merges else 'units'
         if as_json:
             document = {'dataset_id': dataset.dataset_id, name: rows}
@@ -90,7 +112,7 @@ def review_list(
         if reason is not None:
             echo(f'No unit classifier, so noise is listed too: {reason}.')
         if rows:
-            for line in _table(rows, _PAIR_COLUMNS if merges else _UNIT_COLUMNS):
+            for line in _table(rows, columns):
                 echo(line)
 
 

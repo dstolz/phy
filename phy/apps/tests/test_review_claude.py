@@ -25,6 +25,16 @@ from .._review_claude import (
     usage_cost,
 )
 from .._review_data import ReviewDataset
+from .._review_evidence import (
+    coincidence_evidence,
+    isolation_evidence,
+    missed_spikes_evidence,
+    outlier_evidence,
+    pair_evidence,
+    refractory_evidence,
+    separability_evidence,
+    unit_evidence,
+)
 from .._review_picture import PAIR_SIZE, UNIT_SIZE, draw_picture
 from .._review_proposals import add_proposal, write_merge_propositions
 from .test_curation_replay import _dataset, _snapshot
@@ -278,6 +288,141 @@ def test_picture_without_raw_data(params_path):
 
 
 # ------------------------------------------------------------------------------
+# More evidence
+# ------------------------------------------------------------------------------
+
+
+def test_evidence_of_a_dataset(params_path, monkeypatch):
+    """Plain values for JSON, for every cluster, and nothing is written."""
+    before = _snapshot(params_path.parent)
+    with ReviewDataset(params_path) as dataset:
+        rows = [unit_evidence(dataset, c) for c in dataset.unit_ids]
+        a, b = _largest(np.load(params_path.parent / 'spike_templates.npy'))
+        pair = pair_evidence(dataset, a, b)
+        # The order of the two clusters does not matter.
+        assert pair_evidence(dataset, b, a) == pair
+        text = json.dumps([rows, pair])
+        # A dataset without features, raw data or amplitudes gives no value, and no error.
+        dataset.source.has_raw = False
+        for name in ('features', 'amplitudes'):
+            monkeypatch.setattr(dataset.model, name, None)
+        missing = unit_evidence(dataset, a)
+        for name in ('missed_spikes_pct', 'nn_hit_rate', 'outlier_waveforms_pct'):
+            assert missing[name] is None
+        assert pair_evidence(dataset, a, b)['d_prime'] is None
+        monkeypatch.undo()
+    assert not re.search('NaN|Infinity|good|noise|mua', text)
+    assert _snapshot(params_path.parent) == before
+
+
+class _FakeDataset:
+    """A dataset with two clusters of known spikes, on channels 0 and 1."""
+
+    def __init__(self, times, features=None, amplitudes=None, waveforms=None):
+        self.clusters, start = {}, 0
+        for unit_id, train in enumerate(times):
+            self.clusters[unit_id] = np.arange(start, start + len(train))
+            start += len(train)
+        self._times = np.concatenate(times)
+        self.model = SimpleNamespace(
+            sample_rate=30000.0,
+            features=features,
+            get_features=lambda spike_ids, channel_ids: features[spike_ids][:, channel_ids],
+            amplitudes=amplitudes,
+        )
+        self.source = SimpleNamespace(
+            has_raw=waveforms is not None, raw_waveforms=lambda *args: waveforms
+        )
+
+    def spike_times(self, unit_id):
+        return self._times[self.clusters[unit_id]]
+
+    def waveform(self, unit_id):
+        return SimpleNamespace(
+            data=np.array([[0.0, 0.0], [-2.0, -1.0]]), channel_ids=np.array([0, 1])
+        )
+
+
+def _train(rng, n, duration=1000, refractory=0.005):
+    """A train of about regular intervals, all longer than the refractory period."""
+    intervals = refractory + rng.exponential(duration / n - refractory, n)
+    return np.cumsum(intervals)
+
+
+def test_coincidence_evidence():
+    """Spikes detected twice are told from two independent trains."""
+    rng = np.random.default_rng(0)
+    a, b = _train(rng, 3000), _train(rng, 1000)
+    independent = coincidence_evidence(_FakeDataset([a, b]), 0, 1)
+    assert not independent['coincident_above_chance']
+    assert independent['coincident_spikes_pct'] < 1
+    twice = np.sort(np.r_[a[::6] + 0.0001, b[:500]])
+    duplicate = coincidence_evidence(_FakeDataset([a, twice]), 0, 1)
+    assert duplicate['coincident_above_chance']
+    assert 45 < duplicate['coincident_spikes_pct'] < 55
+    assert duplicate['coincident_by_chance_pct'] < 2
+
+
+def test_separability_and_isolation_evidence():
+    """Two clouds of features apart, then the same cloud twice."""
+    rng = np.random.default_rng(0)
+    times = [_train(rng, 800), _train(rng, 800)]
+    cloud = rng.normal(size=(1600, 2, 3)) + 5
+    apart = cloud.copy()
+    apart[800:] += 6
+    near, far = _FakeDataset(times, cloud), _FakeDataset(times, apart)
+    assert separability_evidence(near, 0, 1)['d_prime'] < 0.5
+    assert separability_evidence(far, 0, 1)['d_prime'] > 5
+    assert isolation_evidence(near, 0)['nn_hit_rate'] < 0.6
+    isolated = isolation_evidence(far, 0)
+    assert isolated['nn_hit_rate'] > 0.99 and isolated['nn_miss_rate'] < 0.01
+    assert isolated['n_clusters_nearby'] == 1
+    # phylib gives 0 where a spike has no features: this is no cloud of points.
+    apart[800:] = 0
+    assert separability_evidence(far, 0, 1)['d_prime'] is None
+
+
+def test_missed_spikes_evidence():
+    rng = np.random.default_rng(0)
+    times = [_train(rng, 4000)]
+    amplitudes = rng.normal(10, 2, 8000)
+    # Half of the spikes of the second unit are under the threshold.
+    for values, low, high in ((amplitudes[:4000], 0, 2), (amplitudes[amplitudes > 10], 35, 65)):
+        train = times[0][: len(values)]
+        result = missed_spikes_evidence(_FakeDataset([train], amplitudes=values[: len(train)]), 0)
+        assert low <= result['missed_spikes_pct'] <= high
+    # Amplitudes that fall from the threshold on are the tail of anything.
+    tail = rng.exponential(1, 1000)
+    result = missed_spikes_evidence(_FakeDataset([times[0][:1000]], amplitudes=tail), 0)
+    assert result == {'missed_spikes_pct': None}
+
+
+def test_outlier_evidence():
+    rng = np.random.default_rng(0)
+    waveforms = rng.normal(size=(200, 40, 2))
+    waveforms[:, 20] -= 20
+    dataset = _FakeDataset([_train(rng, 200)], waveforms=waveforms)
+    assert outlier_evidence(dataset, 0)['outlier_waveforms_pct'] == 0
+    waveforms[:10, 30] += 50
+    assert outlier_evidence(dataset, 0)['outlier_waveforms_pct'] == 5
+
+
+def test_refractory_evidence():
+    rng = np.random.default_rng(0)
+    clean = _FakeDataset([_train(rng, 10000)])
+    result = refractory_evidence(clean, 0)
+    assert result['refractory_test'] == 'pass' and result['contamination_below_pct'] < 10
+    poisson = _FakeDataset([_train(rng, 10000, refractory=0)])
+    assert refractory_evidence(poisson, 0) == {
+        'refractory_test': 'fail',
+        'contamination_below_pct': None,
+    }
+    # No violation among few spikes is no proof.
+    few = refractory_evidence(_FakeDataset([_train(rng, 60)]), 0)
+    assert few == {'refractory_test': 'few spikes', 'contamination_below_pct': None}
+
+
+# ------------------------------------------------------------------------------
 # Proposals
 # ------------------------------------------------------------------------------
 
@@ -452,6 +597,39 @@ def test_requests_hold_nothing_but_the_clusters(params_path, tempdir, anthropic,
         assert ('fallbacks' in params) is now
         # Removed from the API.
         assert not {'temperature', 'thinking'} & set(params)
+
+
+def test_basic_metrics(params_path, tempdir, anthropic, few_spikes):
+    """Without the other metrics, nor what they mean; and the answers are not mixed."""
+    output = tempdir / 'review'
+    client = _Client()
+    result, _ = _review(params_path, output, client, now=True)
+    n = result['n_asked']
+    result, _ = _review(params_path, output, client, now=True, evidence=False)
+    assert (result['n_asked'], len(client.requests)) == (n, 2 * n)
+    assert sum(result['counts'].values()) == n
+    for k, params in enumerate(client.requests):
+        metrics = json.loads(params['messages'][0]['content'][1]['text'].split('\n', 1)[1])
+        names = {'unit': ('nn_hit_rate', 'outlier_waveforms_pct'), 'pair': ('d_prime',)}
+        for name in (*names[_kind(params)], 'missed_spikes_pct'):
+            # A number that is sent is explained, and only then.
+            assert (name in json.dumps(metrics)) is (k < n)
+            assert (name in params['system'][0]['text']) is (k < n)
+
+
+def test_every_metric_of_the_evidence_is_explained(params_path):
+    with ReviewDataset(params_path) as dataset:
+        a, b = dataset.unit_ids[:2]
+        for kind, unit_ids in (('unit', [a]), ('pair', [a, b])):
+            basic = _review_claude.item_metrics(dataset, kind, unit_ids, evidence=False)
+            full = _review_claude.item_metrics(dataset, kind, unit_ids)
+            if kind == 'pair':
+                basic = {**basic['pair'], **basic['clusters'][0]}
+                full = {**full['pair'], **full['clusters'][0]}
+            new = set(full) - set(basic)
+            assert len(new) >= 7
+            for name in new:
+                assert name in _review_claude.EVIDENCE[kind], name
 
 
 def test_batches_are_read_by_a_later_run(params_path, tempdir, anthropic, few_spikes):

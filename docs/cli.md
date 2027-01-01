@@ -370,6 +370,24 @@ clusters. To start, ask for example: *Review the sorting in path/to/params.py wi
 `phy review-*` commands. Look at the picture of every candidate merge, and write your proposals in
 proposals.json.*
 
+### What the review looks at
+
+Besides the picture, the spike count, the firing rate, the contamination, the position and the
+shape of each cluster, and the similarity and the refractory period of each pair, the review uses:
+
+| Metric | For | What it tells |
+|---|---|---|
+| Missed spikes | clusters, pairs | The part of the spikes too small to be detected, as in the Missed Spikes View. It is left out when the fit is uncertain |
+| Contamination that can be ruled out | clusters, pairs | The sliding refractory period, which tells a clean unit from one with too few spikes to know |
+| Nearest neighbors | clusters | How much the cluster mixes with the spikes of the other clusters on its channels, which its picture does not show |
+| Outlier waveforms | clusters | The part of the spikes far from the mean waveform (beyond 10 SD), or almost without amplitude |
+| Coincident spikes | pairs | Spikes detected twice, one in each cluster. Such a pair can look like one neuron by its cross-correlogram, and should not be merged |
+| d′ | pairs | The distance between the two clouds of features. Two clusters of one neuron can be far apart when they differ in size, so Claude is told not to count this alone against a merge |
+
+`review-list` shows them too. `--basic-metrics`, for `review-list` and `review-claude`, leaves
+these out. The group that the unit classifier suggests and the label of the sorter are never
+shown, so that Claude judges by itself.
+
 ### Use the proposals
 
 ```bash
@@ -378,7 +396,9 @@ phy curation-benchmark replay --proposals review
 phy review-merges path/to/params.py review/proposals.json --min-confidence 0.7
 ```
 
-The first two score the proposals against what you did. `review-merges` writes the proposed
+The first two score the proposals against what you did. To see whether the metrics below help on
+your recordings, review the same ones with `--basic-metrics` in another output directory, and score
+both. Each of the two reviews is paid. `review-merges` writes the proposed
 merges, the surest first, in the `curation.json` of the dataset, where the Merge Propositions view
 shows them for you to accept or reject. It leaves out the merges of clusters that you changed
 since the sorter, and does not replace an existing `curation.json` without `--force`. Groups and
